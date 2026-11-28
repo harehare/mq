@@ -652,6 +652,12 @@ struct ProgramArgs {
         conflicts_with_all = SANDBOX_CONFLICTS
     )]
     sandbox: Option<SandboxProfile>,
+
+    /// Also confine the process with the OS (Landlock on Linux, Seatbelt on macOS) so a bug in
+    /// the in-process checks cannot reach more than the granted write, network and run access.
+    /// Fails if the OS cannot enforce it. Reads are not restricted at the OS level.
+    #[arg(long = "os-sandbox", default_value_t = false)]
+    os_sandbox: bool,
 }
 
 #[cfg(feature = "http-import")]
@@ -779,6 +785,34 @@ impl ProgramArgs {
                 io
             }
         }
+    }
+
+    /// Builds the OS-level policy for `--os-sandbox` from the same grants as the in-process sandbox.
+    /// `extra_write` lists paths the CLI itself writes (`-o`, `--in-place`).
+    fn os_sandbox_policy(&self, extra_write: Vec<PathBuf>) -> crate::os_sandbox::Policy {
+        let unsafe_all = self.allow_all || matches!(self.sandbox, Some(SandboxProfile::Unsafe));
+        let net = unsafe_all
+            || self.allow_net.is_some()
+            || matches!(self.sandbox, Some(SandboxProfile::Networked))
+            || self.http_import_requested();
+        let mut policy = crate::os_sandbox::Policy {
+            write_all: unsafe_all || self.allow_write.as_ref().is_some_and(|v| v.is_empty()),
+            write_paths: self.allow_write.clone().unwrap_or_default(),
+            net,
+            run: unsafe_all || self.allow_run.is_some(),
+        };
+        policy.write_paths.extend(extra_write);
+        policy
+    }
+
+    #[cfg(feature = "http-import")]
+    fn http_import_requested(&self) -> bool {
+        self.http_import_enabled()
+    }
+
+    #[cfg(not(feature = "http-import"))]
+    fn http_import_requested(&self) -> bool {
+        false
     }
 
     /// Whether `--sandbox` enables HTTP module imports.
@@ -2130,6 +2164,12 @@ impl Cli {
         self.validate_frontmatter_option()?;
         self.validate_args_position()?;
 
+        if self.input.program.os_sandbox
+            && (matches!(self.commands, Some(Commands::Repl { .. })) || self.is_implicit_repl())
+        {
+            return Err(miette!("--os-sandbox is not supported in the REPL"));
+        }
+
         match &self.commands {
             Some(Commands::Repl { files }) => return self.run_repl(files.as_deref()),
             None if self.query.is_none() && io::stdin().is_terminal() => return self.run_repl(None),
@@ -2137,7 +2177,36 @@ impl Cli {
         }
 
         self.validate_output_options()?;
+        self.apply_os_sandbox()?;
         self.run_query()
+    }
+
+    fn is_implicit_repl(&self) -> bool {
+        self.commands.is_none() && self.query.is_none() && io::stdin().is_terminal()
+    }
+
+    /// Applies `--os-sandbox` before any input is processed. Output targets stay writable.
+    fn apply_os_sandbox(&self) -> miette::Result<()> {
+        if !self.input.program.os_sandbox {
+            return Ok(());
+        }
+        let mut extra = Vec::new();
+        // The parent directory also covers the temporary file of an atomic write.
+        let parent_of = |p: &Path| {
+            p.parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .to_path_buf()
+        };
+        if let Some(out) = &self.output.output_file {
+            extra.push(parent_of(out));
+        }
+        if self.output.in_place {
+            for f in self.files.iter().flatten() {
+                extra.push(if f.is_dir() { f.clone() } else { parent_of(f) });
+            }
+        }
+        crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra))
     }
 
     /// Runs the subcommands that take no query or input document, so none of the query

@@ -124,8 +124,11 @@ $ mq -R -I null 'read_file("README.md") | len()'
 | `-E`, `--allow-env[=NAME]`                       | `$VAR` interpolation                                             |
 | `-a`, `--allow-all`                              | Everything above, and HTTP module imports                        |
 | `--sandbox strict\|read-only\|networked\|unsafe` | A named preset                                                   |
+| `--os-sandbox`                                   | Also confine the process with the OS (see below)                 |
 
 Pass a value (`--allow-read=./docs`) to restrict a permission to those paths, domains or commands. The `=` is required.
+
+`--os-sandbox` adds a second layer on top of these grants: Landlock on Linux, Seatbelt on macOS. The kernel then denies filesystem writes outside the granted paths (plus the `-o` and `--in-place` targets), network access without `--allow-net`, and process execution without `--allow-run`, even if the in-process checks have a bug. Reads are not restricted at the OS level. It fails instead of running unconfined when the OS cannot enforce it (Windows, kernels without Landlock, or without Landlock network support when network is denied), and is not available in the REPL.
 
 `MQ_SANDBOX=strict|read-only` sets the default preset (for example in CI). It is ignored when `--sandbox` or any `--allow-*` flag is given, and other presets are rejected.
 

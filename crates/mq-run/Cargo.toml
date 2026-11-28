@@ -58,6 +58,9 @@ tabled = {workspace = true}
 toml = {workspace = true}
 toon-format = {workspace = true}
 
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+
 [target.'cfg(not(unix))'.dependencies]
 which = "8.0.2"
 
