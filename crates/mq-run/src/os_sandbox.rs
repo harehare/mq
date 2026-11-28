@@ -242,6 +242,11 @@ mod tests {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let _ = std::fs::remove_dir_all(&dir);
         if stdout.contains("UNSUPPORTED") {
+            // Skipping locally is fine, but CI must prove the kernel actually enforces.
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "OS sandbox unsupported on this CI runner: {stdout}"
+            );
             return;
         }
         assert!(
