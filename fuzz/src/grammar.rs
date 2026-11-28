@@ -13,6 +13,7 @@ const BINARY_OPS: &[&str] = &[
     "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??",
 ];
 /// Builtins with their arity. Only pure ones, so that a result is comparable across engines.
+/// `range` takes one argument: two strings expand to millions of values.
 const CALLS: &[(&str, usize)] = &[
     ("len", 1),
     ("upcase", 1),
@@ -33,7 +34,7 @@ const CALLS: &[(&str, usize)] = &[
     ("join", 2),
     ("split", 2),
     ("contains", 2),
-    ("range", 2),
+    ("range", 1),
     ("slice", 3),
     ("replace", 3),
 ];
@@ -87,7 +88,7 @@ impl Expr {
         let leaf = depth >= MAX_DEPTH || u.ratio(1, 4)?;
         if leaf {
             return Ok(match u.int_in_range(0..=4)? {
-                0 => Expr::Num(u.arbitrary()?),
+                0 => Expr::Num(u.int_in_range(-100..=100)?),
                 1 => Expr::Str(string(u)?),
                 2 => Expr::Bool(u.arbitrary()?),
                 3 => Expr::Null,
