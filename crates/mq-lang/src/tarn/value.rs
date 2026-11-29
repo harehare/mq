@@ -31,6 +31,25 @@ pub(crate) enum StackValue {
 }
 
 impl StackValue {
+    /// Drops the value, skipping the out-of-line drop glue for variants that own nothing.
+    #[cfg(not(feature = "sync"))]
+    #[inline(always)]
+    pub(crate) fn release(self) {
+        if matches!(
+            self,
+            StackValue::Value(RuntimeValue::Number(_) | RuntimeValue::Boolean(_) | RuntimeValue::None)
+        ) {
+            std::mem::forget(self);
+        }
+    }
+
+    /// Overwrites the slot, releasing the previous value.
+    #[cfg(not(feature = "sync"))]
+    #[inline(always)]
+    fn overwrite(slot: &mut StackValue, value: StackValue) {
+        std::mem::replace(slot, value).release();
+    }
+
     pub(crate) fn upgraded(&self) -> Self {
         match self {
             StackValue::WeakCoroutine(handle) => upgrade_handle(handle)
@@ -347,7 +366,7 @@ impl Locals {
             Locals::Flat(slots) => {
                 let from = from.min(slots.len());
                 for slot in &mut slots[from..] {
-                    *slot = StackValue::Value(RuntimeValue::None);
+                    StackValue::overwrite(slot, StackValue::Value(RuntimeValue::None));
                 }
             }
             #[cfg(not(feature = "sync"))]
@@ -429,14 +448,14 @@ impl Locals {
     pub(crate) fn set(&mut self, slot: u16, value: StackValue) {
         match self {
             #[cfg(not(feature = "sync"))]
-            Locals::Flat(slots) => slots[slot as usize] = value,
+            Locals::Flat(slots) => StackValue::overwrite(&mut slots[slot as usize], value),
             #[cfg(not(feature = "sync"))]
             Locals::Hybrid(hybrid) => {
                 let HybridLocals { slots, captured } = &mut **hybrid;
                 if let Some(cell) = &captured[slot as usize] {
                     write_cell(cell, value);
                 } else {
-                    slots[slot as usize] = value;
+                    StackValue::overwrite(&mut slots[slot as usize], value);
                 }
             }
             Locals::Boxed(slots) => write_cell(&slots[slot as usize], value),
@@ -575,8 +594,6 @@ impl Locals {
         resyncs
     }
 
-    /// Read-only sibling of [`Locals::downgrade_coroutine_references`]: collects coroutine
-    /// handles these locals strongly hold, for pairwise-mutual-cycle detection.
     pub(crate) fn collect_coroutine_handles(&self, handles: &mut Vec<CoroutineHandle>) {
         match self {
             #[cfg(not(feature = "sync"))]
@@ -603,7 +620,6 @@ impl Locals {
         }
     }
 
-    /// Appends to an array stored in a local slot.
     pub(crate) fn append_to_array_at(&mut self, slot: u16, value: RuntimeValue) -> Result<(), &'static str> {
         match self {
             #[cfg(not(feature = "sync"))]
@@ -629,11 +645,6 @@ impl Locals {
         }
     }
 
-    /// Advances a `foreach` loop and updates its index, loop value, and implicit-self slots.
-    ///
-    /// Returns whether an element was available. The caller only needs this control-flow
-    /// result, so keeping the element in the local slots avoids an otherwise unused clone on
-    /// every iteration.
     #[inline(always)]
     pub(crate) fn advance_foreach(
         &mut self,
@@ -725,7 +736,6 @@ impl Locals {
     }
 }
 
-/// Reads a VM cell.
 pub(crate) fn read_cell(cell: &Cell) -> StackValue {
     #[cfg(not(feature = "sync"))]
     {
@@ -737,9 +747,6 @@ pub(crate) fn read_cell(cell: &Cell) -> StackValue {
     }
 }
 
-/// Peeks at `cell`'s raw (non-upgraded) content to check whether it already holds the
-/// weak-and-upgradable form a self-reference is downgraded to, without `read_cell`'s upgrade
-/// turning that back into a literal `Coroutine` for the check.
 fn is_weak_coroutine(cell: &Cell) -> bool {
     #[cfg(not(feature = "sync"))]
     {
@@ -751,7 +758,6 @@ fn is_weak_coroutine(cell: &Cell) -> bool {
     }
 }
 
-/// Checks whether `cell` is this coroutine's raw weak reference.
 pub(crate) fn is_weak_self_reference(cell: &Cell, handle: &CoroutineHandle) -> bool {
     #[cfg(not(feature = "sync"))]
     {
@@ -769,8 +775,6 @@ pub(crate) fn is_weak_self_reference(cell: &Cell, handle: &CoroutineHandle) -> b
     }
 }
 
-/// Swaps `cell` for a copy that holds `handle` weakly, when `cell` holds it at all. Returns the
-/// copy paired with a weak handle on the original, which a later resume writes back to.
 pub(crate) fn downgrade_captured_cell(cell: &mut Cell, handle: &CoroutineHandle) -> Option<(Cell, WeakCell)> {
     let downgraded = weak_coroutine_cell(cell, handle).or_else(|| sanitize_nested_self_reference(cell, handle))?;
     let resync = (Shared::clone(&downgraded), Shared::downgrade(cell));
@@ -795,9 +799,16 @@ pub(crate) fn weak_coroutine_cell(cell: &Cell, handle: &CoroutineHandle) -> Opti
     }
 }
 
-/// Applies `cell + rhs` to a string or array held directly in `cell`, without copying it when
-/// the cell is its only owner. Returns `false`, leaving the cell untouched, for any other
-/// combination.
+pub(crate) fn add_number_to_cell(cell: &Cell, rhs: Number) -> bool {
+    with_cell_mut(cell, |stored| match stored {
+        StackValue::Value(RuntimeValue::Number(number)) => {
+            *number = *number + rhs;
+            true
+        }
+        _ => false,
+    })
+}
+
 pub(crate) fn add_to_cell_in_place(cell: &Cell, rhs: &RuntimeValue) -> Result<bool, builtin::Error> {
     let mut appended_handles = Vec::new();
     collect_coroutine_handles(rhs, &mut appended_handles);
