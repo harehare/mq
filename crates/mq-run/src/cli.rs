@@ -4027,8 +4027,8 @@ impl Cli {
     /// a file header, and returns whether there were any. Changes that only reformat the
     /// Markdown produce no edits. Colorizes `+`/`-`/`~` lines when color is enabled.
     fn print_structural_diff(&self, original: &str, rendered: &str, file: &Option<PathBuf>) -> miette::Result<bool> {
-        let parse = |text: &str| -> miette::Result<mq_lang::RuntimeValue> {
-            let nodes = if self.is_mdx_input(file) {
+        let parse = |text: &str, mdx: bool| -> miette::Result<mq_lang::RuntimeValue> {
+            let nodes = if mdx {
                 mq_lang::parse_mdx_input_with(text, self.parse_options())?
             } else {
                 mq_lang::parse_markdown_input_with(text, self.parse_options())?
@@ -4036,8 +4036,15 @@ impl Cli {
             Ok(mq_lang::RuntimeValue::Array(nodes.into()))
         };
         let mut engine = DefaultEngine::default();
-        for (name, text) in [("__diff_old", original), ("__diff_new", rendered)] {
-            engine.define_value(name, parse(text)?).map_err(|e| miette!("{e}"))?;
+        let original_is_mdx = self.is_mdx_input(file);
+        let rendered_is_mdx = original_is_mdx && matches!(self.resolved_output_format(), OutputFormat::Markdown);
+        for (name, text, mdx) in [
+            ("__diff_old", original, original_is_mdx),
+            ("__diff_new", rendered, rendered_is_mdx),
+        ] {
+            engine
+                .define_value(name, parse(text, mdx)?)
+                .map_err(|e| miette!("{e}"))?;
         }
         let result = engine
             .eval(

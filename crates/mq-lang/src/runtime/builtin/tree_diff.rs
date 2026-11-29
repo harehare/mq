@@ -172,8 +172,10 @@ fn units(nodes: &[Node]) -> Vec<Unit> {
     let mut out = Vec::new();
     let mut headings: Vec<(u8, String)> = Vec::new();
     let mut row: Option<(usize, Vec<String>, String)> = None;
+    let mut paragraph: Option<(u32, Vec<String>, String, String)> = None;
     walk(nodes, &mut |node| {
         if let Node::TableCell(cell) = node {
+            flush_paragraph(&mut out, &mut paragraph);
             match &mut row {
                 Some((index, cells, _)) if *index == cell.row => cells.push(node.to_string()),
                 _ => {
@@ -188,6 +190,30 @@ fn units(nodes: &[Node]) -> Vec<Unit> {
         if let Some((_, cells, path)) = row.take() {
             out.push(table_row(cells, path));
         }
+        if node.is_paragraph_text() {
+            let Some(position) = node.position() else {
+                flush_paragraph(&mut out, &mut paragraph);
+                out.push(unit(node, path_of(&headings)));
+                return;
+            };
+            match &mut paragraph {
+                Some((end_line, text, _, _)) if position.start.line <= *end_line + 1 => {
+                    *end_line = position.end.line;
+                    text.push(node.to_string());
+                }
+                _ => {
+                    flush_paragraph(&mut out, &mut paragraph);
+                    paragraph = Some((
+                        position.end.line,
+                        vec![node.to_string()],
+                        path_of(&headings),
+                        node.name().to_string(),
+                    ));
+                }
+            }
+            return;
+        }
+        flush_paragraph(&mut out, &mut paragraph);
         let heading_depth = match node {
             Node::Heading(heading) => Some(heading.depth.get()),
             _ => None,
@@ -199,16 +225,33 @@ fn units(nodes: &[Node]) -> Vec<Unit> {
         if let Some(depth) = heading_depth {
             headings.push((depth, node.value()));
         }
-        out.push(Unit {
-            node: node.name().to_string(),
-            path,
-            text: node.to_string().trim_end().to_string(),
-        });
+        out.push(unit(node, path));
     });
     if let Some((_, cells, path)) = row {
         out.push(table_row(cells, path));
     }
+    flush_paragraph(&mut out, &mut paragraph);
     out
+}
+
+/// Emits the current paragraph. Nodes without positions remain individual units so callers that
+/// construct arrays of nodes keep the existing per-node behavior.
+fn flush_paragraph(out: &mut Vec<Unit>, paragraph: &mut Option<(u32, Vec<String>, String, String)>) {
+    if let Some((_, text, path, node)) = paragraph.take() {
+        out.push(Unit {
+            node,
+            path,
+            text: text.concat().trim_end().to_string(),
+        });
+    }
+}
+
+fn unit(node: &Node, path: String) -> Unit {
+    Unit {
+        node: node.name().to_string(),
+        path,
+        text: node.to_string().trim_end().to_string(),
+    }
 }
 
 fn table_row(cells: Vec<String>, path: String) -> Unit {
@@ -295,6 +338,24 @@ mod tests {
         "| x | y |\n|---|---|\n| a \\| b | c |\n",
         "| x | y |\n|---|---|\n| a | b \\| c |\n",
         vec![(EditKind::Update, "table_row", "")]
+    )]
+    #[case::paragraphs_merge(
+        "**one**\n\n[two](https://example.com)\n",
+        "**one**[two](https://example.com)\n",
+        vec![
+            (EditKind::Delete, "strong", ""),
+            (EditKind::Delete, "link", ""),
+            (EditKind::Insert, "strong", "")
+        ]
+    )]
+    #[case::paragraphs_split(
+        "**one**[two](https://example.com)\n",
+        "**one**\n\n[two](https://example.com)\n",
+        vec![
+            (EditKind::Delete, "strong", ""),
+            (EditKind::Insert, "strong", ""),
+            (EditKind::Insert, "link", "")
+        ]
     )]
     #[case::move_with_similar_replacement_at_source(
         "# A\n\n## X\n\nThe quick brown fox.\n\n## Y\n\nstay\n",

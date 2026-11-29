@@ -1937,6 +1937,22 @@ fn test_diff_structural_parses_mdx_for_mdx_input() {
     .code(1);
 }
 
+#[test]
+fn test_diff_structural_parses_text_output_as_markdown_for_mdx_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.mdx");
+    std::fs::write(&file, "# Literal \\{ brace\n").unwrap();
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    let assert = cmd
+        .args(["--unbuffered", "--update", "--diff=structural", "-F", "text", "self"])
+        .arg(&file)
+        .assert()
+        .code(1)
+        .stderr("");
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("- h1: # Literal { brace"), "{stdout}");
+}
+
 #[rstest]
 #[case::changed(".h1 | upcase()", "# title\n", 1)]
 #[case::unchanged("self", "# title\n", 0)]

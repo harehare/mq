@@ -1958,8 +1958,8 @@ impl Node {
         matches!(self, Self::Blockquote(_))
     }
 
-    /// True for the nodes that make up the text of a paragraph.
-    pub(crate) fn is_paragraph_text(&self) -> bool {
+    /// Returns `true` for nodes that make up the text of a paragraph.
+    pub fn is_paragraph_text(&self) -> bool {
         #[cfg(feature = "wikilink")]
         if matches!(self, Self::WikiLink(_)) {
             return true;
