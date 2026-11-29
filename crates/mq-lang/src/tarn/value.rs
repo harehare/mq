@@ -32,6 +32,7 @@ pub(crate) enum StackValue {
 
 impl StackValue {
     /// Drops the value, skipping the out-of-line drop glue for variants that own nothing.
+    #[cfg(not(feature = "sync"))]
     #[inline(always)]
     pub(crate) fn release(self) {
         if matches!(
@@ -43,6 +44,7 @@ impl StackValue {
     }
 
     /// Overwrites the slot, releasing the previous value.
+    #[cfg(not(feature = "sync"))]
     #[inline(always)]
     fn overwrite(slot: &mut StackValue, value: StackValue) {
         std::mem::replace(slot, value).release();
