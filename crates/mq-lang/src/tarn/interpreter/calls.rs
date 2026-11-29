@@ -117,6 +117,75 @@ pub(super) fn generator_coroutine(
     StackValue::Value(RuntimeValue::Coroutine(handle))
 }
 
+#[inline(always)]
+pub(super) fn call_with_stack_args_inline<const CHECK_TIMEOUT: bool>(
+    callee: Option<StackValue>,
+    argc: u16,
+    stack: &mut Vec<StackValue>,
+    call_site: CallSite<'_>,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &mut ExecutionContext<'_>,
+    #[cfg(feature = "debugger")] debug: &mut super::DebugRuntime<'_>,
+) -> VmResult<Option<Frame>> {
+    let Some(start) = stack.len().checked_sub(argc as usize) else {
+        return Err(locate(
+            call_site.chunk,
+            call_site.ip,
+            VmError::Corrupt("stack underflow in call"),
+        ));
+    };
+    let mut args = execution.limits.take_stack();
+    args.extend(stack.drain(start..));
+    let Some(callee) = callee.or_else(|| stack.pop()) else {
+        execution.limits.recycle_stack(args);
+        return Err(locate(
+            call_site.chunk,
+            call_site.ip,
+            VmError::Corrupt("stack underflow in call"),
+        ));
+    };
+    let step = call_stack_value::<CHECK_TIMEOUT>(
+        callee,
+        &mut args,
+        call_site,
+        chunks,
+        execution,
+        #[cfg(feature = "debugger")]
+        debug,
+    );
+    execution.limits.recycle_stack(args);
+    match step? {
+        CallStep::Value(value) => {
+            stack.push(value);
+            Ok(None)
+        }
+        CallStep::Enter(frame) => Ok(Some(frame)),
+    }
+}
+
+/// Out-of-line form of [`call_with_stack_args_inline`] for call sites that are not hot.
+#[inline(never)]
+pub(super) fn call_with_stack_args<const CHECK_TIMEOUT: bool>(
+    callee: Option<StackValue>,
+    argc: u16,
+    stack: &mut Vec<StackValue>,
+    call_site: CallSite<'_>,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &mut ExecutionContext<'_>,
+    #[cfg(feature = "debugger")] debug: &mut super::DebugRuntime<'_>,
+) -> VmResult<Option<Frame>> {
+    call_with_stack_args_inline::<CHECK_TIMEOUT>(
+        callee,
+        argc,
+        stack,
+        call_site,
+        chunks,
+        execution,
+        #[cfg(feature = "debugger")]
+        debug,
+    )
+}
+
 pub(super) fn call_stack_value<const CHECK_TIMEOUT: bool>(
     callee: StackValue,
     args: &mut Vec<StackValue>,

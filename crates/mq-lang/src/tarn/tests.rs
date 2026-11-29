@@ -1640,6 +1640,36 @@ fn local_assignment_uses_local_update_opcode() {
     );
 }
 
+#[rstest]
+#[case::update_number("var x = 7 | var y = 2 | x %= y | x == 1")]
+#[case::update_string("var s = \"a\" | var n = 1 | s += n | s == \"a1\"")]
+#[case::update_array("var a = [1] | var b = [2] | a += b | a == [1, 2]")]
+#[case::local_local_arithmetic("def f(a, b): a * b + a - b; | f(3, 4) == 11")]
+#[case::local_local_mixed("def f(a, b): a + b; | f(\"x\", 1) == \"x1\"")]
+#[case::local_const_arithmetic("def f(a): a * 1.5; | f(4) == 6")]
+#[case::captured_array_index("let a = [10, 20, 30] | let f = fn(i): a[i]; | [f(0), f(-1), f(5)] == [10, 30, None]")]
+#[case::captured_array_len("let a = [10, 20, 30] | let f = fn(): len(a); | f() == 3")]
+#[case::direct_array_index("def f(a, i): a[i]; | f([10, 20, 30], 1) == 20")]
+#[case::captured_counter("var c = 0 | let inc = fn(): c += 1; | inc() | inc() | inc() | c == 3")]
+#[case::captured_float("var c = 0.5 | let add = fn(n): c += n; | add(1.25) | add(2) | c == 3.75")]
+#[case::captured_local_update("var c = 1 | var d = 2 | let f = fn(): c = d | c += d; | f() | c == 4")]
+#[case::captured_string_append("var s = \"a\" | let f = fn(): s += \"b\"; | f() | f() | s == \"abb\"")]
+#[case::captured_number_then_string("var c = 1 | let f = fn(): c += \"x\"; | f() | c == \"1x\"")]
+#[case::stack_array_index("[10, 20, 30][1 + 1] == 30")]
+#[case::stack_array_negative_and_out_of_range("[[10, 20, 30][-1], [10, 20, 30][9]] == [30, None]")]
+#[case::stack_string_index("\"abc\"[1] == \"b\"")]
+fn local_operand_fast_paths_match_the_general_route(#[case] code: &str) {
+    assert_eq!(run(code), RuntimeValue::from(true), "{code}");
+}
+
+#[rstest]
+#[case::update_local_local("var x = 1 | var y = 0 | x /= y | x")]
+#[case::local_local("def f(a, b): a / b; | f(1, 0)")]
+#[case::local_const("def f(a): a % 0; | f(1)")]
+fn local_operand_fast_paths_still_report_zero_division(#[case] code: &str) {
+    assert!(run_result(code).is_err(), "{code}");
+}
+
 #[test]
 fn top_level_function_literal_produces_a_callable_value() {
     assert!(matches!(run("fn(x): x;"), RuntimeValue::Closure(_)));

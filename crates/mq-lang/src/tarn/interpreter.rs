@@ -14,8 +14,8 @@ use self::calls::{
     CallSite, CallStep, ExactCallTarget, FixedClosureCall, KnownFixedChunkCall, SelfClosure, apply_pending,
     call_builtin, call_builtin_args, call_exact_fixed_chunk_0, call_exact_fixed_chunk_1, call_exact_fixed_chunk_2,
     call_fixed_closure_from_local, call_fixed_closure_from_stack, call_known_fixed_chunk_from_stack,
-    call_self_chunk_from_stack, call_stack_value, call_static_chunk_from_stack, capture_upvalues, frame_or_coroutine,
-    generator_coroutine, negate_ident,
+    call_self_chunk_from_stack, call_stack_value, call_static_chunk_from_stack, call_with_stack_args,
+    call_with_stack_args_inline, capture_upvalues, frame_or_coroutine, generator_coroutine, negate_ident,
 };
 use self::selectors::{eval_compact_selector_expr, eval_selector_expr, eval_selector_expr_with_args, type_check};
 #[cfg(debug_assertions)]
@@ -24,8 +24,8 @@ use super::bytecode::{BinaryOp, Chunk, OpCode, PathOp, SELF_SLOT, TryCatchInfo};
 use super::compiler::CompiledProgram;
 use super::value::ClosureValue;
 use super::value::{
-    Cell, Closure, Locals, StackValue, add_path_in_cell, add_to_cell_in_place, path_exists_in_cell, read_cell,
-    resolve_weak_coroutines, set_index_in_cell, set_path_in_cell, write_cell,
+    Cell, Closure, Locals, StackValue, add_number_to_cell, add_path_in_cell, add_to_cell_in_place, path_exists_in_cell,
+    read_cell, resolve_weak_coroutines, set_index_in_cell, set_path_in_cell, write_cell,
 };
 #[cfg(feature = "debugger")]
 use crate::ast::TokenId;
@@ -531,6 +531,11 @@ fn append_to_string_local(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -
 #[inline(never)]
 fn add_to_local_in_place(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -> VmResult<bool> {
     if let Some(cell) = locals.captured_cell(local) {
+        if let RuntimeValue::Number(number) = rhs
+            && add_number_to_cell(cell, *number)
+        {
+            return Ok(true);
+        }
         return add_to_cell_in_place(cell, rhs).map_err(VmError::from);
     }
     match locals.direct_runtime_value_mut(local) {
@@ -849,6 +854,11 @@ fn add_assign_upvalue(
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<()> {
+    if let RuntimeValue::Number(number) = &rhs
+        && add_number_to_cell(cell, *number)
+    {
+        return Ok(());
+    }
     if !add_to_cell_in_place(cell, &rhs).map_err(VmError::from)? {
         let lhs = into_runtime_value(read_cell(cell), chunks);
         let result = eval_binary_op(
@@ -1443,18 +1453,6 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 stack.pop().expect("verified bytecode keeps an operand")
             }};
         }
-        // Moves the top `argc` operands into `args` in evaluation order, without pop-and-reverse.
-        macro_rules! pop_args_in_order {
-            ($args:expr, $argc:expr) => {{
-                let argc = $argc as usize;
-                debug_assert!(
-                    stack.len() >= frame.stack_base as usize + argc,
-                    "verified bytecode underflowed the stack"
-                );
-                let start = stack.len() - argc;
-                $args.extend(stack.drain(start..));
-            }};
-        }
         macro_rules! pop_value {
             () => {{ into_runtime_value(pop!(), chunks) }};
         }
@@ -1522,11 +1520,10 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 )?;
                 break $label FrameOutcome::Enter(new_frame);
             } else {
-                let mut args = execution.limits.take_stack();
-                pop_args_in_order!(args, $argc);
-                let step = call_stack_value::<CHECK_TIMEOUT>(
-                    callee,
-                    &mut args,
+                if let Some(new_frame) = call_with_stack_args::<CHECK_TIMEOUT>(
+                    Some(callee),
+                    $argc,
+                    stack,
                     CallSite {
                         locals,
                         chunk,
@@ -1537,12 +1534,9 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     execution,
                     #[cfg(feature = "debugger")]
                     debug,
-                );
-                execution.limits.recycle_stack(args);
-                match step? {
-                    CallStep::Value(v) => stack.push(v),
-                    CallStep::Enter(new_frame) => break $label FrameOutcome::Enter(new_frame),
-                }
+                )? {
+ break $label FrameOutcome::Enter(new_frame);
+ }
             }
         }};
     }
@@ -1874,16 +1868,8 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     }
                 }
                 OpCode::UpdateLocalLocal { op, local, value } => {
-                    let b = local_runtime_value(locals, *value, chunks)?;
-                    let appended = *op == BinaryOp::Add && append_to_string_local(locals, *local, &b);
-                    if !appended
-                        && !(*op == BinaryOp::Add
-                            && add_to_local_in_place(locals, *local, &b).map_err(|e| locate(chunk, ip, e))?)
-                    {
-                        let a = local_runtime_value(locals, *local, chunks)?;
-                        let result = eval_binary_op(*op, a, b, locals, chunks, execution.env, execution.host_functions)
-                            .map_err(|e| locate(chunk, ip, e))?;
-                        locals.set(*local, StackValue::Value(result));
+                    if !update_number_local(locals, *op, *local, *value) {
+                        update_local_local(*op, *local, *value, locals, chunks, execution, chunk, ip)?;
                     }
                 }
                 OpCode::JumpIfFalseLocalLocal {
@@ -1983,18 +1969,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     stack.push(StackValue::Value(dict_spread(arr, source, chunk, ip)?));
                 }
                 OpCode::ArrayLenLocal(slot) => {
-                    let value = local_runtime_value(locals, *slot, chunks)?;
-                    let result = match value {
-                        RuntimeValue::Array(array) => RuntimeValue::Number(Number::new(array.len() as f64)),
-                        value => call_builtin(
-                            &LEN_IDENT,
-                            &[value],
-                            &current_self(locals, chunks),
-                            execution.env,
-                            execution.host_functions,
-                        )
-                        .map_err(|e| locate(chunk, ip, e))?,
-                    };
+                    let result = array_len_local(*slot, locals, chunks, execution).map_err(|e| locate(chunk, ip, e))?;
                     stack.push(StackValue::Value(result));
                 }
                 OpCode::BinaryLocalNumberConst { op, local, constant } => {
@@ -2003,22 +1978,8 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     stack.push(StackValue::Value(result));
                 }
                 OpCode::ArrayGetLocalAt { array_slot, index_slot } => {
-                    let array = local_runtime_value(locals, *array_slot, chunks)?;
-                    let index = local_runtime_value(locals, *index_slot, chunks)?;
-                    let result = match (array, index) {
-                        (RuntimeValue::Array(array), RuntimeValue::Number(index)) => resolve_index(index, array.len())
-                            .and_then(|i| array.get(i))
-                            .cloned()
-                            .unwrap_or(RuntimeValue::None),
-                        (array, index) => call_builtin(
-                            &GET_IDENT,
-                            &[array, index],
-                            &current_self(locals, chunks),
-                            execution.env,
-                            execution.host_functions,
-                        )
-                        .map_err(|e| locate(chunk, ip, e))?,
-                    };
+                    let result = array_get_local_at(*array_slot, *index_slot, locals, chunks, execution)
+                        .map_err(|e| locate(chunk, ip, e))?;
                     stack.push(StackValue::Value(result));
                 }
                 OpCode::DictGetLocalOrFail {
@@ -2144,6 +2105,12 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     stack.push(StackValue::Value(value));
                 }
                 OpCode::CallNative { func, ident, argc } => {
+                    if *argc == 2
+                        && *ident == *GET_IDENT
+                        && get_on_stack(stack).map_err(|e| locate(chunk, ip, VmError::from(e)))?
+                    {
+                        continue 'dispatch;
+                    }
                     let args = pop_call_args!(*argc);
                     let result =
                         builtin::eval_resolved_builtin(func, &borrow_self(locals, chunks), ident, args, execution.env)
@@ -2271,11 +2238,10 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         chunk_index: frame.chunk_index,
                         upvalues: frame.upvalues.clone(),
                     }));
-                    let mut args = execution.limits.take_stack();
-                    pop_args_in_order!(args, *argc);
-                    let step = call_stack_value::<CHECK_TIMEOUT>(
-                        callee,
-                        &mut args,
+                    if let Some(new_frame) = call_with_stack_args::<CHECK_TIMEOUT>(
+                        Some(callee),
+                        *argc,
+                        stack,
                         CallSite {
                             locals,
                             chunk,
@@ -2286,11 +2252,8 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         execution,
                         #[cfg(feature = "debugger")]
                         debug,
-                    );
-                    execution.limits.recycle_stack(args);
-                    match step? {
-                        CallStep::Value(v) => stack.push(v),
-                        CallStep::Enter(new_frame) => break 'dispatch tail_call_outcome(chunk, ip, new_frame),
+                    )? {
+                        break 'dispatch tail_call_outcome(chunk, ip, new_frame);
                     }
                 }
                 OpCode::CallSelf(argc) => {
@@ -2421,11 +2384,10 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         // variadic/optional params, `partial`-bound closures) runs often enough in
                         // higher-order builtins that a fresh heap allocation per call is worth
                         // avoiding.
-                        let mut args = execution.limits.take_stack();
-                        pop_args_in_order!(args, *argc);
-                        let step = call_stack_value::<CHECK_TIMEOUT>(
-                            callee,
-                            &mut args,
+                        if let Some(new_frame) = call_with_stack_args::<CHECK_TIMEOUT>(
+                            Some(callee),
+                            *argc,
+                            stack,
                             CallSite {
                                 locals,
                                 chunk,
@@ -2436,11 +2398,8 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                             execution,
                             #[cfg(feature = "debugger")]
                             debug,
-                        );
-                        execution.limits.recycle_stack(args);
-                        match step? {
-                            CallStep::Value(v) => stack.push(v),
-                            CallStep::Enter(new_frame) => break 'dispatch FrameOutcome::Enter(new_frame),
+                        )? {
+                            break 'dispatch FrameOutcome::Enter(new_frame);
                         }
                     }
                 }
@@ -2512,12 +2471,10 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         break 'dispatch FrameOutcome::Enter(new_frame);
                     } else {
                         // See the `CallLocal` non-fixed-arity path above for why this is pooled.
-                        let mut args = execution.limits.take_stack();
-                        pop_args_in_order!(args, *argc);
-                        let callee = pop!();
-                        let step = call_stack_value::<CHECK_TIMEOUT>(
-                            callee,
-                            &mut args,
+                        if let Some(new_frame) = call_with_stack_args_inline::<CHECK_TIMEOUT>(
+                            None,
+                            *argc,
+                            stack,
                             CallSite {
                                 locals,
                                 chunk,
@@ -2528,11 +2485,8 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                             execution,
                             #[cfg(feature = "debugger")]
                             debug,
-                        );
-                        execution.limits.recycle_stack(args);
-                        match step? {
-                            CallStep::Value(v) => stack.push(v),
-                            CallStep::Enter(new_frame) => break 'dispatch FrameOutcome::Enter(new_frame),
+                        )? {
+                            break 'dispatch FrameOutcome::Enter(new_frame);
                         }
                     }
                 }
@@ -3164,15 +3118,30 @@ fn eval_local_local_binary_op(
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
-    if is_comparison(op) {
-        let direct = locals
-            .direct_runtime_value(left)
-            .zip(locals.direct_runtime_value(right));
-        if let Some((left, right)) = direct {
+    let direct = locals
+        .direct_runtime_value(left)
+        .zip(locals.direct_runtime_value(right));
+    if let Some((left, right)) = direct {
+        if let (RuntimeValue::Number(left), RuntimeValue::Number(right)) = (left, right) {
+            return eval_number_binary_op(op, *left, *right);
+        }
+        if is_comparison(op) {
             return Ok(cmp_op(op, left, right));
         }
     }
 
+    eval_local_local_general(op, locals, left, right, chunks, execution)
+}
+
+#[inline(always)]
+fn eval_local_local_general(
+    op: BinaryOp,
+    locals: &Locals,
+    left: u16,
+    right: u16,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
     let left = local_runtime_value(locals, left, chunks)?;
     let right = local_runtime_value(locals, right, chunks)?;
     eval_binary_op(op, left, right, locals, chunks, execution.env, execution.host_functions)
@@ -3189,12 +3158,27 @@ fn eval_local_const_binary_op(
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
     let constant_value = &chunk.constants[constant as usize];
-    if is_comparison(op)
-        && let Some(local_value) = locals.direct_runtime_value(local)
-    {
-        return Ok(cmp_op(op, local_value, constant_value));
+    if let Some(local_value) = locals.direct_runtime_value(local) {
+        if let (RuntimeValue::Number(left), RuntimeValue::Number(right)) = (local_value, constant_value) {
+            return eval_number_binary_op(op, *left, *right);
+        }
+        if is_comparison(op) {
+            return Ok(cmp_op(op, local_value, constant_value));
+        }
     }
 
+    eval_local_const_general(op, locals, local, constant_value, chunks, execution)
+}
+
+#[inline(never)]
+fn eval_local_const_general(
+    op: BinaryOp,
+    locals: &Locals,
+    local: u16,
+    constant_value: &RuntimeValue,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
     let local_value = local_runtime_value(locals, local, chunks)?;
     eval_binary_op(
         op,
@@ -3258,6 +3242,116 @@ pub(super) fn number_arithmetic(op: BinaryOp, left: Number, right: Number) -> Op
         BinaryOp::Mod if !right.is_zero() => Some(left % right),
         _ => None,
     }
+}
+
+/// Replaces a target and key on top of the stack with `get(target, key)`, skipping the builtin
+/// call's argument packing. Returns `false`, leaving the stack alone, when either is not a plain value.
+#[inline(never)]
+fn get_on_stack(stack: &mut Vec<StackValue>) -> Result<bool, builtin::Error> {
+    let [.., StackValue::Value(_), StackValue::Value(_)] = stack.as_slice() else {
+        return Ok(false);
+    };
+    let Some(StackValue::Value(key)) = stack.pop() else {
+        return Ok(false);
+    };
+    if let Some(StackValue::Value(target)) = stack.last_mut() {
+        *target = builtin::get_value(target, &key)?;
+    }
+    Ok(true)
+}
+
+/// Runs `local op= value` in place when both locals directly hold numbers. Returns `false`, leaving
+/// the locals alone, for every other operand shape and for a division by zero.
+#[inline(always)]
+fn update_number_local(locals: &mut Locals, op: BinaryOp, local: u16, value: u16) -> bool {
+    let Some(&RuntimeValue::Number(rhs)) = locals.direct_runtime_value(value) else {
+        return false;
+    };
+    let Some(number) = locals.direct_number_mut(local) else {
+        return false;
+    };
+    let Some(result) = number_arithmetic(op, *number, rhs) else {
+        return false;
+    };
+    *number = result;
+    true
+}
+
+/// General route of `UpdateLocalLocal`: string and array appends, captured locals, errors.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn update_local_local(
+    op: BinaryOp,
+    local: u16,
+    value: u16,
+    locals: &mut Locals,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+    chunk: &Chunk,
+    ip: usize,
+) -> VmResult<()> {
+    let b = local_runtime_value(locals, value, chunks)?;
+    if op == BinaryOp::Add
+        && (append_to_string_local(locals, local, &b)
+            || add_to_local_in_place(locals, local, &b).map_err(|e| locate(chunk, ip, e))?)
+    {
+        return Ok(());
+    }
+    let a = local_runtime_value(locals, local, chunks)?;
+    let result = eval_binary_op(op, a, b, locals, chunks, execution.env, execution.host_functions)
+        .map_err(|e| locate(chunk, ip, e))?;
+    locals.set(local, StackValue::Value(result));
+    Ok(())
+}
+
+/// `len` of a local, reading a directly stored array without cloning it.
+#[inline(never)]
+fn array_len_local(
+    slot: u16,
+    locals: &Locals,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
+    if let Some(RuntimeValue::Array(array)) = locals.direct_runtime_value(slot) {
+        return Ok(RuntimeValue::Number(Number::new(array.len() as f64)));
+    }
+    let value = local_runtime_value(locals, slot, chunks)?;
+    call_builtin(
+        &LEN_IDENT,
+        &[value],
+        &current_self(locals, chunks),
+        execution.env,
+        execution.host_functions,
+    )
+}
+
+/// `get(array, index)` of two locals, reading directly stored operands without cloning them.
+#[inline(never)]
+fn array_get_local_at(
+    array_slot: u16,
+    index_slot: u16,
+    locals: &Locals,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
+    if let (Some(RuntimeValue::Array(array)), Some(RuntimeValue::Number(index))) = (
+        locals.direct_runtime_value(array_slot),
+        locals.direct_runtime_value(index_slot),
+    ) {
+        return Ok(resolve_index(*index, array.len())
+            .and_then(|i| array.get(i))
+            .cloned()
+            .unwrap_or(RuntimeValue::None));
+    }
+    let array = local_runtime_value(locals, array_slot, chunks)?;
+    let index = local_runtime_value(locals, index_slot, chunks)?;
+    call_builtin(
+        &GET_IDENT,
+        &[array, index],
+        &current_self(locals, chunks),
+        execution.env,
+        execution.host_functions,
+    )
 }
 
 /// Replaces the two numbers on top of the stack with the result of `op`, returning `false` and
