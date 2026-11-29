@@ -79,10 +79,18 @@ function Install-Mq {
         }
         $file = Join-Path $TempDir 'checksums.txt'
         [IO.File]::WriteAllText($file, $Checksums)
-        & cosign verify-blob --bundle $bundle `
-            --certificate-identity-regexp "^https://github\.com/$repo/\.github/workflows/release\.yml@refs/tags/v" `
-            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' $file *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'Signature verification failed for checksums.txt, aborting installation' }
+        # Windows PowerShell 5.1 turns redirected native stderr into a terminating error under 'Stop'.
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & cosign verify-blob --bundle $bundle `
+                --certificate-identity-regexp "^https://github\.com/$repo/\.github/workflows/release\.yml@refs/tags/v" `
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' $file *> $null
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
+        if ($exitCode -ne 0) { throw 'Signature verification failed for checksums.txt, aborting installation' }
         Write-Log 'Signature verified for checksums.txt'
     }
 

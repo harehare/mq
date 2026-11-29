@@ -72,7 +72,7 @@ Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.10.2/
 
 ### Verifying releases
 
-Each release ships `checksums.txt` (covers the binaries and the SBOM), `checksums.txt.sigstore.json` (a cosign signature of `checksums.txt`) and `mq.cdx.json` (a CycloneDX SBOM). Binaries also carry GitHub build provenance and SBOM attestations.
+Each release ships `checksums.txt` (covers the binaries and the SBOM), `checksums.txt.sigstore.json` (a cosign signature of `checksums.txt`) and `mq-<target>.cdx.json` (a CycloneDX SBOM of the `mq` binary for each target). Every binary carries GitHub build provenance, and each `mq` binary also carries an SBOM attestation for its own target.
 
 ```sh
 # Verify a binary with its GitHub attestation
