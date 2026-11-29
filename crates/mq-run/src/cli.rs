@@ -791,8 +791,12 @@ impl ProgramArgs {
     /// `extra_write` lists paths the CLI itself writes (`-o`, `--in-place`).
     fn os_sandbox_policy(&self, extra_write: Vec<PathBuf>) -> crate::os_sandbox::Policy {
         let unsafe_all = self.allow_all || matches!(self.sandbox, Some(SandboxProfile::Unsafe));
+        #[cfg(feature = "http-import")]
+        let allow_net_given = self.allow_net.is_some();
+        #[cfg(not(feature = "http-import"))]
+        let allow_net_given = false;
         let net = unsafe_all
-            || self.allow_net.is_some()
+            || allow_net_given
             || matches!(self.sandbox, Some(SandboxProfile::Networked))
             || self.http_import_requested();
         let mut policy = crate::os_sandbox::Policy {
