@@ -1,6 +1,6 @@
 //! Keeps environment variables from being baked into compiled programs.
 use crate::Shared;
-use crate::io::{FileMetadata, HttpRequestSpec, Io, IoError, IoReader};
+use crate::io::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -118,7 +118,7 @@ impl Io for CompileTimeIo {
         self.inner.current_dir()
     }
 
-    fn execute(&self, command: &str, args: &[String]) -> Result<String, IoError> {
-        self.inner.execute(command, args)
+    fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError> {
+        self.inner.execute(command, args, options)
     }
 }

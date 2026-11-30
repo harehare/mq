@@ -5292,6 +5292,87 @@ fn test_system_capability_gate_and_success() {
     assert!(call("system", vec![RuntimeValue::Number(42.into())]).is_err());
 }
 
+#[cfg(all(feature = "process-io", unix))]
+fn system_with_options(script: &str, options: &[(&str, RuntimeValue)]) -> Result<RuntimeValue, Error> {
+    let mut dict = DictMap::default();
+    for (key, value) in options {
+        dict.insert(Ident::new(key), value.clone());
+    }
+    let sh_args = ["-c", script].map(|s| RuntimeValue::String(Shared::new(s.into())));
+    call(
+        "system",
+        vec![
+            RuntimeValue::String(Shared::new("sh".into())),
+            RuntimeValue::Array(Shared::new(sh_args.to_vec())),
+            RuntimeValue::Dict(Shared::new(dict)),
+        ],
+    )
+}
+
+#[cfg(all(feature = "process-io", unix))]
+#[test]
+fn test_system_options() {
+    let _guard = io_context::scoped(Shared::new(SandboxedIo::new(NativeIo::default()).allow_run(true)));
+    let text = |s: &str| RuntimeValue::String(Shared::new(s.into()));
+    let get = |value: &RuntimeValue, key: &str| value.get(key).cloned().unwrap();
+
+    // check defaults to true: a non-zero exit is an error carrying the stderr.
+    let Err(Error::Runtime(msg)) = system_with_options("echo oops >&2; exit 2", &[]) else {
+        panic!("expected a runtime error");
+    };
+    assert_eq!(msg, "Failed to execute sh: `sh` exited with exit status: 2: oops");
+
+    // check: false returns the exit code and both streams instead of failing.
+    let result = system_with_options(
+        "echo out; echo err >&2; exit 2",
+        &[("check", RuntimeValue::Boolean(false))],
+    )
+    .unwrap();
+    assert_eq!(get(&result, "status"), RuntimeValue::Number(2.into()));
+    assert_eq!(get(&result, "stdout"), text("out\n"));
+    assert_eq!(get(&result, "stderr"), text("err\n"));
+
+    // stdin and cwd are forwarded; check: true keeps returning the bare stdout string.
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    let result = system_with_options(
+        "cat; pwd",
+        &[("stdin", text("in")), ("cwd", text(&dir.to_string_lossy()))],
+    )
+    .unwrap();
+    assert_eq!(result, text(&format!("in{}\n", dir.display())));
+
+    // A timeout is an error even with check: false.
+    let result = system_with_options(
+        "sleep 30",
+        &[
+            ("timeout", RuntimeValue::Number(0.1.into())),
+            ("check", RuntimeValue::Boolean(false)),
+        ],
+    );
+    assert!(matches!(result, Err(Error::Runtime(m)) if m.contains("timed out")));
+}
+
+#[cfg(all(feature = "process-io", unix))]
+#[test]
+fn test_system_rejects_bad_options() {
+    let _guard = io_context::scoped(Shared::new(SandboxedIo::new(NativeIo::default()).allow_run(true)));
+    for (key, value) in [
+        ("bogus", RuntimeValue::Boolean(true)),
+        ("check", RuntimeValue::Number(1.into())),
+        ("cwd", RuntimeValue::Number(1.into())),
+        ("timeout", RuntimeValue::Number((-1).into())),
+        ("timeout", RuntimeValue::String(Shared::new("1".into()))),
+    ] {
+        assert!(
+            matches!(
+                system_with_options("true", &[(key, value.clone())]),
+                Err(Error::Runtime(_))
+            ),
+            "{key}={value:?} should be rejected"
+        );
+    }
+}
+
 #[cfg(feature = "file-io")]
 fn image_value(url: &str) -> RuntimeValue {
     RuntimeValue::Markdown(

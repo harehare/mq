@@ -1558,9 +1558,26 @@ fn register_io(ctx: &mut InferenceContext) {
 
 /// Utility functions: coalesce, convert
 fn register_utility(ctx: &mut InferenceContext) {
-    // system: (command) -> string, (command, [string]) -> string
+    // system: (command) -> string, (command, [string]) -> string. With an options dict
+    // (`cwd`, `stdin`, `timeout`, `check`) the result is a string, or the `{status, stdout, stderr}`
+    // record when `check` is false.
     register_unary(ctx, "system", Type::String, Type::String);
     register_binary(ctx, "system", Type::String, Type::array(Type::String), Type::String);
+    register_ternary(
+        ctx,
+        "system",
+        Type::String,
+        Type::array(Type::String),
+        Type::dict(Type::String, Type::union(vec![Type::String, Type::Number, Type::Bool])),
+        Type::union(vec![
+            Type::String,
+            closed_record(&[
+                ("status", Type::union(vec![Type::Number, Type::None])),
+                ("stdout", Type::String),
+                ("stderr", Type::String),
+            ]),
+        ]),
+    );
 
     // partial: (fn, bound args...) -> fn over the remaining parameters. The signature follows the
     // arity of `fn`, so calls are typed by `InferenceContext::partial_signature`. This entry only
