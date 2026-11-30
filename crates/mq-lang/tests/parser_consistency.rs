@@ -1,4 +1,5 @@
 //! Differential tests between the AST parser and the error-recovering CST parser.
+#![allow(clippy::disallowed_methods)]
 
 use std::path::{Path, PathBuf};
 

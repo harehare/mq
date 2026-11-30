@@ -24,6 +24,7 @@ Use `just`, not bare `cargo test`.
 ## Conventions
 
 - Use `miette` for user-facing errors. Avoid panics.
+- In `mq-lang`, route file, env, process and network access through the `Io` trait. `crates/mq-lang/clippy.toml` bans direct calls; allow only in `NativeIo` and the module cache.
 - Public items get doc comments. Keep comments and clap help text terse, only on non-obvious parts.
 - Do not write migration or "what changed from the old parser/markdown-rs" notes in docs or comments. Put that in the commit message.
 - Delete code that a change makes unused or always-false, even if the diff grows.
