@@ -279,6 +279,77 @@ mod tests {
         assert!(matches!(resolver.resolve("mymod"), Err(ModuleError::NotFound(_))));
     }
 
+    /// Search dir `<root>/allowed` (the only read grant) next to `<root>/outside/secret.mq`.
+    fn sandboxed_resolver_with_secret() -> (TempDir, PathBuf, LocalFsModuleResolver) {
+        use crate::io::SandboxedIo;
+
+        let root = TempDir::new().unwrap();
+        let allowed = root.path().join("allowed");
+        let outside = root.path().join("outside");
+        std::fs::create_dir(&allowed).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(allowed.join("ok.mq"), "def ok(): 1;").unwrap();
+        std::fs::write(outside.join("secret.mq"), "def secret(): 1;").unwrap();
+
+        let resolver = LocalFsModuleResolver::with_io(
+            Shared::new(SandboxedIo::new(NativeIo::default()).allow_read(vec![allowed.clone()])),
+            Some(vec![allowed.clone()]),
+        );
+        (root, allowed, resolver)
+    }
+
+    #[test]
+    fn test_sandboxed_resolves_module_inside_grant() {
+        let (_root, _allowed, resolver) = sandboxed_resolver_with_secret();
+        assert_eq!(resolver.resolve("ok").unwrap(), "def ok(): 1;");
+    }
+
+    #[rstest]
+    #[case("../outside/secret")]
+    #[case("sub/../../outside/secret")]
+    #[case("./../outside/secret")]
+    fn test_sandboxed_rejects_parent_dir_module_name(#[case] name: &str) {
+        let (_root, _allowed, resolver) = sandboxed_resolver_with_secret();
+        assert!(matches!(resolver.resolve(name), Err(ModuleError::NotFound(_))));
+        assert!(matches!(resolver.get_path(name), Err(ModuleError::NotFound(_))));
+    }
+
+    #[test]
+    fn test_sandboxed_rejects_absolute_module_name() {
+        let (root, _allowed, resolver) = sandboxed_resolver_with_secret();
+        let absolute = root.path().join("outside").join("secret");
+        let name = absolute.to_str().unwrap();
+        assert!(matches!(resolver.resolve(name), Err(ModuleError::NotFound(_))));
+        assert!(matches!(resolver.get_path(name), Err(ModuleError::NotFound(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_sandboxed_rejects_symlinked_module_file() {
+        let (root, allowed, resolver) = sandboxed_resolver_with_secret();
+        std::os::unix::fs::symlink(root.path().join("outside/secret.mq"), allowed.join("linked.mq")).unwrap();
+        assert!(matches!(resolver.resolve("linked"), Err(ModuleError::NotFound(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_sandboxed_rejects_symlinked_module_dir() {
+        let (root, allowed, resolver) = sandboxed_resolver_with_secret();
+        std::os::unix::fs::symlink(root.path().join("outside"), allowed.join("linkdir")).unwrap();
+        assert!(matches!(
+            resolver.resolve("linkdir/secret"),
+            Err(ModuleError::NotFound(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_sandboxed_module_names_skips_symlink_escape() {
+        let (root, allowed, resolver) = sandboxed_resolver_with_secret();
+        std::os::unix::fs::symlink(root.path().join("outside"), allowed.join("escape")).unwrap();
+        assert_eq!(resolver.module_names(), vec!["ok".to_string()]);
+    }
+
     #[test]
     fn test_with_io_allows_reads_when_granted() {
         use crate::io::SandboxedIo;
