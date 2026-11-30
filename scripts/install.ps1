@@ -4,6 +4,7 @@
 #
 # Options are passed as environment variables because `irm | iex` cannot take arguments:
 #   MQ_VERSION     Release tag to install (e.g. v0.9.3). Defaults to the latest release.
+#   MQ_ALLOW_UNSIGNED  Set to 1 to skip a missing signature bundle (releases before signing only).
 #   MQ_HOME        Installation directory. Defaults to $HOME\.local\bin.
 #   MQ_WITH_DEBUG  Set to 1 to also install mq-dbg.
 #   MQ_NO_MODIFY_PATH  Set to 1 to leave the user PATH untouched.
@@ -46,11 +47,16 @@ function Install-Mq {
         }
     }
 
+    # Resolve the tag once so every asset and the signing identity refer to the same release.
+    if (-not $Version) {
+        $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
+        $Version = $latest.tag_name
+        if (-not $Version) { throw 'Failed to get the latest version' }
+        Write-Log "Latest version: $Version"
+    }
+
     function Get-ReleaseUrl([string]$FileName) {
-        if ($Version) {
-            return "https://github.com/$repo/releases/download/$Version/$FileName"
-        }
-        return "https://github.com/$repo/releases/latest/download/$FileName"
+        return "https://github.com/$repo/releases/download/$Version/$FileName"
     }
 
     # checksums.txt lines look like "<sha256>  <artifact dir>/<file name>".
@@ -74,8 +80,11 @@ function Install-Mq {
         try {
             Invoke-WebRequest -Uri (Get-ReleaseUrl 'checksums.txt.sigstore.json') -OutFile $bundle -UseBasicParsing
         } catch {
-            Write-Log 'No signature published for this release, skipping signature verification'
-            return
+            if ($env:MQ_ALLOW_UNSIGNED -eq '1') {
+                Write-Warn 'Could not download the signature bundle, continuing because MQ_ALLOW_UNSIGNED=1'
+                return
+            }
+            throw "Could not download the signature bundle for $Version. Set MQ_ALLOW_UNSIGNED=1 only for releases published before signing"
         }
         $file = Join-Path $TempDir 'checksums.txt'
         [IO.File]::WriteAllText($file, $Checksums)
@@ -84,7 +93,7 @@ function Install-Mq {
         $ErrorActionPreference = 'Continue'
         try {
             & cosign verify-blob --bundle $bundle `
-                --certificate-identity-regexp "^https://github\.com/$repo/\.github/workflows/release\.yml@refs/tags/v" `
+                --certificate-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$Version" `
                 --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' $file *> $null
             $exitCode = $LASTEXITCODE
         } finally {

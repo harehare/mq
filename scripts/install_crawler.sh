@@ -119,6 +119,7 @@ get_download_url() {
 verify_checksums_signature() {
     local checksums_url="$1"
     local checksums_file="$2"
+    local version="$3"
 
     if ! command -v cosign &> /dev/null; then
         log "cosign not found, skipping signature verification (checksum only)"
@@ -129,14 +130,17 @@ verify_checksums_signature() {
     bundle_file=$(mktemp)
     if ! curl -fsSL "${checksums_url}.sigstore.json" -o "$bundle_file"; then
         rm -f "$bundle_file"
-        warn "No signature published for this release, skipping signature verification"
-        return 0
+        if [[ "${MQ_ALLOW_UNSIGNED:-}" == "1" ]]; then
+            warn "Could not download the signature bundle, continuing because MQ_ALLOW_UNSIGNED=1"
+            return 0
+        fi
+        error "Could not download the signature bundle for $version. Set MQ_ALLOW_UNSIGNED=1 only for releases published before signing"
     fi
 
     log "Verifying signature of checksums file..."
     if cosign verify-blob \
         --bundle "$bundle_file" \
-        --certificate-identity-regexp "^https://github\.com/$MQ_REPO/\.github/workflows/release\.yml@refs/tags/v" \
+        --certificate-identity "https://github.com/$MQ_REPO/.github/workflows/release.yml@refs/tags/$version" \
         --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
         "$checksums_file" > /dev/null 2>&1; then
         rm -f "$bundle_file"
@@ -160,7 +164,7 @@ download_checksums() {
         return 1
     fi
 
-    verify_checksums_signature "$checksums_url" "$checksums_file" || {
+    verify_checksums_signature "$checksums_url" "$checksums_file" "$version" || {
         rm -f "$checksums_file"
         error "Signature verification failed for checksums file, aborting installation"
     }

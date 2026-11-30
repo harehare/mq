@@ -81,12 +81,12 @@ gh attestation verify mq-x86_64-unknown-linux-gnu --repo harehare/mq
 # Verify the signature of checksums.txt, then the file hashes
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/harehare/mq/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity 'https://github.com/harehare/mq/.github/workflows/release.yml@refs/tags/<tag>' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum --check --ignore-missing checksums.txt
 ```
 
-The install scripts verify the checksum, and also the signature when `cosign` is installed.
+The install scripts verify the checksum, and also the signature (bound to the installed tag) when `cosign` is installed. A missing signature bundle aborts the install; set `MQ_ALLOW_UNSIGNED=1` only for releases published before signing.
 
 ## Homebrew
 
