@@ -198,6 +198,9 @@ fn units(nodes: &[Node]) -> Vec<Unit> {
             };
             match &mut paragraph {
                 Some((end_line, text, _, _)) if position.start.line <= *end_line + 1 => {
+                    if position.start.line > *end_line && !text.last().is_some_and(|t| t.ends_with('\n')) {
+                        text.push("\n".to_string());
+                    }
                     *end_line = position.end.line;
                     text.push(node.to_string());
                 }
@@ -338,6 +341,11 @@ mod tests {
         "| x | y |\n|---|---|\n| a \\| b | c |\n",
         "| x | y |\n|---|---|\n| a | b \\| c |\n",
         vec![(EditKind::Update, "table_row", "")]
+    )]
+    #[case::html_comment_absorbs_next_line(
+        "<!-- note -->\n**bold**\n",
+        "<!-- note -->**bold**\n",
+        vec![(EditKind::Update, "html", "")]
     )]
     #[case::paragraphs_merge(
         "**one**\n\n[two](https://example.com)\n",
