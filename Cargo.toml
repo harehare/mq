@@ -85,7 +85,7 @@ nix = {version = "0.32", default-features = false, features = ["fs"]}
 md5 = "0.8.0"
 miette = "7.6.0"
 mimalloc = "0.1.48"
-notify = "8.2.0"
+notify = "9.0.0"
 opfs = "0.3.1"
 percent-encoding = "2.3.2"
 proptest = "1.11"
@@ -96,7 +96,7 @@ ignore = "0.4.31"
 regex = {version = "1.13", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case", "unicode-gencat", "unicode-script"]}
 reqwest = {version = "0.13"}
 robots_txt = "0.7"
-rstest = "0.28.0"
+rstest = "0.29.0"
 hashbrown = {version = "0.17.1", default-features = false}
 rustc-hash = "2.1.2"
 rustyline = {version = "19.0.0", default-features = false}
