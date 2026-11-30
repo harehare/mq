@@ -1,0 +1,68 @@
+name: mq-bench
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - 'crates/mq-lang/**'
+      - 'crates/mq-bench/**'
+  pull_request:
+    branches: ["main"]
+    paths:
+      - 'crates/mq-lang/**'
+      - 'crates/mq-bench/**'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mq-bench:
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+      - name: Build mq-bench
+        run: cargo build --release -p mq-bench
+
+      - name: Run benches
+        if: github.event_name == 'push'
+        run: >
+          target/release/mq-bench crates/mq-lang/benches/mq_benches.mq
+          --format json --output results.json
+
+      - name: Save main results
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mq-bench-baseline
+          path: results.json
+          retention-days: 30
+
+      - name: Download main results
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --workflow mq-bench.yml --branch main --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId')
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --name mq-bench-baseline --dir baseline || true
+          fi
+
+      - name: Compare with main
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ ! -f baseline/results.json ]; then
+            echo "No baseline from main yet, skipping the comparison." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Reference only: timings on shared runners are noisy, so this never fails the PR.
+          target/release/mq-bench crates/mq-lang/benches/mq_benches.mq \
+            --baseline baseline/results.json --format markdown --output comparison.md
+          { echo "## mq-bench vs main"; echo; cat comparison.md; } >> "$GITHUB_STEP_SUMMARY"

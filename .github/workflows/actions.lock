@@ -11,6 +11,10 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'codspeedhq/action@v5.6.3'
         - 'extractions/setup-just@v4.0.0'
+    '.github/workflows/bench-mq.yml':
+        - 'actions-rust-lang/setup-rust-toolchain@v2.0.1'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/cargo-publish.yml':
         - 'actions-rust-lang/setup-rust-toolchain@v2.0.1'
         - 'actions/checkout@v7.0.1'
