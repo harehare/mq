@@ -1953,6 +1953,48 @@ fn test_diff_structural_parses_text_output_as_markdown_for_mdx_input() {
     assert!(stdout.contains("- h1: # Literal { brace"), "{stdout}");
 }
 
+#[test]
+fn test_diff_structural_raw_output_parses_mdx_expression() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.mdx");
+    std::fs::write(&file, "\\{name}\n").unwrap();
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args([
+        "--unbuffered",
+        "-U",
+        "--diff=structural",
+        "-F",
+        "raw",
+        "to_mdx(\"{name}\") | first()",
+    ])
+    .arg(&file)
+    .assert()
+    .code(1);
+}
+
+#[test]
+fn test_diff_structural_raw_output_falls_back_to_markdown_for_invalid_mdx() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.mdx");
+    std::fs::write(&file, "# title\n").unwrap();
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    let assert = cmd
+        .args([
+            "--unbuffered",
+            "-U",
+            "--diff=structural",
+            "-F",
+            "raw",
+            "\"<unclosed {\"",
+        ])
+        .arg(&file)
+        .assert()
+        .code(1)
+        .stderr("");
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("+ "), "{stdout}");
+}
+
 #[rstest]
 #[case::changed(".h1 | upcase()", "# title\n", 1)]
 #[case::unchanged("self", "# title\n", 0)]

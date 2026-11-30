@@ -4037,15 +4037,23 @@ impl Cli {
         };
         let mut engine = DefaultEngine::default();
         let original_is_mdx = self.is_mdx_input(file);
-        let rendered_is_mdx = original_is_mdx && matches!(self.resolved_output_format(), OutputFormat::Markdown);
-        for (name, text, mdx) in [
-            ("__diff_old", original, original_is_mdx),
-            ("__diff_new", rendered, rendered_is_mdx),
-        ] {
-            engine
-                .define_value(name, parse(text, mdx)?)
-                .map_err(|e| miette!("{e}"))?;
-        }
+        let rendered_is_mdx = original_is_mdx
+            && matches!(
+                self.resolved_output_format(),
+                OutputFormat::Markdown | OutputFormat::Raw
+            );
+        let new_value = if rendered_is_mdx && matches!(self.resolved_output_format(), OutputFormat::Raw) {
+            // Raw output is free text: read it as MDX when it is valid MDX, otherwise as Markdown.
+            parse(rendered, true).or_else(|_| parse(rendered, false))?
+        } else {
+            parse(rendered, rendered_is_mdx)?
+        };
+        engine
+            .define_value("__diff_old", parse(original, original_is_mdx)?)
+            .map_err(|e| miette!("{e}"))?;
+        engine
+            .define_value("__diff_new", new_value)
+            .map_err(|e| miette!("{e}"))?;
         let result = engine
             .eval(
                 "structural_diff(__diff_old, __diff_new)",
