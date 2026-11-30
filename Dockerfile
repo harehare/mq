@@ -6,7 +6,7 @@ COPY . /usr/src/app
 
 RUN cargo build -p mq-run --bin mq --release
 
-FROM gcr.io/distroless/cc:nonroot
+FROM gcr.io/distroless/cc:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
 
 COPY --from=builder --chown=nonroot:nonroot /usr/src/app/target/release/mq /usr/local/bin/mq
 
