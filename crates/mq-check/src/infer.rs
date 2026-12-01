@@ -235,6 +235,9 @@ pub struct NarrowingEntry {
 pub struct PendingNarrowing {
     /// The references in the branch that the narrowing applies to
     pub ref_ids: Vec<SymbolId>,
+    /// The type each reference had before the narrowing replaced it with a placeholder, in the
+    /// order of `ref_ids`. It keeps what an inner narrowing, applied first, already left.
+    pub previous: Vec<Type>,
     /// The narrowing to retry
     pub entry: NarrowingEntry,
 }
@@ -337,6 +340,9 @@ pub struct InferenceContext {
     type_narrowings: Vec<TypeNarrowing>,
     /// Complement narrowings waiting for their source type to be resolved
     pending_narrowings: Vec<PendingNarrowing>,
+    /// The type variable a narrowed reference had before its first narrowing, so a later
+    /// narrowing of the same reference can bind it again
+    narrowed_origins: FxHashMap<SymbolId, TypeVarId>,
     /// Types that references read instead of their variable's current type (the right-hand side
     /// of `x = x + 1` reads `x` as it was before the assignment)
     read_overrides: FxHashMap<SymbolId, Type>,
@@ -393,6 +399,7 @@ impl InferenceContext {
             deferred_try_catches: Vec::new(),
             type_narrowings: Vec::new(),
             pending_narrowings: Vec::new(),
+            narrowed_origins: FxHashMap::default(),
             read_overrides: FxHashMap::default(),
             cross_arm_narrowings: Vec::new(),
             strict_array,
@@ -973,6 +980,22 @@ impl InferenceContext {
             }
         }
         self.symbol_types.insert(symbol, ty);
+    }
+
+    /// Narrows the type of a reference. Constraints that mention the reference's original type
+    /// variable see the narrowed type, also when the reference is narrowed more than once.
+    pub fn narrow_symbol_type(&mut self, symbol: SymbolId, ty: Type) {
+        match self.symbol_types.get(&symbol) {
+            Some(Type::Var(old_var)) => {
+                self.narrowed_origins.insert(symbol, *old_var);
+            }
+            _ => {
+                if let Some(&origin) = self.narrowed_origins.get(&symbol) {
+                    self.bind_type_var(origin, ty.clone());
+                }
+            }
+        }
+        self.set_symbol_type(symbol, ty);
     }
 
     /// Sets the type of a symbol without binding the old type variable.

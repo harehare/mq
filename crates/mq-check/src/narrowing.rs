@@ -1149,7 +1149,14 @@ pub(crate) fn resolve_cross_arm_narrowings(
                 range,
             ));
         } else {
-            apply_narrowing_to_branch(ctx, *def_id, &remaining, *branch_id, &def_to_refs, &branch_descendants);
+            apply_narrowing_to_branch(
+                ctx,
+                *def_id,
+                Some(&remaining),
+                *branch_id,
+                &def_to_refs,
+                &branch_descendants,
+            );
         }
     }
 
@@ -1161,11 +1168,11 @@ pub(crate) fn resolve_cross_arm_narrowings(
 fn apply_narrowing_to_branch(
     ctx: &mut InferenceContext,
     def_id: SymbolId,
-    narrowed_type: &Type,
+    narrowed_type: Option<&Type>,
     branch_id: SymbolId,
     def_to_refs: &FxHashMap<SymbolId, Vec<SymbolId>>,
     branch_descendants: &FxHashMap<SymbolId, FxHashSet<SymbolId>>,
-) -> Vec<SymbolId> {
+) -> Vec<(SymbolId, Type)> {
     let mut applied = Vec::new();
     let Some(refs) = def_to_refs.get(&def_id) else {
         return applied;
@@ -1178,22 +1185,29 @@ fn apply_narrowing_to_branch(
         if !descendants.contains(&ref_id) {
             continue;
         }
-        applied.push(ref_id);
+        let previous = ctx
+            .get_symbol_type(ref_id)
+            .map(|ty| ctx.resolve_type(ty))
+            .unwrap_or(Type::Dynamic);
+        applied.push((ref_id, previous));
         // Narrowings of one reference compose (`is_h(x) && is_h1(x)`, nested ifs, `||` in the
-        // else branch), so a node type keeps only the kinds the reference still has.
+        // else branch, `elif` inside an else branch), so the reference keeps only what every
+        // narrowing leaves of it, whatever the order they are applied in.
+        // `None`: the narrowing has to wait, so each reference gets a variable of its own, which
+        // `refresh_pending_narrowings` binds. A shared one would let a narrowing of one
+        // reference leak into the others.
         let narrowed = match (
             narrowed_type,
             ctx.get_symbol_type(ref_id).map(|ty| ctx.resolve_type(ty)),
         ) {
-            (Type::Node(new), Some(Type::Node(current))) if current.intersects(*new) => {
-                Type::Node(current.intersect(*new))
-            }
-            _ => narrowed_type.clone(),
+            (None, _) => Type::Var(ctx.fresh_var()),
+            (Some(narrowed), Some(current)) => compose_narrowing(&current, narrowed),
+            (Some(narrowed), None) => narrowed.clone(),
         };
         // Use set_symbol_type (not _no_bind) to also update the substitution
         // chain for this Ref's type variable. This ensures deferred overload
         // resolution sees the narrowed type instead of the original union.
-        ctx.set_symbol_type(ref_id, narrowed);
+        ctx.narrow_symbol_type(ref_id, narrowed);
     }
     applied
 }
@@ -1214,8 +1228,15 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
             continue;
         }
         if let Some(narrowed) = compute_narrowed_type(ctx, &pending.entry) {
-            for ref_id in pending.ref_ids {
-                ctx.set_symbol_type(ref_id, narrowed.clone());
+            for (ref_id, previous) in pending.ref_ids.into_iter().zip(pending.previous) {
+                // Still the placeholder: nothing narrowed the reference since. Otherwise an inner
+                // narrowing already did, and this one composes with it.
+                let base = ctx
+                    .get_symbol_type(ref_id)
+                    .map(|ty| ctx.resolve_type(ty))
+                    .filter(|ty| !ty.is_var())
+                    .unwrap_or(previous);
+                ctx.narrow_symbol_type(ref_id, compose_narrowing(&base, &narrowed));
             }
         }
         settled = true;
@@ -1232,6 +1253,60 @@ fn is_pending_complement(ctx: &InferenceContext, entry: &NarrowingEntry) -> bool
             .is_some_and(|ty| ty.is_union() && ty.has_pending_var())
 }
 
+/// The type a reference has once `narrowed` applies to it on top of what it already is.
+///
+/// Node kinds intersect. Otherwise the members of `current` that `narrowed` also allows are kept
+/// (a member keeps its own element types, so `is_array(x)` leaves `[number]` and not `[?]`). When
+/// nothing is left, or either type is still a type variable, `narrowed` replaces it.
+fn compose_narrowing(current: &Type, narrowed: &Type) -> Type {
+    if let (Type::Node(current), Type::Node(narrowed)) = (current, narrowed)
+        && current.intersects(*narrowed)
+    {
+        return Type::Node(current.intersect(*narrowed));
+    }
+    let unsettled = |ty: &Type| match ty {
+        Type::Union(members) => members.iter().any(Type::is_var),
+        other => other.is_var(),
+    };
+    if current.is_dynamic() || current.is_never() || unsettled(current) || unsettled(narrowed) {
+        return narrowed.clone();
+    }
+    let allows = |member: &Type| {
+        let kind = |ty: &Type| match ty {
+            Type::Record(..) => std::mem::discriminant(&Type::Dict(Box::new(Type::Never), Box::new(Type::Never))),
+            other => std::mem::discriminant(other),
+        };
+        let others = match narrowed {
+            Type::Union(members) => members.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        others.iter().any(|other| match (member, other) {
+            (Type::Node(have), Type::Node(tested)) => have.intersects(*tested),
+            _ => kind(member) == kind(other),
+        })
+    };
+    let tested = match narrowed {
+        Type::Union(members) => members
+            .iter()
+            .find_map(|m| if let Type::Node(set) = m { Some(*set) } else { None }),
+        Type::Node(set) => Some(*set),
+        _ => None,
+    };
+    let keep = |member: &Type| match (member, tested) {
+        (Type::Node(have), Some(tested)) => Type::Node(have.intersect(tested)),
+        _ => member.clone(),
+    };
+    let kept: Vec<Type> = match current {
+        Type::Union(members) => members.iter().filter(|member| allows(member)).map(keep).collect(),
+        single => allows(single).then(|| keep(single)).into_iter().collect(),
+    };
+    if kept.is_empty() {
+        narrowed.clone()
+    } else {
+        Type::union(kept)
+    }
+}
+
 /// Applies a narrowing to a branch. A complement narrowing that has to wait leaves the references
 /// with a fresh variable, which `refresh_pending_narrowings` binds once the source is resolved.
 fn apply_entry(
@@ -1243,10 +1318,9 @@ fn apply_entry(
     branch_descendants: &FxHashMap<SymbolId, FxHashSet<SymbolId>>,
 ) {
     let wait = is_pending_complement(ctx, entry);
-    let placeholder = wait.then(|| Type::Var(ctx.fresh_var()));
-    let mut applied = Vec::new();
+    let mut applied: Vec<(SymbolId, Type)> = Vec::new();
     for &branch_id in branch_ids {
-        let ty = placeholder.as_ref().unwrap_or(narrowed_type);
+        let ty = (!wait).then_some(narrowed_type);
         applied.extend(apply_narrowing_to_branch(
             ctx,
             entry.def_id,
@@ -1257,8 +1331,10 @@ fn apply_entry(
         ));
     }
     if wait && !applied.is_empty() {
+        let (ref_ids, previous) = applied.into_iter().unzip();
         ctx.add_pending_narrowing(PendingNarrowing {
-            ref_ids: applied,
+            ref_ids,
+            previous,
             entry: entry.clone(),
         });
     }

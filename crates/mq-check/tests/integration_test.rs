@@ -1739,6 +1739,45 @@ let v = if (true): 1 else: "a"; | if (is_numish(v)): v + 1 else: upcase(v)"#,
     true,
     "&& compound: both narrowed to number in then-branch allows addition"
 )]
+#[case::elif_narrows_its_own_branch(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x)): x - 1 elif (is_string(x)): upcase(x) else: x"#,
+    true,
+    "an elif condition narrows its body, on top of the complement of the if"
+)]
+#[case::elif_else_keeps_the_rest(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x)): 0 elif (is_string(x)): 0 else: x && true"#,
+    true,
+    "the else after an elif has both tested kinds removed"
+)]
+#[case::elif_misuse_is_reported(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x)): 0 elif (is_string(x)): x - 1 else: x"#,
+    false,
+    "a string used as a number in an elif body"
+)]
+#[case::or_removes_both_kinds_in_else(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x) || is_string(x)): 0 else: x && true"#,
+    true,
+    "the else-branch of || has both tested kinds removed"
+)]
+#[case::negated_and_leaves_the_rest(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (!is_string(x) && !is_bool(x)): x - 1 else: 0"#,
+    true,
+    "the then-branch of !p && !q has both kinds removed"
+)]
+#[case::nested_narrowing_does_not_leak_to_siblings(
+    r#"def f(b = None, h = {}):
+  if (is_none(b)): 0
+  elif (is_dict(b) && is_empty(h)): len(b)
+  else: b
+end"#,
+    true,
+    "narrowing one reference of a pending branch does not change the others"
+)]
 fn test_type_narrowing(#[case] code: &str, #[case] should_succeed: bool, #[case] description: &str) {
     let result = check_types(code);
     assert_eq!(

@@ -1162,6 +1162,27 @@ pub(super) fn generate_symbol_constraints(
                     });
                 }
 
+                // An elif condition narrows its own body, and the branches after it.
+                for (i, &child_id) in children.iter().enumerate().skip(2) {
+                    if !hir.symbol(child_id).is_some_and(|s| matches!(s.kind, SymbolKind::Elif)) {
+                        continue;
+                    }
+                    let elif_children = get_children(children_index, child_id);
+                    if elif_children.len() < 2 {
+                        continue;
+                    }
+                    let narrowings = analyze_condition(hir, elif_children[0], children_index, ctx);
+                    if !narrowings.is_empty() {
+                        ctx.add_type_narrowing(TypeNarrowing {
+                            then_narrowings: narrowings.then_narrowings,
+                            else_narrowings: narrowings.else_narrowings,
+                            then_branch_id: *elif_children.last().unwrap(),
+                            report_dead: true,
+                            else_branch_ids: children[i + 1..].to_vec(),
+                        });
+                    }
+                }
+
                 // Subsequent children are then-branch and elif/else branches.
                 // mq is dynamically typed: branches may return different types
                 // (e.g., `if (...): true elif (...): false else: None`).
