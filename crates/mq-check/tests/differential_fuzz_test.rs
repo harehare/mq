@@ -50,6 +50,48 @@ enum Ty {
 
 const TYPES: [Ty; 5] = [Ty::Num, Ty::Str, Ty::Bool, Ty::Arr, Ty::Dict];
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Num,
+    Str,
+    Bool,
+    None,
+    Arr,
+}
+
+impl Kind {
+    fn predicate(self) -> &'static str {
+        match self {
+            Kind::Num => "is_number",
+            Kind::Str => "is_string",
+            Kind::Bool => "is_bool",
+            Kind::None => "is_none",
+            Kind::Arr => "is_array",
+        }
+    }
+
+    /// An expression that is well typed when `u` has exactly this kind
+    fn usage(self) -> &'static str {
+        match self {
+            Kind::Num => "u + 1",
+            Kind::Str => "upcase(u)",
+            Kind::Bool => "(u && true)",
+            Kind::None => "is_none(u)",
+            Kind::Arr => "map(u, fn(e): e;)",
+        }
+    }
+
+    /// An expression that is ill typed when `u` has exactly this kind
+    fn misuse(self) -> Option<&'static str> {
+        match self {
+            Kind::Num => Some("upcase(u)"),
+            Kind::Str => Some("u - 1"),
+            Kind::Arr => Some("u - 1"),
+            Kind::Bool | Kind::None => None,
+        }
+    }
+}
+
 struct Gen {
     rng: Rng,
     /// Percent of sub-expressions that deliberately have the wrong type
@@ -356,8 +398,114 @@ impl Gen {
         }
     }
 
+    /// A union of two to four kinds narrowed by a chain of `if`/`elif`/`else`.
+    ///
+    /// The conditions are `p(u)`, `!p(u)`, `p(u) || q(u)`, `!p(u) && !q(u)` and `p(u) && <bool>`.
+    /// Each branch uses `u` as the kind the checker can tell it has: a branch whose kind is
+    /// known to be one of number or string uses it as that kind, any other branch as anything.
+    /// With `misuse`, one of the branches of a single known kind uses `u` as the other kind
+    /// instead; the program is then ill typed, and `None` is returned when there is no such branch.
+    fn narrowing_chain(&mut self, misuse: bool) -> Option<String> {
+        const ALL: [Kind; 5] = [Kind::Num, Kind::Str, Kind::Bool, Kind::None, Kind::Arr];
+        self.vars.clear();
+        let mut kinds = ALL.to_vec();
+        for i in (1..kinds.len()).rev() {
+            kinds.swap(i, self.rng.below(i + 1));
+        }
+        kinds.truncate(2 + self.rng.below(3));
+
+        let values: Vec<String> = kinds.iter().map(|k| self.value_of(*k)).collect();
+        let mut union = String::from("let u = ");
+        for (i, value) in values.iter().enumerate() {
+            let cond = self.expr(Ty::Bool, 1);
+            match i {
+                0 => union.push_str(&format!("if ({cond}): {value}")),
+                i if i + 1 == values.len() => union.push_str(&format!(" else: {value}")),
+                _ => union.push_str(&format!(" elif ({cond}): {value}")),
+            }
+        }
+
+        // What the checker knows `u` can be at the else of the conditions so far
+        let mut rest = kinds.clone();
+        let mut branches: Vec<(String, Vec<Kind>)> = Vec::new();
+        while rest.len() >= 2 && branches.len() < 3 && self.rng.chance(80) {
+            let p = rest[self.rng.below(rest.len())];
+            let q = rest[self.rng.below(rest.len())];
+            let others: Vec<Kind> = rest.iter().copied().filter(|k| *k != p).collect();
+            let without_pq: Vec<Kind> = rest.iter().copied().filter(|k| *k != p && *k != q).collect();
+            let (cond, then, next) = match self.rng.below(5) {
+                0 => (format!("{}(u)", p.predicate()), vec![p], others),
+                1 => (format!("!{}(u)", p.predicate()), others.clone(), vec![p]),
+                2 if p != q && !without_pq.is_empty() => (
+                    format!("{}(u) || {}(u)", p.predicate(), q.predicate()),
+                    vec![p, q],
+                    without_pq,
+                ),
+                3 if p != q && !without_pq.is_empty() => (
+                    format!("!{}(u) && !{}(u)", p.predicate(), q.predicate()),
+                    without_pq,
+                    rest.clone(),
+                ),
+                _ => (
+                    format!("{}(u) && {}", p.predicate(), self.expr(Ty::Bool, 1)),
+                    vec![p],
+                    rest.clone(),
+                ),
+            };
+            // `!p` leaves the kinds other than `p` in its then-branch; its else-branch has `p`
+            if next.is_empty() || then.is_empty() {
+                break;
+            }
+            branches.push((cond, then));
+            rest = next;
+        }
+        if branches.is_empty() {
+            return None;
+        }
+
+        let mut misused = false;
+        let mut body_of = |kinds: &[Kind], this: &mut Self| -> String {
+            match kinds {
+                [only] if misuse && !misused && only.misuse().is_some() => {
+                    misused = true;
+                    only.misuse().unwrap().to_string()
+                }
+                [only] => only.usage().to_string(),
+                _ => {
+                    let _ = this;
+                    "to_string(u)".to_string()
+                }
+            }
+        };
+        let mut chain = String::new();
+        for (i, (cond, kinds)) in branches.iter().enumerate() {
+            let keyword = if i == 0 { "if" } else { " elif" };
+            chain.push_str(&format!("{keyword} ({cond}): {}", body_of(kinds, self)));
+        }
+        chain.push_str(&format!(" else: {}", body_of(&rest, self)));
+        if misuse && !misused {
+            return None;
+        }
+        Some(format!("{union}\n| {chain}"))
+    }
+
+    fn value_of(&mut self, kind: Kind) -> String {
+        match kind {
+            Kind::Num => self.expr(Ty::Num, 1),
+            Kind::Str => self.expr(Ty::Str, 1),
+            Kind::Bool => self.expr(Ty::Bool, 1),
+            Kind::None => "None".to_string(),
+            Kind::Arr => self.expr(Ty::Arr, 1),
+        }
+    }
+
     /// A whole program: a few `let`s and a final expression.
     fn program(&mut self) -> String {
+        if self.rng.chance(12)
+            && let Some(code) = self.narrowing_chain(false)
+        {
+            return code;
+        }
         if self.rng.chance(10) {
             return self.higher_order_program();
         }
@@ -554,6 +702,63 @@ fn report(findings: &Findings) -> String {
         }
     }
     out
+}
+
+/// Programs whose branches use `u` at the kinds the conditions leave it must be accepted without
+/// any error, even an uncertain one, and must run.
+#[test]
+fn well_typed_narrowing_chains_are_accepted_and_run() {
+    let mut generator = Gen {
+        rng: Rng(0x7a11),
+        noise: 0,
+        vars: Vec::new(),
+    };
+    let mut engine = mq_lang::DefaultEngine::default();
+    engine.load_builtin_module();
+    engine.set_timeout(Duration::from_millis(500));
+
+    let mut checked = 0;
+    let mut problems = Vec::new();
+    while checked < 300 {
+        let Some(code) = generator.narrowing_chain(false) else {
+            continue;
+        };
+        checked += 1;
+        match check(&code) {
+            Check::Clean => {}
+            Check::Panic(message) => problems.push(format!("PANIC {message}\n{code}")),
+            Check::Errors(errors, _) => problems.push(format!("REJECTED {}\n{code}", errors[0])),
+        }
+        if let Err(error) = engine.eval(&code, mq_lang::null_input().into_iter()) {
+            problems.push(format!(
+                "RUNTIME {}\n{code}",
+                error.to_string().lines().next().unwrap_or("")
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n---\n"));
+}
+
+/// A branch that uses `u` as another kind than the one it is narrowed to is reported.
+#[test]
+fn misused_narrowing_chains_are_rejected() {
+    let mut generator = Gen {
+        rng: Rng(0x4b0d),
+        noise: 0,
+        vars: Vec::new(),
+    };
+    let mut checked = 0;
+    let mut problems = Vec::new();
+    while checked < 300 {
+        let Some(code) = generator.narrowing_chain(true) else {
+            continue;
+        };
+        checked += 1;
+        if matches!(check(&code), Check::Clean) {
+            problems.push(code);
+        }
+    }
+    assert!(problems.is_empty(), "not reported:\n{}", problems.join("\n---\n"));
 }
 
 #[test]

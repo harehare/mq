@@ -869,9 +869,10 @@ pub(crate) fn scope_narrowed_refs(hir: &Hir, ctx: &mut InferenceContext) {
                 let in_branch = ref_id == narrowing.then_branch_id
                     || walk_ancestors(hir, ref_id).any(|(ancestor, _)| ancestor == narrowing.then_branch_id);
                 if let (true, Some(Type::Var(var))) = (in_branch, ctx.get_symbol_type(ref_id)) {
-                    scoped
-                        .entry(*var)
-                        .or_insert_with(|| (def_ty.clone(), entry.narrowed_type.clone()));
+                    scoped.entry(*var).or_insert_with(|| {
+                        let narrowed = compose_narrowing(&ctx.resolve_type(def_ty), &entry.narrowed_type);
+                        (def_ty.clone(), narrowed)
+                    });
                 }
             }
         }
@@ -926,7 +927,7 @@ fn compute_narrowed_type(ctx: &InferenceContext, entry: &NarrowingEntry) -> Opti
             let both = have.map_or(*tested, |have| have.intersect(*tested));
             Some(Type::Node(if both.is_empty() { *tested } else { both }))
         } else {
-            Some(entry.narrowed_type.clone())
+            Some(compose_narrowing(&var_ty, &entry.narrowed_type))
         }
     } else {
         // For non-union types, only apply then-branch narrowing (narrow TO the type).
@@ -934,7 +935,7 @@ fn compute_narrowed_type(ctx: &InferenceContext, entry: &NarrowingEntry) -> Opti
         if entry.is_complement {
             None
         } else {
-            Some(entry.narrowed_type.clone())
+            Some(compose_narrowing(&var_ty, &entry.narrowed_type))
         }
     }
 }
@@ -1222,7 +1223,7 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
     for pending in ctx.take_pending_narrowings() {
         if !ctx
             .get_symbol_type(pending.entry.def_id)
-            .is_some_and(|ty| ctx.is_settled(ty))
+            .is_some_and(|ty| ctx.kinds_are_known(ty))
         {
             ctx.add_pending_narrowing(pending);
             continue;
@@ -1250,7 +1251,7 @@ fn is_pending_complement(ctx: &InferenceContext, entry: &NarrowingEntry) -> bool
         && ctx
             .get_symbol_type(entry.def_id)
             .map(|ty| ctx.resolve_type(ty))
-            .is_some_and(|ty| ty.is_union() && ty.has_pending_var())
+            .is_some_and(|ty| ty.is_union() && ty.has_var_member())
 }
 
 /// The type a reference has once `narrowed` applies to it on top of what it already is.
@@ -1292,8 +1293,22 @@ fn compose_narrowing(current: &Type, narrowed: &Type) -> Type {
         Type::Node(set) => Some(*set),
         _ => None,
     };
+    let counterpart = |member: &Type| -> Option<Type> {
+        let others = match narrowed {
+            Type::Union(members) => members.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        others
+            .iter()
+            .find(|other| std::mem::discriminant(*other) == std::mem::discriminant(member))
+            .cloned()
+    };
     let keep = |member: &Type| match (member, tested) {
         (Type::Node(have), Some(tested)) => Type::Node(have.intersect(tested)),
+        // Of two members of one kind, the one whose element types are known says more
+        _ if member.has_pending_var() => counterpart(member)
+            .filter(|other| !other.has_pending_var())
+            .unwrap_or_else(|| member.clone()),
         _ => member.clone(),
     };
     let kept: Vec<Type> = match current {

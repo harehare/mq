@@ -1739,6 +1739,21 @@ let v = if (true): 1 else: "a"; | if (is_numish(v)): v + 1 else: upcase(v)"#,
     true,
     "&& compound: both narrowed to number in then-branch allows addition"
 )]
+#[case::array_misuse_in_narrowed_branch(
+    r#"let u = if (true): [7] else: None; | if (is_array(u)): u - 1 else: 0"#,
+    false,
+    "an array used as a number after is_array keeps its element type"
+)]
+#[case::array_with_unknown_element_misuse(
+    r#"let u = map([9, 0], fn(x): x + 1;) | u - 1"#,
+    false,
+    "no later resolution of the element type makes an array a number"
+)]
+#[case::complement_of_a_union_with_an_array_of_unknown_elements(
+    r#"let u = if (true): true else: map([4, 3], fn(x): x + 1;) | if (is_bool(u)): 1 else: u - 1"#,
+    false,
+    "the else-branch narrows without waiting for the element type"
+)]
 #[case::elif_narrows_its_own_branch(
     r#"let x = if (true): 1 elif (true): "a" else: true; |
     if (is_number(x)): x - 1 elif (is_string(x)): upcase(x) else: x"#,

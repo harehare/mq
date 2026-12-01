@@ -1046,7 +1046,10 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
                     // Solve constraints incrementally
                     unify::solve_constraints(ctx);
                 }
-            } else if all_concrete || partial_function_known(&d.op_name, &resolved_operands) {
+            } else if all_concrete
+                || partial_function_known(&d.op_name, &resolved_operands)
+                || no_overload_can_match(ctx, &d.op_name, &resolved_operands)
+            {
                 ctx.report_no_matching_overload(&d.op_name, &resolved_operands, d.implicit_input, d.range);
             } else {
                 // Some operands resolved but no match, defer to next pass
@@ -1066,7 +1069,8 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
                 // Don't resolve when any operand still contains a free type variable
                 // and there are multiple overloads, store back for user call body checking
                 let any_var_best = resolved_operands.iter().any(|ty| ty.has_pending_var());
-                if any_var_best {
+                let impossible = any_var_best && no_overload_can_match(ctx, &d.op_name, &resolved_operands);
+                if any_var_best && !impossible {
                     let overload_count = ctx.get_builtin_overloads(&d.op_name).map(|o| o.len()).unwrap_or(0);
                     if overload_count > 1 {
                         // Overloads that agree on the result settle it before the arguments are.
@@ -1094,7 +1098,7 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
                     }
                 } else {
                     let all_concrete = resolved_operands.iter().all(|ty| !ty.has_pending_var());
-                    if all_concrete || partial_function_known(&d.op_name, &resolved_operands) {
+                    if all_concrete || impossible || partial_function_known(&d.op_name, &resolved_operands) {
                         ctx.report_no_matching_overload(&d.op_name, &resolved_operands, d.implicit_input, d.range);
                     } else {
                         // Still unresolved, store back for later processing
@@ -1124,6 +1128,25 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
 
     // Final unification pass
     unify::solve_constraints(ctx);
+}
+
+/// Whether `name` has overloads of the given arity and every one of them rejects an argument
+/// even when type variables match anything: no later resolution of a variable can make the call
+/// valid.
+fn no_overload_can_match(ctx: &InferenceContext, name: &str, operands: &[types::Type]) -> bool {
+    let Some(overloads) = ctx.get_builtin_overloads(name) else {
+        return false;
+    };
+    let mut same_arity = overloads.iter().filter_map(|overload| match overload {
+        types::Type::Function(params, _) if params.len() == operands.len() => Some(params),
+        _ => None,
+    });
+    let Some(first) = same_arity.next() else {
+        return false;
+    };
+    std::iter::once(first)
+        .chain(same_arity)
+        .all(|params| params.iter().zip(operands).any(|(p, a)| !p.can_match(a)))
 }
 
 /// Propagates return types from user-defined function calls.

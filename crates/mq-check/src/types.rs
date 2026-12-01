@@ -360,6 +360,16 @@ impl Type {
         }
     }
 
+    /// Whether the type is a type variable, or a union with one as a member. The kind of such a
+    /// type is not known yet, unlike `[?]`, whose kind is known whatever the element becomes.
+    pub(crate) fn has_var_member(&self) -> bool {
+        match self {
+            Type::Var(_) => true,
+            Type::Union(members) => members.iter().any(Type::is_var),
+            _ => false,
+        }
+    }
+
     /// Checks if this is a type variable
     pub fn is_var(&self) -> bool {
         matches!(self, Type::Var(_))

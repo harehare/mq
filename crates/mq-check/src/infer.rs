@@ -688,7 +688,7 @@ impl InferenceContext {
     pub fn has_settled_pending_narrowing(&self) -> bool {
         self.pending_narrowings.iter().any(|pending| {
             self.get_symbol_type(pending.entry.def_id)
-                .is_some_and(|ty| self.is_settled(ty))
+                .is_some_and(|ty| self.kinds_are_known(ty))
         })
     }
 
@@ -1088,6 +1088,13 @@ impl InferenceContext {
         let resolved = self.resolve_type_inner(ty, &mut cx);
         self.resolved.replace(cx.cache);
         resolved
+    }
+
+    /// Whether the kind of every member of the type is known (an element type may still be a
+    /// variable), and the type is not `dynamic`.
+    pub fn kinds_are_known(&self, ty: &Type) -> bool {
+        let resolved = self.resolve_type(ty);
+        !resolved.has_var_member() && !resolved.is_dynamic()
     }
 
     /// Whether the type is fully known and not `dynamic`, without building the resolved type.
