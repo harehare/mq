@@ -175,8 +175,11 @@ test-default:
     cargo nextest run -p mq-lang -p mq-run
 
 # Build each feature on its own (with dev-deps, so test code is covered) to catch missing cfg gates.
-check-features:
-    cargo hack check --workspace --exclude mq-wasm --each-feature --tests --keep-going
+check-features partition="1/1":
+    cargo hack check --workspace --exclude mq-wasm --each-feature --tests --keep-going --partition {{partition}}
+
+# Smoke-run mq-run built without default features.
+check-no-default-features:
     cargo run -q -p mq-run --no-default-features -- --help > /dev/null
     cargo run -q -p mq-run --no-default-features -- completion zsh > /dev/null
 
@@ -200,7 +203,7 @@ lint-mq:
     exit $status
 
 # Run formatting, linting and all tests
-test-all: fmt fmt-mq lint-mq lint test-mq test-doc test-doc-examples test-all-features test-lang-cached test-default check-features
+test-all: fmt fmt-mq lint-mq lint test-mq test-doc test-doc-examples test-all-features test-lang-cached test-default check-features check-no-default-features
 
 # Run tests with code coverage reporting
 test-cov:
