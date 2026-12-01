@@ -85,7 +85,6 @@ nix = {version = "0.32", default-features = false, features = ["fs"]}
 md5 = "0.8.0"
 miette = "7.6.0"
 mimalloc = "0.1.48"
-notify = "9.0.0"
 opfs = "0.3.1"
 percent-encoding = "2.3.2"
 proptest = "1.11"

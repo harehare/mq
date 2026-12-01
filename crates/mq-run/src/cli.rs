@@ -7,8 +7,6 @@ use mq_lang::DefaultEngine;
 use mq_lang::DictMap;
 use mq_syntax::Shared;
 use rayon::prelude::*;
-#[cfg(feature = "watch")]
-use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -19,8 +17,6 @@ use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
-#[cfg(feature = "watch")]
-use std::sync::mpsc;
 use std::time::Duration;
 use std::{fs, path::PathBuf};
 
@@ -716,14 +712,6 @@ struct InputArgs {
     /// Enable streaming mode for processing large files line by line
     #[arg(long, default_value_t = false)]
     stream: bool,
-
-    /// Watch the input file(s) for changes and automatically re-run the query whenever
-    /// they change. Requires at least one input file (stdin cannot be watched). With
-    /// --from-file, the query file is watched too. Runs until interrupted (Ctrl-C); a
-    /// query error is printed to stderr and watching continues rather than exiting.
-    #[cfg(feature = "watch")]
-    #[arg(long, default_value_t = false)]
-    watch: bool,
 
     /// Merge all input files into one input and run the query once (like yq's `eval-all`),
     /// instead of once per file
@@ -2280,10 +2268,6 @@ impl Cli {
         if self.input.stream {
             return Err(miette!("--in-place cannot be used with --stream"));
         }
-        #[cfg(feature = "watch")]
-        if self.input.watch {
-            return Err(miette!("--in-place cannot be used with --watch"));
-        }
         if let Some(suffix) = &self.output.backup
             && (suffix.is_empty() || suffix.contains(['/', '\\']))
         {
@@ -2315,13 +2299,6 @@ impl Cli {
     }
 
     fn run_query(&self) -> miette::Result<()> {
-        #[cfg(feature = "watch")]
-        {
-            if self.input.watch {
-                return self.run_watch();
-            }
-        }
-
         let result = self.execute_once();
 
         // --diff: exit 1 if anything would change, for CI gating. Takes precedence over -e.
@@ -2924,167 +2901,6 @@ impl Cli {
             self.process_streaming()
         } else {
             self.process_batch()
-        }
-    }
-
-    #[cfg(feature = "watch")]
-    fn watch_targets(&self) -> miette::Result<Vec<PathBuf>> {
-        let mut targets = self.resolved_files()?.unwrap_or_default();
-
-        if targets.is_empty() || targets.iter().any(|t| Self::is_stdin_path(t)) {
-            return Err(miette!(
-                "--watch requires at least one input file; stdin cannot be watched"
-            ));
-        }
-
-        if self.input.from_file
-            && let Some(query_path) = &self.query
-        {
-            targets.push(PathBuf::from(query_path));
-        }
-
-        Ok(targets)
-    }
-
-    #[cfg(feature = "watch")]
-    fn canonical_parent_dir(path: &Path) -> PathBuf {
-        let dir = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
-    }
-
-    /// Errors go to stderr instead of ending the loop, so one bad query doesn't stop watching.
-    #[cfg(feature = "watch")]
-    fn run_once_watch(&self) {
-        // Each rerun starts a fresh output instead of appending to the previous run's.
-        self.output
-            .output_claimed
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        if let Err(err) = self.execute_once() {
-            if let Some(code) = Self::halt_exit_code(&err) {
-                std::process::exit(code);
-            }
-            self.report_error(&err);
-        }
-    }
-
-    /// A `[filename]` tag for status lines, so they're never mistaken for query output
-    /// interleaved on the same terminal. Colorized when possible, plain text otherwise.
-    #[cfg(feature = "watch")]
-    fn watch_badge(watch_paths: &[PathBuf]) -> String {
-        let names: Vec<String> = watch_paths
-            .iter()
-            .map(|p| {
-                p.file_name()
-                    .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().to_string())
-            })
-            .collect();
-        let label = if names.len() <= 3 {
-            names.join(",")
-        } else {
-            format!("{} files", names.len())
-        };
-        let tag = format!("[{label}]");
-
-        if io::stderr().is_terminal() && !Self::is_no_color() {
-            tag.cyan().bold().to_string()
-        } else {
-            tag
-        }
-    }
-
-    #[cfg(feature = "watch")]
-    fn watch_divider() -> String {
-        let line = "─".repeat(40);
-        if io::stderr().is_terminal() && !Self::is_no_color() {
-            line.dimmed().to_string()
-        } else {
-            line
-        }
-    }
-
-    /// Access events are excluded: the query's own read of a watched file would
-    /// otherwise trigger the next re-run endlessly.
-    #[cfg(feature = "watch")]
-    fn is_content_change(kind: &notify::EventKind) -> bool {
-        matches!(
-            kind,
-            notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)
-        )
-    }
-
-    /// Watches each target's parent dir (not the file itself) and filters by filename,
-    /// since editors that save via delete-and-rename would break a watch on the file's inode.
-    #[cfg(feature = "watch")]
-    fn run_watch(&self) -> miette::Result<()> {
-        use notify::Watcher as _;
-
-        self.ensure_watch_supported()?;
-
-        let watch_paths = self.watch_targets()?;
-        let targets: rustc_hash::FxHashSet<(PathBuf, OsString)> = watch_paths
-            .iter()
-            .filter_map(|p| {
-                p.file_name()
-                    .map(|name| (Self::canonical_parent_dir(p), name.to_os_string()))
-            })
-            .collect();
-
-        eprintln!(
-            "{} Watching for changes. Press Ctrl-C to stop.",
-            Self::watch_badge(&watch_paths)
-        );
-        self.run_once_watch();
-
-        let (tx, rx) = mpsc::channel::<PathBuf>();
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let Ok(event) = res
-                && Self::is_content_change(&event.kind)
-            {
-                for path in event.paths {
-                    let _ = tx.send(path);
-                }
-            }
-        })
-        .map_err(|e| miette!("Failed to start file watcher: {e}"))?;
-
-        let mut watched_dirs = BTreeSet::new();
-        for path in &watch_paths {
-            let dir = Self::canonical_parent_dir(path);
-            if watched_dirs.insert(dir.clone()) {
-                watcher
-                    .watch(&dir, notify::RecursiveMode::NonRecursive)
-                    .map_err(|e| miette!("Failed to watch {}: {e}", dir.display()))?;
-            }
-        }
-
-        loop {
-            let Ok(first) = rx.recv() else {
-                return Ok(());
-            };
-
-            // Debounce: a single save often fires several fs events in quick
-            // succession (write + rename, etc.); coalesce them into one re-run.
-            let mut changed = vec![first];
-            while let Ok(path) = rx.recv_timeout(Duration::from_millis(150)) {
-                changed.push(path);
-            }
-
-            let relevant = changed.iter().any(|p| {
-                p.file_name()
-                    .is_some_and(|name| targets.contains(&(Self::canonical_parent_dir(p), name.to_os_string())))
-            });
-
-            if relevant {
-                eprintln!(
-                    "\n{}\n{} Changed, re-running...",
-                    Self::watch_divider(),
-                    Self::watch_badge(&watch_paths)
-                );
-                self.run_once_watch();
-            }
         }
     }
 

@@ -277,16 +277,6 @@ fn test_run_reports_missing_program() {
     assert!(error.contains("failed to read `missing.mqc`"), "{error}");
 }
 
-#[test]
-fn test_run_rejects_watch() {
-    let dir = TempDir::new().unwrap();
-    compile(dir.path(), "self", &[]);
-    let input = write(dir.path(), "input.md", "# a\n");
-
-    let error = stderr(mq(dir.path()).args(["query.mqc", "--watch"]).arg(&input).assert());
-    assert!(error.contains("--watch does not support"), "{error}");
-}
-
 /// Joins miette's wrapped lines so a message matches regardless of where it was wrapped.
 fn message(error: &str) -> String {
     error

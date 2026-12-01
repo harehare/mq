@@ -4087,68 +4087,6 @@ fn test_args_pair_works() {
     assert!(cli.run().is_ok(), "--arg with a valid NAME VALUE pair should succeed");
 }
 
-#[cfg(feature = "watch")]
-#[test]
-fn test_watch_targets_requires_a_file() {
-    let cli = Cli {
-        files: None,
-        query: Some("self".to_string()),
-        ..Cli::default()
-    };
-    assert!(
-        cli.watch_targets().is_err(),
-        "--watch on stdin (no files) should be rejected"
-    );
-}
-
-#[cfg(feature = "watch")]
-#[test]
-fn test_watch_targets_includes_input_files() {
-    let file = PathBuf::from("input.md");
-    let cli = Cli {
-        files: Some(vec![file.clone()]),
-        query: Some("self".to_string()),
-        ..Cli::default()
-    };
-    assert_eq!(cli.watch_targets().unwrap(), vec![file]);
-}
-
-#[cfg(feature = "watch")]
-#[test]
-fn test_watch_targets_includes_query_file_when_from_file() {
-    let input_file = PathBuf::from("input.md");
-    let query_file = "query.mq";
-    let cli = Cli {
-        input: InputArgs {
-            from_file: true,
-            ..Default::default()
-        },
-        files: Some(vec![input_file.clone()]),
-        query: Some(query_file.to_string()),
-        ..Cli::default()
-    };
-    assert_eq!(
-        cli.watch_targets().unwrap(),
-        vec![input_file, PathBuf::from(query_file)]
-    );
-}
-
-#[cfg(feature = "watch")]
-#[rstest]
-#[case(notify::EventKind::Create(notify::event::CreateKind::File), true)]
-#[case(notify::EventKind::Modify(notify::event::ModifyKind::Any), true)]
-#[case(notify::EventKind::Remove(notify::event::RemoveKind::File), true)]
-#[case(notify::EventKind::Access(notify::event::AccessKind::Read), false)]
-#[case(
-    notify::EventKind::Access(notify::event::AccessKind::Close(notify::event::AccessMode::Write)),
-    false
-)]
-#[case(notify::EventKind::Other, false)]
-#[case(notify::EventKind::Any, false)]
-fn test_is_content_change(#[case] kind: notify::EventKind, #[case] expected: bool) {
-    assert_eq!(Cli::is_content_change(&kind), expected);
-}
-
 #[test]
 fn test_directory_expands_to_sorted_markdown_files() {
     let dir = tempfile::tempdir().unwrap();

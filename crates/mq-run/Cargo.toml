@@ -17,11 +17,10 @@ html-parse = ["mq-lang/html-parse"]
 debugger = ["mq-lang/debugger", "dep:rustyline", "dep:strum", "dep:regex", "mq-dap", "debug-trace"]
 debug-trace = ["debugger", "mq-lang/debug-trace"]
 vm-profile = ["mq-lang/vm-profile"]
-default = ["use_mimalloc", "http-import", "html-parse", "watch"]
+default = ["use_mimalloc", "http-import", "html-parse"]
 http-import = ["mq-lang/http-import-ureq"]
 tiktoken = ["mq-lang/tiktoken"]
 use_mimalloc = ["mimalloc"]
-watch = ["dep:notify"]
 
 [lints]
 workspace = true
@@ -44,10 +43,8 @@ mq-lang = {workspace = true, features = ["file-io", "mqc", "process-io"]}
 mq-syntax = {workspace = true, features = ["cst"]}
 mq-markdown = {workspace = true, features = ["json", "html-to-markdown", "color"]}
 mq-repl = {workspace = true}
-notify = {workspace = true, optional = true}
 quick-xml = {workspace = true}
 rayon = {workspace = true}
-rustc-hash = {workspace = true}
 serde = {workspace = true}
 serde_json = {workspace = true}
 yaml-rust2 = {workspace = true}
