@@ -980,6 +980,11 @@ fn local_return_preserves_auto_call_semantics() {
 }
 
 #[test]
+fn adding_a_function_to_a_none_local_keeps_the_auto_call() {
+    assert_eq!(run("var g = None | g += fn(): 7; | g"), RuntimeValue::Number(7.into()));
+}
+
+#[test]
 fn local_constant_assignment_uses_update_opcode() {
     use super::bytecode::{BinaryOp, OpCode};
 

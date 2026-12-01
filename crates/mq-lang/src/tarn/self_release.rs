@@ -30,6 +30,7 @@ fn remove_noop_auto_calls(chunk: &mut Chunk, seeded: usize) {
     if !chunk.code.iter().any(|op| matches!(op, OpCode::MaybeAutoCall)) {
         return;
     }
+
     let plain = never_callable_slots(chunk, seeded);
     let targets = jump_targets(&chunk.code);
     let keep: Vec<bool> = (0..chunk.code.len())
@@ -40,18 +41,21 @@ fn remove_noop_auto_calls(chunk: &mut Chunk, seeded: usize) {
                 && matches!(chunk.code[pc - 1], OpCode::GetLocal(slot) | OpCode::TakeLocal(slot) if plain[usize::from(slot)]))
         })
         .collect();
+
     if keep.iter().all(|keep| *keep) {
         return;
     }
+
     let old_code = std::mem::take(&mut chunk.code);
     let old_lines = std::mem::take(&mut chunk.lines);
+
     compact(chunk, old_code, &old_lines, &keep);
 }
 
 /// Slots that can only hold an array or a plain constant, so reading one never yields a callable.
 ///
-/// A slot qualifies when every instruction naming it is a read, an in-place update, or a store
-/// of a fresh array or a plain constant. Parameters, host-seeded slots and captured slots never
+/// A slot qualifies when every instruction naming it is a read, an in-place update, an add of a
+/// fresh array, or a store of a fresh array or a plain constant. Parameters, host-seeded slots and captured slots never
 /// qualify.
 fn never_callable_slots(chunk: &Chunk, seeded: usize) -> Vec<bool> {
     let mut plain = vec![true; usize::from(chunk.local_count)];
@@ -60,27 +64,35 @@ fn never_callable_slots(chunk: &Chunk, seeded: usize) -> Vec<bool> {
             *entry = false;
         }
     };
+
     for slot in 0..=seeded {
         exclude(slot as u16);
     }
+
     for binding in &chunk.param_shape.bindings {
         exclude(binding.slot());
     }
+
     for slot in chunk.captured_local_slots() {
         exclude(*slot);
     }
 
     let targets = jump_targets(&chunk.code);
+
     for (pc, op) in chunk.code.iter().enumerate() {
         match op {
             OpCode::GetLocal(_)
             | OpCode::TakeLocal(_)
-            | OpCode::AddAssignLocal(_)
             | OpCode::SetIndexLocal(_)
             | OpCode::ArrayLenLocal(_)
             | OpCode::UpdateLocalNumberConst { .. }
             | OpCode::BinaryLocalNumberConst { .. }
             | OpCode::JumpIfFalseLocalNumberConst { .. } => {}
+            // `None + fn` is the function, so only adding a fresh array keeps the local plain.
+            OpCode::AddAssignLocal(_)
+                if pc > 0
+                    && !targets.contains(&pc)
+                    && matches!(chunk.code[pc - 1], OpCode::ArrayNew | OpCode::ArrayPush) => {}
             OpCode::SetLocal(_)
                 if pc > 0
                     && !targets.contains(&pc)
@@ -175,7 +187,9 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
     if chunk.captured_local_slots().contains(&SELF_SLOT) {
         return;
     }
+
     let loops = aliasing_loops(chunk);
+
     if loops.is_empty() {
         return;
     }
@@ -184,6 +198,7 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
     let mut reads = BitRows::new(len, 1);
     let mut writes = BitRows::new(len, 1);
     let mut operands = Vec::new();
+
     for (pc, op) in chunk.code.iter().enumerate() {
         match op {
             OpCode::SetLocal(SELF_SLOT) | OpCode::SetLocalConst { local: SELF_SLOT, .. } => writes.insert(pc, 0),
@@ -196,10 +211,12 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
             }
         }
     }
+
     let live_in = liveness(chunk, &reads, &writes);
 
     let mut inserts: BTreeMap<usize, Vec<OpCode>> = BTreeMap::new();
     let mut successors = Vec::new();
+
     for (pc, op) in chunk.code.iter().enumerate() {
         if !live_in.contains(pc, 0) {
             continue;
@@ -212,6 +229,7 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
             }
         }
     }
+
     if !inserts.is_empty() {
         insert_before(chunk, &inserts);
     }
@@ -220,11 +238,13 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
 /// Pc ranges of loops whose body stores a local's value into `self` and updates that local in place.
 fn aliasing_loops(chunk: &Chunk) -> Vec<std::ops::RangeInclusive<usize>> {
     let mut loops = Vec::new();
+
     for (pc, op) in chunk.code.iter().enumerate() {
         let mut backward_target = None;
         let mut single = |offset: &i32| {
             backward_target = jump_target(pc, *offset).filter(|target| *target <= pc);
         };
+
         match op {
             OpCode::Jump(offset)
             | OpCode::JumpIfFalse(offset)
@@ -234,8 +254,10 @@ fn aliasing_loops(chunk: &Chunk) -> Vec<std::ops::RangeInclusive<usize>> {
             | OpCode::JumpIfFalseLocalNumberConst { offset, .. } => single(offset),
             _ => {}
         }
+
         if let Some(start) = backward_target {
             let range = start..=pc;
+
             if range.clone().any(|at| is_updated_alias_store(chunk, at, &range)) {
                 loops.push(range);
             }
@@ -250,9 +272,11 @@ fn is_updated_alias_store(chunk: &Chunk, pc: usize, range: &std::ops::RangeInclu
     if pc == 0 || !matches!(chunk.code[pc], OpCode::SetLocal(SELF_SLOT)) {
         return false;
     }
+
     let OpCode::GetLocal(aliased) = chunk.code[pc - 1] else {
         return false;
     };
+
     aliased != SELF_SLOT
         && range.clone().any(|at| {
             matches!(
@@ -272,10 +296,12 @@ fn insert_before(chunk: &mut Chunk, inserts: &BTreeMap<usize, Vec<OpCode>>) {
     let old_lines = std::mem::take(&mut chunk.lines);
     let mut map = Vec::with_capacity(old_code.len() + 1);
     let mut new_len = 0;
+
     for pc in 0..old_code.len() {
         map.push(new_len);
         new_len += inserts.get(&pc).map_or(0, Vec::len) + 1;
     }
+
     map.push(new_len);
 
     let mut code = Vec::with_capacity(new_len);
@@ -289,6 +315,7 @@ fn insert_before(chunk: &mut Chunk, inserts: &BTreeMap<usize, Vec<OpCode>>) {
         }
         code.push(op);
     };
+
     for (old_pc, op) in old_code.into_iter().enumerate() {
         let token_id = token_at(&old_lines, old_pc);
         for inserted in inserts.get(&old_pc).into_iter().flatten() {
@@ -297,6 +324,7 @@ fn insert_before(chunk: &mut Chunk, inserts: &BTreeMap<usize, Vec<OpCode>>) {
         let new_pc = code.len();
         push(&mut code, rewrite_targets(op, old_pc, new_pc, &map), token_id);
     }
+
     chunk.code = code;
     chunk.lines = lines;
 }
