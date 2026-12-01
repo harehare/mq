@@ -1037,6 +1037,13 @@ def test_partition(value, f, expected):
   | assert_eq(result, expected)
 end
 
+def test_partition_array_calls_once():
+  var calls = 0
+  | let result = partition([3, 2, 1], fn(x): calls += 1 | x > 1;)
+  | assert_eq(result, [[3, 2], [1]])
+  | assert_eq(calls, 3)
+end
+
 def test_partition_coroutine():
   let source = fn(): yield: 3 | yield: 2 | yield: 1;
   | var calls = 0
