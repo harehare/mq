@@ -130,7 +130,7 @@ fn local_effects(chunk: &Chunk, candidates: &[u16]) -> (BitRows, BitRows) {
 }
 
 /// Backward dataflow: the candidate slots live on entry to each instruction.
-fn liveness(chunk: &Chunk, reads: &BitRows, writes: &BitRows) -> BitRows {
+pub(super) fn liveness(chunk: &Chunk, reads: &BitRows, writes: &BitRows) -> BitRows {
     let mut live_in = BitRows::new(chunk.code.len(), reads.bits);
     let mut successors = Vec::new();
     let mut changed = true;
@@ -157,7 +157,7 @@ fn live_after(chunk: &Chunk, live_in: &BitRows, pc: usize, bit: usize) -> bool {
 }
 
 /// Control-flow successors of `op`, mirroring the bytecode verifier's traversal.
-fn successors_of(pc: usize, op: &OpCode, code_len: usize, out: &mut Vec<usize>) {
+pub(super) fn successors_of(pc: usize, op: &OpCode, code_len: usize, out: &mut Vec<usize>) {
     let mut push = |target: Option<usize>| {
         if let Some(target) = target
             && target < code_len
@@ -200,14 +200,14 @@ fn successors_of(pc: usize, op: &OpCode, code_len: usize, out: &mut Vec<usize>) 
 }
 
 /// A fixed-width bit set per instruction.
-struct BitRows {
-    bits: usize,
+pub(super) struct BitRows {
+    pub(super) bits: usize,
     words: usize,
     data: Vec<u64>,
 }
 
 impl BitRows {
-    fn new(rows: usize, bits: usize) -> Self {
+    pub(super) fn new(rows: usize, bits: usize) -> Self {
         let words = bits.div_ceil(64);
         Self {
             bits,
@@ -225,11 +225,11 @@ impl BitRows {
         std::mem::replace(&mut self.data[row * self.words + word], value) != value
     }
 
-    fn insert(&mut self, row: usize, bit: usize) {
+    pub(super) fn insert(&mut self, row: usize, bit: usize) {
         self.data[row * self.words + bit / 64] |= 1 << (bit % 64);
     }
 
-    fn contains(&self, row: usize, bit: usize) -> bool {
+    pub(super) fn contains(&self, row: usize, bit: usize) -> bool {
         self.word(row, bit / 64) & (1 << (bit % 64)) != 0
     }
 }

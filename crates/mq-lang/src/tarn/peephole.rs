@@ -469,7 +469,7 @@ fn for_each_param_slot_mut(chunk: &mut Chunk, visit: &mut impl FnMut(&mut u16)) 
     }
 }
 
-fn compact(chunk: &mut Chunk, old_code: Vec<OpCode>, old_lines: &[LineEntry], keep: &[bool]) {
+pub(super) fn compact(chunk: &mut Chunk, old_code: Vec<OpCode>, old_lines: &[LineEntry], keep: &[bool]) {
     let old_to_new = old_to_new_pc_map(keep);
     let mut new_code = Vec::with_capacity(old_code.len());
     let mut new_lines: Vec<LineEntry> = Vec::with_capacity(old_lines.len());
@@ -515,7 +515,7 @@ fn is_fusable_compare_jump(op: &OpCode, next: Option<&OpCode>) -> bool {
     }
 }
 
-fn jump_targets(code: &[OpCode]) -> std::collections::BTreeSet<usize> {
+pub(super) fn jump_targets(code: &[OpCode]) -> std::collections::BTreeSet<usize> {
     let mut targets = std::collections::BTreeSet::new();
     for (pc, op) in code.iter().enumerate() {
         match op {
@@ -556,7 +556,7 @@ fn jump_targets(code: &[OpCode]) -> std::collections::BTreeSet<usize> {
 }
 
 /// Relative offset of a jump at `pc` that lands on `target`, the inverse of `jump_target`.
-fn offset_to(target: usize, pc: usize) -> i32 {
+pub(super) fn offset_to(target: usize, pc: usize) -> i32 {
     target as i32 - pc as i32 - 1
 }
 
@@ -573,7 +573,7 @@ fn old_to_new_pc_map(keep: &[bool]) -> Vec<usize> {
     map
 }
 
-fn token_at(lines: &[LineEntry], pc: usize) -> TokenId {
+pub(super) fn token_at(lines: &[LineEntry], pc: usize) -> TokenId {
     lines
         .partition_point(|entry| entry.pc_start <= pc)
         .checked_sub(1)
@@ -581,7 +581,7 @@ fn token_at(lines: &[LineEntry], pc: usize) -> TokenId {
         .unwrap_or_else(|| TokenId::new(0))
 }
 
-fn rewrite_targets(op: OpCode, old_pc: usize, new_pc: usize, map: &[usize]) -> OpCode {
+pub(super) fn rewrite_targets(op: OpCode, old_pc: usize, new_pc: usize, map: &[usize]) -> OpCode {
     let rewrite = |offset: i32| {
         let old_target = jump_target(old_pc, offset).expect("compiler-generated jump must not underflow");
         offset_to(map[old_target], new_pc)
