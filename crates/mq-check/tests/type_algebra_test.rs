@@ -55,31 +55,9 @@ fn members(ty: &Type) -> Vec<Type> {
     }
 }
 
-/// A rendering of a type in which the order of the members of every union, at any depth, does
-/// not matter. `Type::union` orders members by kind only, so same-kind members keep their input
-/// order, and nested unions can differ in order while meaning the same.
-fn canon(ty: &Type) -> String {
-    match ty {
-        Type::Union(items) => {
-            let mut parts: Vec<String> = items.iter().map(canon).collect();
-            parts.sort();
-            format!("U({})", parts.join("|"))
-        }
-        Type::Array(t) => format!("A({})", canon(t)),
-        Type::Generator(t) => format!("G({})", canon(t)),
-        Type::Dict(k, v) => format!("D({},{})", canon(k), canon(v)),
-        Type::Tuple(items) => format!("T({})", items.iter().map(canon).collect::<Vec<_>>().join(",")),
-        Type::Record(fields, rest) => {
-            let fields: Vec<String> = fields.iter().map(|(k, v)| format!("{k}:{}", canon(v))).collect();
-            format!("R({};{})", fields.join(","), canon(rest))
-        }
-        other => format!("{other:?}"),
-    }
-}
-
 /// The members of a type as a sorted list, so that the order of a union does not matter.
 fn member_set(ty: &Type) -> Vec<String> {
-    let mut set: Vec<String> = members(ty).iter().map(canon).collect();
+    let mut set: Vec<String> = members(ty).iter().map(|m| format!("{m:?}")).collect();
     set.sort();
     set
 }
@@ -120,6 +98,24 @@ proptest! {
         let mut reversed = types.clone();
         reversed.reverse();
         prop_assert_eq!(member_set(&Type::union(types)), member_set(&Type::union(reversed)));
+    }
+
+    #[test]
+    fn union_is_canonical_under_any_permutation(types in proptest::collection::vec(ground_type(), 1..6), seed in any::<u64>()) {
+        let mut shuffled = types.clone();
+        let n = shuffled.len();
+        for i in 0..n {
+            shuffled.swap(i, ((seed >> (i * 8)) as usize) % n);
+        }
+        prop_assert_eq!(Type::union(types), Type::union(shuffled));
+    }
+
+    #[test]
+    fn join_is_canonical_under_any_order(a in proptest::collection::vec(ground_type(), 1..4), b in proptest::collection::vec(ground_type(), 1..4)) {
+        prop_assert_eq!(
+            Type::join(a.iter().chain(&b).cloned()),
+            Type::join(b.iter().chain(&a).cloned())
+        );
     }
 
     #[test]

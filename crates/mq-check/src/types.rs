@@ -14,7 +14,7 @@ slotmap::new_key_type! {
 
 /// A literal value kept as a record field type, so a tag such as `ok: true` can tell the
 /// members of a union of records apart.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Lit {
     /// `true` or `false`
     Bool(bool),
@@ -33,7 +33,7 @@ impl Lit {
 }
 
 /// Represents a type in the mq type system
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Type {
     /// The type of one literal value. Only record fields built from a literal carry it, and it
     /// is widened to its base type wherever the value is read.
@@ -133,7 +133,8 @@ impl Type {
     }
 
     /// Creates a new union type from two or more types
-    /// Automatically normalizes the union (removes duplicates, flattens nested unions)
+    /// Automatically normalizes the union (removes duplicates, flattens nested unions, orders
+    /// members by kind and then structurally, so the result does not depend on the input order)
     pub fn union(types: Vec<Type>) -> Self {
         let mut normalized = Vec::with_capacity(types.len());
         for ty in types {
@@ -173,12 +174,12 @@ impl Type {
                     i += 1;
                 }
             }
-            normalized.sort_by_key(|t| t.discriminant());
+            normalized.sort_by(|a, b| a.discriminant().cmp(&b.discriminant()).then_with(|| a.cmp(b)));
         } else {
             // For larger unions, use a HashSet for O(n) deduplication
             let mut seen = rustc_hash::FxHashSet::default();
             normalized.retain(|t| seen.insert(t.clone()));
-            normalized.sort_by_key(|t| t.discriminant());
+            normalized.sort_by(|a, b| a.discriminant().cmp(&b.discriminant()).then_with(|| a.cmp(b)));
         }
 
         // If only one type remains, return it directly
