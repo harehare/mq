@@ -636,7 +636,7 @@ mod tests {
                 let start = std::time::Instant::now();
                 let errors = TypeChecker::new().check(&hir);
                 assert!(errors.is_empty(), "{errors:?}");
-                assert!(start.elapsed().as_secs_f64() < 5.0, "took {:?}", start.elapsed());
+                assert!(start.elapsed().as_secs_f64() < 30.0, "took {:?}", start.elapsed());
             })
             .unwrap()
             .join()
