@@ -1558,7 +1558,7 @@ end
 def reject(arr, f): filter(arr, fn(x): !f(x););
 
 # Splits an array into two arrays: [matching, not_matching] based on a condition.
-# A coroutine input is consumed in a single pass.
+# `f` is called once per element, and a coroutine input is consumed in a single pass.
 #
 # Example:
 # ```
@@ -1571,7 +1571,10 @@ def partition(arr, f):
   if (is_coroutine(arr)):
     _partition_coroutine(arr, f)
   else:
-    [filter(arr, f), filter(arr, fn(x): !f(x);)]
+    do
+      let tagged = map(arr, fn(x): [f(x), x];)
+      | [map(filter(tagged, fn(p): p[0];), fn(p): p[1];), map(filter(tagged, fn(p): !p[0];), fn(p): p[1];)]
+    end
 end
 
 # Splits `stream` into [matching, not_matching] in a single pass, calling `f` once per value.
