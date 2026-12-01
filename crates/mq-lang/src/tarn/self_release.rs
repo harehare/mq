@@ -200,12 +200,12 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
 
     let mut inserts: BTreeMap<usize, Vec<OpCode>> = BTreeMap::new();
     let mut successors = Vec::new();
-    for pc in 0..len {
+    for (pc, op) in chunk.code.iter().enumerate() {
         if !live_in.contains(pc, 0) {
             continue;
         }
         successors.clear();
-        successors_of(pc, &chunk.code[pc], len, &mut successors);
+        successors_of(pc, op, len, &mut successors);
         for &next in &successors {
             if !live_in.contains(next, 0) && loops.iter().any(|range| range.contains(&next)) {
                 inserts.insert(next, vec![OpCode::PushNone, OpCode::SetLocal(SELF_SLOT)]);
