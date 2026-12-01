@@ -2642,7 +2642,6 @@ dependencies = [
  "rayon",
  "regex",
  "rstest",
- "rustc-hash",
  "rustyline",
  "scopeguard",
  "serde",
