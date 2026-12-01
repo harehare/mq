@@ -215,16 +215,6 @@ impl Cli {
         self.bytecode.get().is_some().then(|| self.input_format_name(file))
     }
 
-    #[cfg(feature = "watch")]
-    pub(super) fn ensure_watch_supported(&self) -> miette::Result<()> {
-        if self.bytecode.get().is_some() {
-            return Err(miette!(
-                "--watch does not support .mqc programs: they are loaded once and never reloaded"
-            ));
-        }
-        Ok(())
-    }
-
     fn input_format_name(&self, file: &Option<PathBuf>) -> String {
         let format = self
             .explicit_input_format()
