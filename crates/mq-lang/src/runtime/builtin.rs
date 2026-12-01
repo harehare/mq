@@ -2818,12 +2818,45 @@ fn reverse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
     }
 }
 
+/// Orders Markdown nodes by their rendered text, rendering each node once on its first comparison.
+#[derive(Default)]
+struct RenderedOrder {
+    index: std::cell::RefCell<std::collections::HashMap<*const mq_markdown::Node, usize>>,
+    texts: std::cell::RefCell<Vec<String>>,
+}
+
+impl RenderedOrder {
+    fn text_index(&self, node: &Shared<mq_markdown::Node>) -> usize {
+        let mut index = self.index.borrow_mut();
+        let next = index.len();
+        *index.entry(Shared::as_ptr(node)).or_insert_with(|| {
+            self.texts
+                .borrow_mut()
+                .push(node.to_string_with(&mq_markdown::RenderOptions::default()));
+            next
+        })
+    }
+
+    /// [`RuntimeValue::sort_cmp`] with Markdown against Markdown compared through the cache.
+    fn cmp(&self, a: &RuntimeValue, b: &RuntimeValue) -> std::cmp::Ordering {
+        match (a, b) {
+            (RuntimeValue::Markdown(a, _), RuntimeValue::Markdown(b, _)) => {
+                let (a, b) = (self.text_index(a), self.text_index(b));
+                let texts = self.texts.borrow();
+                texts[a].cmp(&texts[b])
+            }
+            _ => a.sort_cmp(b),
+        }
+    }
+}
+
 #[mq_macros::mq_fn(name = "sort", params = Fixed(1))]
 fn sort_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Array(array)] => {
             let mut vec = std::mem::take(array);
-            runtime_value::array_mut(&mut vec).sort_by(|a, b| a.sort_cmp(b));
+            let order = RenderedOrder::default();
+            runtime_value::array_mut(&mut vec).sort_by(|a, b| order.cmp(a, b));
 
             let vec = Shared::unwrap_or_clone(vec)
                 .into_iter()
@@ -2847,8 +2880,11 @@ fn _sort_by_impl_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Share
     match args.as_mut_slice() {
         [RuntimeValue::Array(array)] => {
             let mut vec = std::mem::take(array);
+            let order = RenderedOrder::default();
             runtime_value::array_mut(&mut vec).sort_by(|a, b| match (a, b) {
-                (RuntimeValue::Array(a1), RuntimeValue::Array(a2)) => a1.first().unwrap().sort_cmp(a2.first().unwrap()),
+                (RuntimeValue::Array(a1), RuntimeValue::Array(a2)) => {
+                    order.cmp(a1.first().unwrap(), a2.first().unwrap())
+                }
                 _ => unreachable!("_sort_by_impl should only be called with an array of arrays"),
             });
             let vec = Shared::unwrap_or_clone(vec)

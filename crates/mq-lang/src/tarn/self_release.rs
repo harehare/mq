@@ -7,7 +7,8 @@
 //! - `MaybeAutoCall` right after a read of a local that never holds a callable does nothing, so it
 //!   goes. It would otherwise count as a read of `self`.
 //! - Where `self` is dead on a loop edge (no instruction can read it before it is overwritten),
-//!   `self` is cleared, so the stored value no longer shares the local's array.
+//!   `self` is cleared, so the stored value no longer shares the local's array. Only loops that
+//!   also update that local in place get this.
 
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::tarn::bytecode::{Chunk, LineEntry, OpCode, SELF_SLOT, jump_target};
@@ -216,7 +217,7 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
     }
 }
 
-/// Pc ranges of loops whose body stores the value of a local read into `self`.
+/// Pc ranges of loops whose body stores a local's value into `self` and updates that local in place.
 fn aliasing_loops(chunk: &Chunk) -> Vec<std::ops::RangeInclusive<usize>> {
     let mut loops = Vec::new();
     for (pc, op) in chunk.code.iter().enumerate() {
@@ -235,7 +236,7 @@ fn aliasing_loops(chunk: &Chunk) -> Vec<std::ops::RangeInclusive<usize>> {
         }
         if let Some(start) = backward_target {
             let range = start..=pc;
-            if range.clone().any(|at| is_alias_store(chunk, at)) {
+            if range.clone().any(|at| is_updated_alias_store(chunk, at, &range)) {
                 loops.push(range);
             }
         }
@@ -243,11 +244,26 @@ fn aliasing_loops(chunk: &Chunk) -> Vec<std::ops::RangeInclusive<usize>> {
     loops
 }
 
-/// `GetLocal(x)` immediately followed by a store to `self`.
-fn is_alias_store(chunk: &Chunk, pc: usize) -> bool {
-    pc > 0
-        && matches!(chunk.code[pc], OpCode::SetLocal(SELF_SLOT))
-        && matches!(chunk.code[pc - 1], OpCode::GetLocal(slot) if slot != SELF_SLOT)
+/// `GetLocal(x)` immediately followed by a store to `self`, where the loop also updates `x` in
+/// place. Without such an update there is nothing to copy, so clearing `self` would only cost.
+fn is_updated_alias_store(chunk: &Chunk, pc: usize, range: &std::ops::RangeInclusive<usize>) -> bool {
+    if pc == 0 || !matches!(chunk.code[pc], OpCode::SetLocal(SELF_SLOT)) {
+        return false;
+    }
+    let OpCode::GetLocal(aliased) = chunk.code[pc - 1] else {
+        return false;
+    };
+    aliased != SELF_SLOT
+        && range.clone().any(|at| {
+            matches!(
+                &chunk.code[at],
+                OpCode::AddAssignLocal(slot)
+                    | OpCode::SetIndexLocal(slot)
+                    | OpCode::TakeLocal(slot)
+                    | OpCode::SetPathLocal { slot, .. }
+                    | OpCode::AddAssignPathLocal { slot, .. } if *slot == aliased
+            )
+        })
 }
 
 /// Inserts `ops` before the instruction at each key, so jumps to that instruction run them too.
@@ -332,11 +348,13 @@ mod tests {
         value.to_string()
     }
 
-    fn clears_self(compiled: &CompiledProgram) -> bool {
+    /// Stores of `None` into `self`. A loop that may not run has one on its skip path already.
+    fn self_clears(compiled: &CompiledProgram) -> usize {
         compiled.chunks[0]
             .code
             .windows(2)
-            .any(|pair| matches!(pair, [OpCode::PushNone, OpCode::SetLocal(SELF_SLOT)]))
+            .filter(|pair| matches!(pair, [OpCode::PushNone, OpCode::SetLocal(SELF_SLOT)]))
+            .count()
     }
 
     fn auto_calls(compiled: &CompiledProgram) -> usize {
@@ -352,7 +370,7 @@ mod tests {
     #[case::trailing_local("var r = [] | var i = 0 | while (i < 3): r += [i] | i += 1 | r end | len(r)")]
     #[case::until("var r = [] | var i = 0 | until (i >= 3): r += [i] | i += 1 | r end | len(r)")]
     fn trailing_local_releases_self(#[case] source: &str) {
-        assert!(clears_self(&compile(source)), "{source}");
+        assert_eq!(self_clears(&compile(source)), 2, "{source}");
         assert_eq!(run(source), "3");
     }
 
@@ -369,6 +387,13 @@ mod tests {
     )]
     fn loop_value_is_unchanged(#[case] source: &str, #[case] expected: &str) {
         assert_eq!(run(source), expected, "{source}");
+    }
+
+    #[test]
+    fn loop_that_never_updates_the_local_keeps_self() {
+        let source = "var r = [] | var i = 0 | while (i < 3): i += 1 | r end | len(r)";
+        assert_eq!(self_clears(&compile(source)), 1);
+        assert_eq!(run(source), "0");
     }
 
     #[test]
