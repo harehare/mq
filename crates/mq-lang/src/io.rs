@@ -19,6 +19,7 @@
 mod error;
 #[cfg(any(test, feature = "mock-io"))]
 mod mem;
+#[allow(clippy::disallowed_methods)]
 mod native;
 mod sandboxed;
 pub(crate) mod url_allowlist;

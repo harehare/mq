@@ -26,6 +26,8 @@
 //!   to/from JSON format (`ast_to_json` / `ast_from_json`). Use `Engine::compile` and
 //!   `Engine::eval_compiled` to execute programs constructed from deserialized ASTs.
 //!   When this feature is enabled, `serde` and `serde_json` dependencies are included.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 mod engine;
 mod error;
 mod io;

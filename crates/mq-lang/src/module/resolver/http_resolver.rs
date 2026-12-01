@@ -194,6 +194,8 @@ impl Default for UreqFetcher {
 }
 
 #[cfg(feature = "http-import-ureq")]
+// The module cache and lockfile live in the user cache dir, outside `Io`.
+#[allow(clippy::disallowed_methods)]
 impl UreqFetcher {
     /// Creates a new fetcher with the given request timeout.
     pub fn new(timeout: std::time::Duration) -> Self {
@@ -474,6 +476,8 @@ impl UreqFetcher {
 const MAX_MODULE_SIZE: u64 = 1024 * 1024;
 
 #[cfg(feature = "http-import-ureq")]
+// The module cache and lockfile live in the user cache dir, outside `Io`.
+#[allow(clippy::disallowed_methods)]
 impl HttpFetcher for UreqFetcher {
     fn fetch(&self, url: &str) -> Result<String, ModuleError> {
         if !super::ssrf::is_https(url) {
