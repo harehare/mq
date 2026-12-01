@@ -12,6 +12,7 @@ enum Kind {
     Num,
     Str,
     Bool,
+    None,
 }
 
 impl Kind {
@@ -20,6 +21,7 @@ impl Kind {
             Kind::Num => "1",
             Kind::Str => "\"a\"",
             Kind::Bool => "true",
+            Kind::None => "None",
         }
     }
 
@@ -28,6 +30,7 @@ impl Kind {
             Kind::Num => "is_number",
             Kind::Str => "is_string",
             Kind::Bool => "is_bool",
+            Kind::None => "is_none",
         }
     }
 
@@ -36,7 +39,7 @@ impl Kind {
         match self {
             Kind::Num => "x - 1",
             Kind::Str => "upcase(x)",
-            Kind::Bool => "x",
+            Kind::Bool | Kind::None => "x",
         }
     }
 
@@ -44,17 +47,21 @@ impl Kind {
     fn misuse_of(self) -> Option<&'static str> {
         match self {
             Kind::Num => Some("upcase(x)"),
-            Kind::Str => Some("x - 1"),
+            Kind::Str | Kind::None => Some("x - 1"),
             Kind::Bool => None,
         }
     }
 }
 
-/// The distinct kinds of a union, in a random order
-fn kinds(min: usize) -> impl Strategy<Value = Vec<Kind>> {
-    Just(vec![Kind::Num, Kind::Str, Kind::Bool])
+/// Between `min` and `max` distinct kinds of a union, in a random order
+fn kinds_between(min: usize, max: usize) -> impl Strategy<Value = Vec<Kind>> {
+    Just(vec![Kind::Num, Kind::Str, Kind::Bool, Kind::None])
         .prop_shuffle()
-        .prop_flat_map(move |all| (min..=3usize).prop_map(move |n| all[..n].to_vec()))
+        .prop_flat_map(move |all| (min..=max).prop_map(move |n| all[..n].to_vec()))
+}
+
+fn kinds(min: usize) -> impl Strategy<Value = Vec<Kind>> {
+    kinds_between(min, 4)
 }
 
 fn errors_of(code: &str) -> Vec<String> {
@@ -120,7 +127,7 @@ fn else_use(all: &[Kind], tested: &[Kind]) -> &'static str {
 proptest! {
     /// Every branch of a predicate chain uses `x` as the kind it was narrowed to
     #[test]
-    fn a_predicate_chain_narrows_each_branch(all in kinds(2), tested_count in 1usize..=3) {
+    fn a_predicate_chain_narrows_each_branch(all in kinds(2), tested_count in 1usize..=4) {
         let tested: Vec<Kind> = all.iter().copied().take(tested_count.min(all.len())).collect();
         let bodies: Vec<&str> = tested.iter().map(|k| k.use_of()).collect();
         let code = format!("{}{}", union_binding(&all), chain(&tested, &bodies, else_use(&all, &tested)));
@@ -129,7 +136,7 @@ proptest! {
 
     /// A branch that treats `x` as another kind than the one it was narrowed to is reported
     #[test]
-    fn a_misuse_in_a_narrowed_branch_is_reported(all in kinds(2), position in 0usize..3) {
+    fn a_misuse_in_a_narrowed_branch_is_reported(all in kinds(2), position in 0usize..4) {
         let tested: Vec<Kind> = all.clone();
         let position = position % tested.len();
         let Some(misuse) = tested[position].misuse_of() else { return Ok(()); };
@@ -141,16 +148,20 @@ proptest! {
 
     /// Without a predicate the use of one kind on a union that has another is reported
     #[test]
-    fn a_union_is_not_a_single_kind(all in kinds(2), used in 0usize..3) {
-        let used = all[used % all.len()];
+    fn a_union_is_not_a_single_kind(all in kinds(2), pick in 0usize..4) {
+        // Only the kinds with a use that rejects the other kinds can be tested
+        let usable: Vec<Kind> = all.iter().copied().filter(|k| matches!(k, Kind::Num | Kind::Str)).collect();
+        if usable.is_empty() {
+            return Ok(());
+        }
+        let used = usable[pick % usable.len()];
         let code = format!("{}{}", union_binding(&all), used.use_of());
-        prop_assume!(used != Kind::Bool);
         prop_assert!(!errors_of(&code).is_empty(), "no error for {}", code);
     }
 
     /// `p(x) || q(x)` rules both kinds out of the else branch
     #[test]
-    fn an_or_condition_rules_out_both_kinds_in_else(order in kinds(3)) {
+    fn an_or_condition_rules_out_both_kinds_in_else(order in kinds_between(3, 3)) {
         let code = format!(
             "{}if ({}(x) || {}(x)): x else: {}",
             union_binding(&order),
@@ -163,7 +174,7 @@ proptest! {
 
     /// `!p(x) && !q(x)` leaves only the third kind in the then branch
     #[test]
-    fn a_negated_and_condition_leaves_the_rest(order in kinds(3)) {
+    fn a_negated_and_condition_leaves_the_rest(order in kinds_between(3, 3)) {
         let code = format!(
             "{}if (!{}(x) && !{}(x)): {} else: x",
             union_binding(&order),
@@ -197,7 +208,7 @@ proptest! {
 
     /// Checking a program twice gives the same verdict
     #[test]
-    fn checking_is_deterministic(all in kinds(2), tested_count in 1usize..=3) {
+    fn checking_is_deterministic(all in kinds(2), tested_count in 1usize..=4) {
         let tested: Vec<Kind> = all.iter().copied().take(tested_count.min(all.len())).collect();
         let bodies: Vec<&str> = tested.iter().map(|k| k.use_of()).collect();
         let code = format!("{}{}", union_binding(&all), chain(&tested, &bodies, "x"));
