@@ -150,13 +150,37 @@ jobs:
       - name: Install tools
         uses: taiki-e/install-action@v2.90.8
         with:
-          tool: nextest,cargo-hack
+          tool: nextest
       - name: Run feature-gated tests
-        run: just test-lang-cached test-default
+        run: just test-lang-cached test-default check-no-default-features
         env:
           NEXTEST_RETRIES: 3
+
+  check-features:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+      - uses: extractions/setup-just@v4.0.0
+        with:
+          just-version: 1.58.0
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: check-features
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.partition == 1 }}
+      - name: Install tools
+        uses: taiki-e/install-action@v2.90.8
+        with:
+          tool: cargo-hack
       - name: Check each feature on its own
-        run: just check-features
+        run: just check-features ${{ matrix.partition }}/3
 
   format-check:
     runs-on: ubuntu-latest
