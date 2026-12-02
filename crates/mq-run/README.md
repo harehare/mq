@@ -36,7 +36,7 @@ A directory argument reads every `.md`, `.markdown` and `.mdx` file under it, re
 mq '.h1' docs/                                  # level-1 headings of every Markdown file under docs/
 ```
 
-`--section TITLE` runs the query only on the sections whose heading contains TITLE, subsections included, like `section::section(self, TITLE, true)`. Prefix `#`s to match one level. When several sections match, they are listed on stderr; with `-U` that is an error, so an update never touches a section by accident, and the rest of the document is written unchanged.
+`--section TITLE` runs the query only on the sections whose heading contains TITLE, subsections included, like `section::section(self, TITLE, true)`. Prefix `#`s to match one level. With `-U` it must match exactly one section, so an update never touches a section by accident, and the rest of the document is written unchanged. Without a match there is no output, which `--exit-status` reports as exit code 4.
 
 ```sh
 mq --section Install . README.md                # the Install section

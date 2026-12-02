@@ -716,8 +716,8 @@ struct InputArgs {
 
     /// Runs the query only on the sections whose heading contains TITLE, subsections included,
     /// like `section::section(self, TITLE, true)`. Prefix `#`s (e.g. "## Install") to match one
-    /// level. Several matches are listed on stderr; with -U they are an error, and the rest of
-    /// the document is written unchanged
+    /// level. With -U it must match exactly one section, and the rest of the document is
+    /// written unchanged
     #[arg(long, value_name = "TITLE", conflicts_with = "stream")]
     section: Option<String>,
 

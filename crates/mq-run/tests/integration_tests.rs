@@ -3375,20 +3375,22 @@ fn test_section_flag_hash_without_space_is_part_of_the_title() {
 const SECTION_DOC_TWO_MATCHES: &str = "# Install\n\na\n\n# Installation Guide\n\nb\n\n# Usage\n\nc\n";
 
 #[test]
-fn test_section_flag_lists_several_matches() {
+fn test_section_flag_keeps_several_matches() {
     cargo::cargo_bin_cmd!("mq")
         .args(["--section", "Install", "."])
         .write_stdin(SECTION_DOC_TWO_MATCHES)
         .assert()
         .success()
         .stdout("# Install\n\na\n\n# Installation Guide\n\nb\n")
-        .stderr("note: --section \"Install\" matched 2 sections in stdin: Install, Installation Guide\n");
+        .stderr("");
 }
 
-#[test]
-fn test_section_flag_rejects_several_matches_on_update() {
+#[rstest]
+#[case::several_matches("Install", "--section \"Install\" matched 2 sections")]
+#[case::no_match("Nope", "--section \"Nope\" matched no section")]
+fn test_section_flag_on_update_needs_one_match(#[case] title: &str, #[case] message: &str) {
     let output = cargo::cargo_bin_cmd!("mq")
-        .args(["-U", "--section", "Install", "."])
+        .args(["-U", "--section", title, "."])
         .write_stdin(SECTION_DOC_TWO_MATCHES)
         .assert()
         .failure()
@@ -3396,20 +3398,18 @@ fn test_section_flag_rejects_several_matches_on_update() {
         .clone();
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("--section \"Install\" matched 2 sections"),
-        "stderr was:\n{stderr}"
-    );
+    assert!(stderr.contains(message), "stderr was:\n{stderr}");
 }
 
 #[test]
-fn test_section_flag_without_match_warns() {
+fn test_section_flag_without_match_is_no_result() {
     cargo::cargo_bin_cmd!("mq")
-        .args(["--section", "Nope", "."])
+        .args(["--exit-status", "--section", "Nope", "."])
         .write_stdin(SECTION_DOC)
         .assert()
+        .code(4)
         .stdout("")
-        .stderr("warning: no section titled \"Nope\" in stdin\n");
+        .stderr("");
 }
 
 #[test]
