@@ -82,6 +82,24 @@ pub(crate) fn last_line(position: &Position, node: Option<&Node>) -> u32 {
     }
 }
 
+/// The number of line endings before `node`, from the lines between it and the node written before.
+/// A node that starts at or before the previous one, such as a repeated or reordered query result,
+/// has no gap in the source, so it is written as a block of its own.
+fn line_gap(pos: &Position, previous: Option<&Position>, prev_node: Option<&Node>, node: &Node, is_first: bool) -> u32 {
+    match previous {
+        Some(p) if (pos.start.line, pos.start.column) <= (p.start.line, p.start.column) => {
+            if matches!((prev_node, node), (Some(Node::List(_)), Node::List(_))) {
+                1
+            } else {
+                2
+            }
+        }
+        Some(p) => pos.start.line.saturating_sub(last_line(p, prev_node)).min(2),
+        None if is_first => 0,
+        None => 1,
+    }
+}
+
 impl Markdown {
     /// Creates a document from `nodes`.
     pub fn new(nodes: Vec<Node>) -> Self {
@@ -110,6 +128,8 @@ impl Markdown {
 
     pub(crate) fn render_with_theme(&self, theme: &ColorTheme<'_>) -> String {
         let mut pre_position: Option<Position> = None;
+        // The last node written; nodes that render empty (dropped query results) are skipped.
+        let mut prev_index: Option<usize> = None;
         let mut is_first = true;
         let mut current_table_row: Option<usize> = None;
         let mut in_table = false;
@@ -130,7 +150,7 @@ impl Markdown {
         let mut buffer = String::with_capacity(nodes.len() * 50);
 
         for (i, node) in nodes.iter().enumerate() {
-            let prev_node = i.checked_sub(1).and_then(|j| nodes.get(j));
+            let prev_node = prev_index.and_then(|j| nodes.get(j));
 
             if let Node::TableCell(TableCell {
                 row, column, values, ..
@@ -159,11 +179,7 @@ impl Markdown {
                             buffer.push('\n');
                         } else if let Some(pos) = node.position() {
                             // Insert newlines before the first row of a table
-                            let mut new_line_count = pre_position
-                                .as_ref()
-                                .map(|p| pos.start.line.saturating_sub(last_line(p, prev_node)))
-                                .unwrap_or_else(|| if is_first { 0 } else { 1 })
-                                .min(2);
+                            let mut new_line_count = line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first);
                             // A footnote ends where the next line starts, and a single newline after a
                             // block quote reads back as lazy continuation: a table needs a blank line.
                             if new_line_count < 2
@@ -200,6 +216,7 @@ impl Markdown {
                 }
 
                 pre_position = node.position();
+                prev_index = Some(i);
                 is_first = false;
                 in_table = true;
                 continue;
@@ -213,6 +230,7 @@ impl Markdown {
                 buffer.push_str(&table.render_separator());
                 buffer.push('\n');
                 pre_position = node.position();
+                prev_index = Some(i);
                 is_first = false;
                 in_table = true;
                 continue;
@@ -263,19 +281,16 @@ impl Markdown {
                     theme,
                 )
             };
-            previous_rendered = plain.then(|| value.clone());
-
             if value.is_empty() || value == "\n" {
+                // Results kept apart by dropped ones are written one line apart.
                 pre_position = None;
+                previous_rendered = previous;
                 continue;
             }
+            previous_rendered = plain.then(|| value.clone());
 
             if let Some(pos) = node.position() {
-                let mut new_line_count = pre_position
-                    .as_ref()
-                    .map(|p| pos.start.line.saturating_sub(last_line(p, prev_node)))
-                    .unwrap_or_else(|| if is_first { 0 } else { 1 })
-                    .min(2);
+                let mut new_line_count = line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first);
 
                 new_line_count = separated_from(new_line_count, prev_node, node, &value);
 
@@ -320,9 +335,8 @@ impl Markdown {
                 buffer.push_str(&value);
             }
 
-            if is_first {
-                is_first = false;
-            }
+            prev_index = Some(i);
+            is_first = false;
         }
 
         if !buffer.is_empty() && !buffer.ends_with('\n') {
@@ -456,6 +470,45 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_node_from_earlier_in_the_source_starts_on_its_own_block() {
+        let nodes = "# A\n\nSome text\n\n## B\n\nSome prose\n"
+            .parse::<super::Markdown>()
+            .unwrap()
+            .nodes;
+        let repeated = vec![
+            nodes[0].clone(),
+            nodes[1].clone(),
+            nodes[2].clone(),
+            nodes[3].clone(),
+            nodes[2].clone(),
+            nodes[3].clone(),
+        ];
+        assert_eq!(
+            super::Markdown::new(repeated).to_string(),
+            "# A\n\nSome text\n\n## B\n\nSome prose\n\n## B\n\nSome prose\n"
+        );
+    }
+
+    #[test]
+    fn a_node_repeated_right_after_itself_starts_on_its_own_block() {
+        let nodes = "# A\n".parse::<super::Markdown>().unwrap().nodes;
+        assert_eq!(
+            super::Markdown::new(vec![nodes[0].clone(), nodes[0].clone()]).to_string(),
+            "# A\n\n# A\n"
+        );
+    }
+
+    #[test]
+    fn a_dropped_node_after_a_quote_keeps_the_next_paragraph_out_of_it() {
+        let nodes = "> quote\n\nSome text\n\nAfter\n"
+            .parse::<super::Markdown>()
+            .unwrap()
+            .nodes;
+        let filtered = vec![nodes[0].clone(), super::Node::from(""), nodes[2].clone()];
+        assert_eq!(super::Markdown::new(filtered).to_string(), "> quote\n\nAfter\n");
+    }
 
     #[rstest]
     #[case::header("# Title", 1, "# Title\n")]
