@@ -278,6 +278,7 @@ fn infer_while_or_until(
                         then_branch_id: body_id,
                         report_dead: true,
                         else_branch_ids: Vec::new(),
+                        carried_narrowings: Vec::new(),
                     });
                 }
 
@@ -290,6 +291,7 @@ fn infer_while_or_until(
                             then_branch_id: symbol_id, // unused (then_narrowings empty)
                             report_dead: true,
                             else_branch_ids: post_loop_siblings,
+                            carried_narrowings: Vec::new(),
                         });
                     }
                 }
@@ -1149,37 +1151,37 @@ pub(super) fn generate_symbol_constraints(
                 // value can be used as a condition (truthy/falsy), not just Bool.
                 let _cond_ty = ctx.get_or_create_symbol_type(children[0]);
 
-                // Analyze condition for type narrowing (e.g., is_string(x))
-                let cond_narrowings = analyze_condition(hir, children[0], children_index, ctx);
-                if !cond_narrowings.is_empty() && children.len() > 1 {
-                    let else_branch_ids: Vec<SymbolId> = children[2..].to_vec();
-                    ctx.add_type_narrowing(TypeNarrowing {
-                        then_narrowings: cond_narrowings.then_narrowings,
-                        else_narrowings: cond_narrowings.else_narrowings,
-                        then_branch_id: children[1],
-                        report_dead: true,
-                        else_branch_ids,
-                    });
-                }
-
-                // An elif condition narrows its own body, and the branches after it.
-                for (i, &child_id) in children.iter().enumerate().skip(2) {
-                    if !hir.symbol(child_id).is_some_and(|s| matches!(s.kind, SymbolKind::Elif)) {
-                        continue;
-                    }
-                    let elif_children = get_children(children_index, child_id);
-                    if elif_children.len() < 2 {
-                        continue;
-                    }
-                    let narrowings = analyze_condition(hir, elif_children[0], children_index, ctx);
-                    if !narrowings.is_empty() {
+                // Each condition narrows its own body, and the arm after it runs only when every
+                // condition so far failed. The else facts are carried along the chain, so that
+                // each arm is narrowed once instead of once per earlier condition.
+                let mut carried: Vec<NarrowingEntry> = Vec::new();
+                for (i, &child_id) in children.iter().enumerate().skip(1) {
+                    let (cond_id, body_id) = if i == 1 {
+                        (children[0], child_id)
+                    } else if hir.symbol(child_id).is_some_and(|s| matches!(s.kind, SymbolKind::Elif)) {
+                        match get_children(children_index, child_id) {
+                            [cond_id, .., body_id] => (*cond_id, *body_id),
+                            _ => break,
+                        }
+                    } else {
+                        break;
+                    };
+                    let narrowings = analyze_condition(hir, cond_id, children_index, ctx);
+                    let next_arm = children.get(i + 1).copied();
+                    if !narrowings.is_empty() || (next_arm.is_some() && !carried.is_empty()) {
                         ctx.add_type_narrowing(TypeNarrowing {
                             then_narrowings: narrowings.then_narrowings,
-                            else_narrowings: narrowings.else_narrowings,
-                            then_branch_id: *elif_children.last().unwrap(),
+                            else_narrowings: narrowings.else_narrowings.clone(),
+                            then_branch_id: body_id,
                             report_dead: true,
-                            else_branch_ids: children[i + 1..].to_vec(),
+                            else_branch_ids: next_arm.into_iter().collect(),
+                            carried_narrowings: carried.clone(),
                         });
+                    }
+                    for entry in narrowings.else_narrowings {
+                        if !carried.contains(&entry) {
+                            carried.push(entry);
+                        }
                     }
                 }
 
@@ -1317,6 +1319,7 @@ pub(super) fn generate_symbol_constraints(
                         then_branch_id: children[1],
                         report_dead: true,
                         else_branch_ids: Vec::new(),
+                        carried_narrowings: Vec::new(),
                     });
                 }
 
@@ -1556,6 +1559,7 @@ pub(super) fn generate_symbol_constraints(
                                 then_branch_id: bid,
                                 report_dead: true,
                                 else_branch_ids: Vec::new(),
+                                carried_narrowings: Vec::new(),
                             });
                         }
 

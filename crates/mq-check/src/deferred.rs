@@ -1130,13 +1130,16 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
     unify::solve_constraints(ctx);
 }
 
-/// Whether `name` has overloads of the given arity and every one of them rejects an argument
-/// even when type variables match anything: no later resolution of a variable can make the call
-/// valid.
+/// Whether `name` has overloads of the given arity and every one of them, and its fallback,
+/// rejects an argument even when type variables match anything: no later resolution of a
+/// variable can make the call valid.
 fn no_overload_can_match(ctx: &InferenceContext, name: &str, operands: &[types::Type]) -> bool {
     let Some(overloads) = ctx.get_builtin_overloads(name) else {
         return false;
     };
+    if crate::builtin::fallback_may_accept(name, operands) {
+        return false;
+    }
     let mut same_arity = overloads.iter().filter_map(|overload| match overload {
         types::Type::Function(params, _) if params.len() == operands.len() => Some(params),
         _ => None,

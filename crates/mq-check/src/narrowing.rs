@@ -564,31 +564,41 @@ pub(crate) fn analyze_condition(
             //   1. type(x) == "typename"  (either argument order)
             //   2. to_md_name(x) == "h1"  (either argument order)
             //   3. x == literal           (either argument order)
-            let narrowing = analyze_type_call_equality(hir, children[0], children[1], children_index, ctx)
+            // The third tests a value, not a type: failing it rules out only that value, which
+            // rules out its type only when that type has no other value (none).
+            let type_test = analyze_type_call_equality(hir, children[0], children[1], children_index, ctx)
                 .or_else(|| analyze_type_call_equality(hir, children[1], children[0], children_index, ctx))
                 .or_else(|| analyze_md_name_equality(hir, children[0], children[1], children_index))
                 .or_else(|| analyze_md_name_equality(hir, children[1], children[0], children_index))
-                .or_else(|| analyze_literal_equality(hir, children[0], children[1]))
-                .or_else(|| analyze_literal_equality(hir, children[1], children[0]));
+                .map(|(def_id, ty)| (def_id, ty, true));
+            let narrowing = type_test.or_else(|| {
+                analyze_literal_equality(hir, children[0], children[1]).map(|(def_id, ty)| {
+                    let covers_type = ty == Type::None;
+                    (def_id, ty, covers_type)
+                })
+            });
 
-            if let Some((def_id, narrowed_type)) = narrowing {
-                // == : then-branch narrows TO the type, else-branch narrows AWAY
-                // != : then-branch narrows AWAY, else-branch narrows TO
-                let (then_complement, else_complement) = if is_neq { (true, false) } else { (false, true) };
-                ConditionNarrowings {
-                    then_narrowings: vec![NarrowingEntry {
-                        def_id,
-                        narrowed_type: narrowed_type.clone(),
-                        is_complement: then_complement,
-                    }],
-                    else_narrowings: vec![NarrowingEntry {
-                        def_id,
-                        narrowed_type,
-                        is_complement: else_complement,
-                    }],
-                }
+            let Some((def_id, narrowed_type, covers_type)) = narrowing else {
+                return ConditionNarrowings::empty();
+            };
+            let equal = vec![NarrowingEntry {
+                def_id,
+                narrowed_type: narrowed_type.clone(),
+                is_complement: false,
+            }];
+            let unequal = if covers_type {
+                vec![NarrowingEntry {
+                    def_id,
+                    narrowed_type,
+                    is_complement: true,
+                }]
             } else {
-                ConditionNarrowings::empty()
+                Vec::new()
+            };
+            let (then_narrowings, else_narrowings) = if is_neq { (unequal, equal) } else { (equal, unequal) };
+            ConditionNarrowings {
+                then_narrowings,
+                else_narrowings,
             }
         }
         SymbolKind::BinaryOp
@@ -620,6 +630,7 @@ pub(crate) fn analyze_condition(
                     then_branch_id: children[1],
                     report_dead: false,
                     else_branch_ids: Vec::new(),
+                    carried_narrowings: Vec::new(),
                 });
             }
 
@@ -713,62 +724,13 @@ pub(crate) fn resolve_type_narrowings(
         return Vec::new();
     }
 
-    // Build a set of Ref symbol IDs that have at least one Selector child
-    // (e.g., `node.row` where `.row` is a Selector child of the `node` Ref).
-    // Narrowing must not be applied to these: the Ref's stored type is the selector
-    // *output* type (e.g., Number for `.row`), not the variable type. Overriding it
-    // with the narrowed variable type (e.g., Markdown) would corrupt selector output
-    // types and produce spurious type mismatches downstream.
-    let mut refs_with_selector_child: rustc_hash::FxHashSet<SymbolId> = rustc_hash::FxHashSet::default();
-    for (_, sym) in hir.symbols() {
-        if let Some(parent_id) = sym.parent
-            && matches!(sym.kind, mq_hir::SymbolKind::Selector(_))
-        {
-            refs_with_selector_child.insert(parent_id);
-        }
-    }
-
-    // Build def→refs index: for each variable definition, collect all Ref symbols
-    // that point to it. This avoids an O(n) HIR scan per narrowing entry.
-    let mut def_to_refs: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
-    for (ref_id, ref_sym) in hir.symbols() {
-        if !matches!(ref_sym.kind, mq_hir::SymbolKind::Ref) {
-            continue;
-        }
-        // Skip Refs that have Selector children (e.g., `node.row`): their stored
-        // type is the selector output, not the variable type, so narrowing them
-        // would corrupt the selector output.
-        if refs_with_selector_child.contains(&ref_id) {
-            continue;
-        }
-        if let Some(def_id) = hir.resolve_reference_symbol(ref_id) {
-            def_to_refs.entry(def_id).or_default().push(ref_id);
-        }
-    }
-
-    // Collect all unique branch IDs referenced by any narrowing.
     let mut tracked_branches: FxHashSet<SymbolId> = FxHashSet::default();
     for narrowing in &narrowings {
         tracked_branches.insert(narrowing.then_branch_id);
         tracked_branches.extend(narrowing.else_branch_ids.iter().copied());
     }
-
-    // Build branch→descendants index in a single HIR pass.
-    // For each symbol, walk its ancestor chain; whenever an ancestor is a tracked
-    // branch, record the symbol as a descendant of that branch.  This allows O(1)
-    // containment checks later instead of re-walking the chain per (ref, branch) pair.
-    let mut branch_descendants: FxHashMap<SymbolId, FxHashSet<SymbolId>> = FxHashMap::default();
-    for (sym_id, _) in hir.symbols() {
-        // A branch that is itself a reference (`if (is_h(x)): x`) belongs to its own branch.
-        if tracked_branches.contains(&sym_id) {
-            branch_descendants.entry(sym_id).or_default().insert(sym_id);
-        }
-        for (ancestor_id, _) in walk_ancestors(hir, sym_id) {
-            if tracked_branches.contains(&ancestor_id) {
-                branch_descendants.entry(ancestor_id).or_default().insert(sym_id);
-            }
-        }
-    }
+    let branch_refs = BranchRefs::build(hir, &tracked_branches);
+    let facts = DefFacts::build(hir);
 
     let mut dead_branches: Vec<(String, Option<mq_syntax::Range>)> = Vec::new();
 
@@ -778,25 +740,18 @@ pub(crate) fn resolve_type_narrowings(
             // Dead code detection: concrete (non-union, non-var) variable type that
             // doesn't match the predicate type → then-branch is always false.
             if narrowing.report_dead
-                && let Some(dead_reason) = detect_dead_then_branch(ctx, entry, narrowing.then_branch_id, hir)
+                && let Some(dead_reason) = detect_dead_then_branch(ctx, entry, narrowing.then_branch_id, hir, &facts)
             {
                 dead_branches.push(dead_reason);
             }
 
             if let Some(effective_ty) = compute_narrowed_type(ctx, entry) {
-                let effective_ty = if is_disjoint_from_known_type(ctx, entry, hir) {
+                let effective_ty = if is_disjoint_from_known_type(ctx, entry, hir, &facts) {
                     Type::Never
                 } else {
                     effective_ty
                 };
-                apply_entry(
-                    ctx,
-                    entry,
-                    &effective_ty,
-                    &[narrowing.then_branch_id],
-                    &def_to_refs,
-                    &branch_descendants,
-                );
+                apply_entry(ctx, entry, &effective_ty, &[narrowing.then_branch_id], &branch_refs);
             }
         }
 
@@ -822,20 +777,65 @@ pub(crate) fn resolve_type_narrowings(
                         ));
                     }
                 } else {
-                    apply_entry(
-                        ctx,
-                        entry,
-                        &effective_ty,
-                        &narrowing.else_branch_ids,
-                        &def_to_refs,
-                        &branch_descendants,
-                    );
+                    apply_entry(ctx, entry, &effective_ty, &narrowing.else_branch_ids, &branch_refs);
                 }
+            }
+        }
+
+        // Already checked for dead code by the condition they come from.
+        for entry in &narrowing.carried_narrowings {
+            if narrowing.else_narrowings.contains(entry) {
+                continue;
+            }
+            if let Some(effective_ty) = compute_narrowed_type(ctx, entry).filter(|ty| !ty.is_never()) {
+                apply_entry(ctx, entry, &effective_ty, &narrowing.else_branch_ids, &branch_refs);
             }
         }
     }
 
     dead_branches
+}
+
+/// The references in each narrowed branch, with the definitions they resolve to.
+///
+/// References with a selector child (`node.row`) are left out: their type is the selector's
+/// output, not the variable's, so narrowing them would corrupt it.
+struct BranchRefs(FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>>);
+
+impl BranchRefs {
+    fn build(hir: &Hir, branches: &FxHashSet<SymbolId>) -> Self {
+        let refs_with_selector_child: FxHashSet<SymbolId> = hir
+            .symbols()
+            .filter(|(_, sym)| matches!(sym.kind, SymbolKind::Selector(_)))
+            .filter_map(|(_, sym)| sym.parent)
+            .collect();
+        let mut index: FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>> = FxHashMap::default();
+        for (ref_id, ref_sym) in hir.symbols() {
+            if !matches!(ref_sym.kind, SymbolKind::Ref) || refs_with_selector_child.contains(&ref_id) {
+                continue;
+            }
+            let Some(def_id) = hir.resolve_reference_symbol(ref_id) else {
+                continue;
+            };
+            // A branch that is itself a reference (`if (is_h(x)): x`) belongs to its own branch.
+            for branch_id in std::iter::once(ref_id).chain(walk_ancestors(hir, ref_id).map(|(id, _)| id)) {
+                if branches.contains(&branch_id) {
+                    index.entry(branch_id).or_default().push((ref_id, def_id));
+                }
+            }
+        }
+        Self(index)
+    }
+
+    /// The references to `def_id` in `branch_id`.
+    fn refs(&self, branch_id: SymbolId, def_id: SymbolId) -> impl Iterator<Item = SymbolId> + '_ {
+        self.0
+            .get(&branch_id)
+            .into_iter()
+            .flatten()
+            .filter(move |(_, def)| *def == def_id)
+            .map(|(ref_id, _)| *ref_id)
+    }
 }
 
 /// Makes the references in a narrowed branch read the narrowed type instead of the variable's.
@@ -945,12 +945,12 @@ fn compute_narrowed_type(ctx: &InferenceContext, entry: &NarrowingEntry) -> Opti
 /// The branch is unreachable, so its references get `Type::Never` rather than the predicate type.
 /// Parameters are excluded: their type is only what the body has used so far, and so are
 /// reassigned variables: their type covers assignments that may come after the condition.
-fn is_disjoint_from_known_type(ctx: &InferenceContext, entry: &NarrowingEntry, hir: &Hir) -> bool {
+fn is_disjoint_from_known_type(ctx: &InferenceContext, entry: &NarrowingEntry, hir: &Hir, facts: &DefFacts) -> bool {
     if entry.is_complement
         || hir
             .symbol(entry.def_id)
             .is_none_or(|s| matches!(s.kind, SymbolKind::Parameter))
-        || is_reassigned(hir, entry.def_id)
+        || facts.reassigned.contains(&entry.def_id)
     {
         return false;
     }
@@ -964,16 +964,44 @@ fn is_disjoint_from_known_type(ctx: &InferenceContext, entry: &NarrowingEntry, h
         && !var_ty.can_match(&entry.narrowed_type)
 }
 
-/// Whether an assignment `x = ...` or `x += ...` targets the variable.
-fn is_reassigned(hir: &Hir, def_id: SymbolId) -> bool {
-    hir.symbols().any(|(id, sym)| {
-        sym.kind == SymbolKind::Ref
-            && sym
-                .parent
-                .and_then(|parent| hir.symbol(parent))
-                .is_some_and(|parent| parent.kind == SymbolKind::Assign)
-            && hir.resolve_reference_symbol(id) == Some(def_id)
-    })
+/// Facts about variable definitions that the dead code checks ask of every narrowing, gathered in
+/// one pass over the HIR.
+#[derive(Default)]
+struct DefFacts {
+    /// Targets of an assignment `x = ...` or `x += ...`.
+    reassigned: FxHashSet<SymbolId>,
+    /// Definitions whose first child is a literal (Number, String, Bool, None). Variables
+    /// initialized from calls or expressions may hold different types at runtime.
+    literal_initialized: FxHashSet<SymbolId>,
+}
+
+impl DefFacts {
+    fn build(hir: &Hir) -> Self {
+        let mut facts = Self::default();
+        let mut seen_parents: FxHashSet<SymbolId> = FxHashSet::default();
+        for (id, sym) in hir.symbols() {
+            let Some(parent_id) = sym.parent else {
+                continue;
+            };
+            if seen_parents.insert(parent_id)
+                && matches!(
+                    sym.kind,
+                    SymbolKind::Number | SymbolKind::String | SymbolKind::Boolean | SymbolKind::None
+                )
+            {
+                facts.literal_initialized.insert(parent_id);
+            }
+            if sym.kind == SymbolKind::Ref
+                && hir
+                    .symbol(parent_id)
+                    .is_some_and(|parent| parent.kind == SymbolKind::Assign)
+                && let Some(def_id) = hir.resolve_reference_symbol(id)
+            {
+                facts.reassigned.insert(def_id);
+            }
+        }
+        facts
+    }
 }
 
 /// Detects when a then-branch condition is always false.
@@ -987,27 +1015,12 @@ fn is_reassigned(hir: &Hir, def_id: SymbolId) -> bool {
 /// multiple types at different call sites), so the type checker's inferred
 /// concrete type for a parameter reflects only the observed usage and should
 /// not be used to declare predicate checks on parameters as dead.
-/// Returns `true` when a `Variable` symbol's initializer is a literal value
-/// (Number, String, Bool, None). Variables initialized from calls or expressions
-/// may hold different types at runtime, so dead-code detection is skipped for them.
-fn variable_initialized_from_literal(hir: &Hir, def_id: SymbolId) -> bool {
-    for (_, sym) in hir.symbols() {
-        if sym.parent != Some(def_id) {
-            continue;
-        }
-        return matches!(
-            sym.kind,
-            SymbolKind::Number | SymbolKind::String | SymbolKind::Boolean | SymbolKind::None
-        );
-    }
-    false
-}
-
 fn detect_dead_then_branch(
     ctx: &InferenceContext,
     entry: &NarrowingEntry,
     then_branch_id: SymbolId,
     hir: &Hir,
+    facts: &DefFacts,
 ) -> Option<(String, Option<mq_syntax::Range>)> {
     if entry.is_complement {
         return None;
@@ -1017,7 +1030,7 @@ fn detect_dead_then_branch(
     match sym.kind {
         SymbolKind::Parameter => return None,
         SymbolKind::Variable
-            if !variable_initialized_from_literal(hir, entry.def_id) || is_reassigned(hir, entry.def_id) =>
+            if !facts.literal_initialized.contains(&entry.def_id) || facts.reassigned.contains(&entry.def_id) =>
         {
             return None;
         }
@@ -1068,37 +1081,7 @@ pub(crate) fn resolve_cross_arm_narrowings(
         tracked_branches.insert(n.branch_id);
     }
 
-    // Build def→refs and branch→descendants indices (same approach as resolve_type_narrowings).
-    let mut refs_with_selector_child: rustc_hash::FxHashSet<SymbolId> = rustc_hash::FxHashSet::default();
-    for (_, sym) in hir.symbols() {
-        if let Some(parent_id) = sym.parent
-            && matches!(sym.kind, mq_hir::SymbolKind::Selector(_))
-        {
-            refs_with_selector_child.insert(parent_id);
-        }
-    }
-
-    let mut def_to_refs: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
-    for (ref_id, ref_sym) in hir.symbols() {
-        if !matches!(ref_sym.kind, mq_hir::SymbolKind::Ref) {
-            continue;
-        }
-        if refs_with_selector_child.contains(&ref_id) {
-            continue;
-        }
-        if let Some(def_id) = hir.resolve_reference_symbol(ref_id) {
-            def_to_refs.entry(def_id).or_default().push(ref_id);
-        }
-    }
-
-    let mut branch_descendants: FxHashMap<SymbolId, FxHashSet<SymbolId>> = FxHashMap::default();
-    for (sym_id, _) in hir.symbols() {
-        for (ancestor_id, _) in walk_ancestors(hir, sym_id) {
-            if tracked_branches.contains(&ancestor_id) {
-                branch_descendants.entry(ancestor_id).or_default().insert(sym_id);
-            }
-        }
-    }
+    let branch_refs = BranchRefs::build(hir, &tracked_branches);
 
     let mut dead_branches: Vec<(String, Option<mq_syntax::Range>)> = Vec::new();
 
@@ -1150,42 +1133,23 @@ pub(crate) fn resolve_cross_arm_narrowings(
                 range,
             ));
         } else {
-            apply_narrowing_to_branch(
-                ctx,
-                *def_id,
-                Some(&remaining),
-                *branch_id,
-                &def_to_refs,
-                &branch_descendants,
-            );
+            apply_narrowing_to_branch(ctx, *def_id, Some(&remaining), *branch_id, &branch_refs);
         }
     }
 
     dead_branches
 }
 
-/// Applies a type narrowing to all Ref symbols within a branch that reference
-/// the given variable definition, using pre-built def→refs and branch→descendants indices.
+/// Applies a type narrowing to the references to `def_id` in a branch.
 fn apply_narrowing_to_branch(
     ctx: &mut InferenceContext,
     def_id: SymbolId,
     narrowed_type: Option<&Type>,
     branch_id: SymbolId,
-    def_to_refs: &FxHashMap<SymbolId, Vec<SymbolId>>,
-    branch_descendants: &FxHashMap<SymbolId, FxHashSet<SymbolId>>,
+    branch_refs: &BranchRefs,
 ) -> Vec<(SymbolId, Type)> {
     let mut applied = Vec::new();
-    let Some(refs) = def_to_refs.get(&def_id) else {
-        return applied;
-    };
-    let Some(descendants) = branch_descendants.get(&branch_id) else {
-        return applied;
-    };
-    for &ref_id in refs {
-        // O(1) containment check via pre-built descendants set.
-        if !descendants.contains(&ref_id) {
-            continue;
-        }
+    for ref_id in branch_refs.refs(branch_id, def_id) {
         let previous = ctx
             .get_symbol_type(ref_id)
             .map(|ty| ctx.resolve_type(ty))
@@ -1293,28 +1257,44 @@ fn compose_narrowing(current: &Type, narrowed: &Type) -> Type {
         Type::Node(set) => Some(*set),
         _ => None,
     };
-    let counterpart = |member: &Type| -> Option<Type> {
-        let others = match narrowed {
-            Type::Union(members) => members.as_slice(),
-            single => std::slice::from_ref(single),
-        };
-        others
+    let as_slice = |ty: &Type| -> Vec<Type> {
+        match ty {
+            Type::Union(members) => members.clone(),
+            single => vec![single.clone()],
+        }
+    };
+    let (current_members, narrowed_members) = (as_slice(current), as_slice(narrowed));
+    let same_kind = |members: &[Type], member: &Type| -> Vec<Type> {
+        members
             .iter()
-            .find(|other| std::mem::discriminant(*other) == std::mem::discriminant(member))
+            .filter(|other| std::mem::discriminant(*other) == std::mem::discriminant(member))
             .cloned()
+            .collect()
+    };
+    // The member of `narrowed` that stands for `member`: only when each side has one member of its
+    // kind. Of two members of one kind otherwise, either may be the one the program holds.
+    let counterpart = |member: &Type| -> Option<Type> {
+        match (
+            same_kind(&current_members, member).as_slice(),
+            same_kind(&narrowed_members, member).as_slice(),
+        ) {
+            ([_], [other]) => Some(other.clone()),
+            _ => None,
+        }
     };
     let keep = |member: &Type| match (member, tested) {
         (Type::Node(have), Some(tested)) => Type::Node(have.intersect(tested)),
-        // Of two members of one kind, the one whose element types are known says more
+        // Of the two, the one whose element types are known says more.
         _ if member.has_pending_var() => counterpart(member)
             .filter(|other| !other.has_pending_var())
             .unwrap_or_else(|| member.clone()),
         _ => member.clone(),
     };
-    let kept: Vec<Type> = match current {
-        Type::Union(members) => members.iter().filter(|member| allows(member)).map(keep).collect(),
-        single => allows(single).then(|| keep(single)).into_iter().collect(),
-    };
+    let kept: Vec<Type> = current_members
+        .iter()
+        .filter(|member| allows(member))
+        .map(keep)
+        .collect();
     if kept.is_empty() {
         narrowed.clone()
     } else {
@@ -1329,21 +1309,13 @@ fn apply_entry(
     entry: &NarrowingEntry,
     narrowed_type: &Type,
     branch_ids: &[SymbolId],
-    def_to_refs: &FxHashMap<SymbolId, Vec<SymbolId>>,
-    branch_descendants: &FxHashMap<SymbolId, FxHashSet<SymbolId>>,
+    branch_refs: &BranchRefs,
 ) {
     let wait = is_pending_complement(ctx, entry);
     let mut applied: Vec<(SymbolId, Type)> = Vec::new();
     for &branch_id in branch_ids {
         let ty = (!wait).then_some(narrowed_type);
-        applied.extend(apply_narrowing_to_branch(
-            ctx,
-            entry.def_id,
-            ty,
-            branch_id,
-            def_to_refs,
-            branch_descendants,
-        ));
+        applied.extend(apply_narrowing_to_branch(ctx, entry.def_id, ty, branch_id, branch_refs));
     }
     if wait && !applied.is_empty() {
         let (ref_ids, previous) = applied.into_iter().unzip();
@@ -1390,6 +1362,25 @@ mod tests {
                 assert_eq!(guard.accepts(ty), accepted.contains(&i), "{} on {ty:?}", guard.name());
             }
         }
+    }
+
+    #[test]
+    fn test_compose_keeps_each_array_of_one_kind() {
+        let mut ctx = InferenceContext::new();
+        let pending = Type::array(Type::Var(ctx.fresh_var()));
+        let bytes = Type::array(Type::Bytes);
+        let current = Type::union(vec![Type::Bool, bytes.clone(), pending.clone()]);
+        let rest = Type::union(vec![bytes, pending]);
+        assert_eq!(compose_narrowing(&current, &rest), rest);
+    }
+
+    #[test]
+    fn test_compose_takes_the_known_elements_of_the_only_array() {
+        let mut ctx = InferenceContext::new();
+        let pending = Type::array(Type::Var(ctx.fresh_var()));
+        let current = Type::union(vec![Type::String, pending]);
+        let numbers = Type::array(Type::Number);
+        assert_eq!(compose_narrowing(&current, &numbers), numbers);
     }
 
     /// `def is_x(arg): to_md_name(arg) == "name"` lines of builtin.mq, as `(is_x, name)`.

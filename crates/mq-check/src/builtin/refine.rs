@@ -117,16 +117,34 @@ pub(crate) fn refine_signature(name: &str, args: &[Type]) -> Option<Type> {
 
 /// The signature of `name` for arguments that no overload takes but the runtime handles anyway.
 pub(crate) fn fallback_signature(name: &str, args: &[Type]) -> Option<Type> {
-    if !settled(&args.iter().collect::<Vec<_>>()) {
+    if !fallback_may_accept(name, args) {
         return None;
     }
+    // Searching none finds nothing, whatever the needle is. The other results wait for the arguments.
+    let ignores_needle = matches!((name, args), ("index" | "rindex", [Type::None, _]));
+    if !ignores_needle && !settled(&args.iter().collect::<Vec<_>>()) {
+        return None;
+    }
+    let ret = match (name, args) {
+        ("contains" | "in", _) => Type::Bool,
+        ("index" | "rindex" | "bsearch", _) => Type::Number,
+        ("indices", _) => Type::array(Type::Number),
+        ("insert", [container, key, value]) => widened_dict(container, key, value)?,
+        _ => return None,
+    };
+    answer(args, ret)
+}
+
+/// Whether [`fallback_signature`] takes arguments of this shape once their type variables are
+/// resolved.
+pub(crate) fn fallback_may_accept(name: &str, args: &[Type]) -> bool {
     match (name, args) {
-        ("contains" | "in", [container, _]) if is_searchable(container) => answer(args, Type::Bool),
-        ("index" | "rindex", [Type::None, _]) => answer(args, Type::Number),
-        ("indices", [Type::None | Type::Array(_), _]) => answer(args, Type::array(Type::Number)),
-        ("bsearch", [Type::Array(_), _]) => answer(args, Type::Number),
-        ("insert", [container, key, value]) => widened_dict(container, key, value).and_then(|dict| answer(args, dict)),
-        _ => None,
+        ("contains" | "in", [container, _]) => is_searchable(container),
+        ("index" | "rindex", [Type::None, _])
+        | ("indices", [Type::None | Type::Array(_), _])
+        | ("bsearch", [Type::Array(_), _])
+        | ("insert", [Type::Dict(..) | Type::Record(..), _, _]) => true,
+        _ => false,
     }
 }
 

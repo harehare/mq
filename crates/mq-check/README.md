@@ -112,7 +112,7 @@ http_all([{url: "u", headers: {"X": 1}}])     // Error: header values must be st
 
 A Markdown node has type `markdown`, or a narrower set of node kinds such as `h1 | h2`, `code` or `markdown - code`. `is_*` predicates, `:h1`-style patterns and selector conditions (`if (.h1): ...`) narrow a value to the kinds they test in the then-branch and remove them in the else-branch.
 
-Narrowings of one value compose: an `elif` condition narrows its own body and the branches after it, and the else-branch of `if (is_number(x) || is_string(x))` has both kinds removed.
+Narrowings of one value compose: an `elif` condition narrows its own body and the branches after it, and the else-branch of `if (is_number(x) || is_string(x))` has both kinds removed. A comparison with a literal, `x == 0`, narrows `x` to `number` where it holds, but where it fails only `x == None` rules out a type.
 
 ```mq
 def f(node):

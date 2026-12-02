@@ -621,13 +621,22 @@ mod tests {
     use rstest::rstest;
 
     /// Inference time must not blow up with the number of elif branches (was cubic).
-    #[test]
-    fn test_long_elif_chain_is_fast() {
-        let mut code = String::from("def f(a): if (a): 1");
+    #[rstest]
+    #[case::parameter("def f(a): if (a): 1", "a == {i}", "0;")]
+    #[case::union_with_complements(
+        "let a = if (true): 1 elif (true): \"s\" else: None; | if (is_string(a)): 1",
+        "is_none(a)): 0 elif (a == {i}",
+        "a - 1"
+    )]
+    fn test_long_elif_chain_is_fast(#[case] head: &str, #[case] condition: &str, #[case] last: &str) {
+        let mut code = String::from(head);
         for i in 0..2000 {
-            code.push_str(&format!(" elif (a == {i}): {i}"));
+            code.push_str(&format!(
+                " elif ({}): a + {i}",
+                condition.replace("{i}", &i.to_string())
+            ));
         }
-        code.push_str(" else: 0;");
+        code.push_str(&format!(" else: {last}"));
         std::thread::Builder::new()
             .stack_size(256 * 1024 * 1024)
             .spawn(move || {

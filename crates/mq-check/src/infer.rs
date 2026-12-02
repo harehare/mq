@@ -216,7 +216,7 @@ pub struct DeferredTryCatch {
 ///
 /// Represents a narrowing of a variable's type within a specific branch,
 /// e.g., `is_string(x)` narrows `x` to `String` in the then-branch.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NarrowingEntry {
     /// The variable definition symbol ID being narrowed
     pub def_id: SymbolId,
@@ -260,6 +260,9 @@ pub struct TypeNarrowing {
     pub report_dead: bool,
     /// The else/elif branch symbol IDs where complement narrowings apply
     pub else_branch_ids: Vec<SymbolId>,
+    /// Else-branch facts of the earlier conditions of an `if` chain, which also hold in the
+    /// else-branches of this one, without dead code checks
+    pub carried_narrowings: Vec<NarrowingEntry>,
 }
 
 /// Cross-arm narrowing for match: subtract preceding arms' whole-type patterns from subsequent arms.

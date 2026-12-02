@@ -72,12 +72,15 @@ pub fn unify(
 
         (Type::Var(_), _) | (_, Type::Var(_)) => {
             // Resolve type variable chains iteratively before unifying
-            let t1 = resolve_var_chain(ctx, t1);
-            let t2 = resolve_var_chain(ctx, t2);
+            let (t1, depth1) = resolve_var_chain(ctx, t1);
+            let (t2, depth2) = resolve_var_chain(ctx, t2);
 
             // After resolution, if neither is a Var, unify the resolved types
             let (var, ty) = match (&t1, &t2) {
                 (Type::Var(v1), Type::Var(v2)) if v1 == v2 => return,
+                // The shorter chain joins the longer one, so that a variable unified with many
+                // others (a definition with its references) does not grow a chain through them.
+                (Type::Var(_), Type::Var(var)) if depth2 < depth1 => (*var, &t1),
                 (Type::Var(var), ty) => (*var, ty),
                 (ty, Type::Var(var)) => (*var, ty),
                 _ => {
@@ -394,20 +397,16 @@ fn occurs_check_transitive(
 
 /// Follows a type variable substitution chain iteratively until reaching
 /// a non-variable type or an unbound variable.
-fn resolve_var_chain(ctx: &InferenceContext, ty: &Type) -> Type {
+fn resolve_var_chain(ctx: &InferenceContext, ty: &Type) -> (Type, usize) {
     let mut current = ty.clone();
-    loop {
-        match &current {
-            Type::Var(var) => {
-                if let Some(bound) = ctx.get_type_var(*var) {
-                    current = bound;
-                } else {
-                    return current;
-                }
-            }
-            _ => return current,
-        }
+    let mut depth = 0;
+    while let Type::Var(var) = &current
+        && let Some(bound) = ctx.get_type_var(*var)
+    {
+        current = bound;
+        depth += 1;
     }
+    (current, depth)
 }
 
 #[cfg(test)]

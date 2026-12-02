@@ -865,6 +865,8 @@ fn test_parenthesized_call_of_a_variable_is_not_a_slice() {
 #[case::node_regex(r##"regex_match(first(to_markdown("# h")), "h")""##)]
 #[case::none_starts_with(r#"starts_with(None, "a")"#)]
 #[case::none_index(r#"index(None, "a")"#)]
+#[case::none_index_of_empty_array("let needle = [] | index(None, needle)")]
+#[case::none_rindex_of_empty_array("let needle = [] | rindex(None, needle)")]
 #[case::token_count_none("token_count(None)")]
 #[case::to_text_any("to_text(2)")]
 #[case::to_markdown_string_array(r##"to_markdown_string(to_markdown("# h"))""##)]

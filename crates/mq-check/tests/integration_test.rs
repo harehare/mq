@@ -1784,6 +1784,21 @@ let v = if (true): 1 else: "a"; | if (is_numish(v)): v + 1 else: upcase(v)"#,
     true,
     "the then-branch of !p && !q has both kinds removed"
 )]
+#[case::failed_literal_comparison_keeps_its_type(
+    r#"let x = if (true): 5 else: "s"; | if (is_string(x)): 0 elif (x == 0): 0 else: x - 1"#,
+    true,
+    "x == 0 failing does not rule out other numbers"
+)]
+#[case::failed_literal_inequality_keeps_its_type(
+    r#"let x = if (true): 5 else: "s"; | if (x != 0): 0 elif (is_string(x)): 0 else: x - 1"#,
+    true,
+    "x != 0 holding does not rule out numbers"
+)]
+#[case::failed_none_comparison_removes_none(
+    r#"let x = if (true): 5 else: None; | if (x == None): 0 else: x - 1"#,
+    true,
+    "None is the only value of its type"
+)]
 #[case::nested_narrowing_does_not_leak_to_siblings(
     r#"def f(b = None, h = {}):
   if (is_none(b)): 0
