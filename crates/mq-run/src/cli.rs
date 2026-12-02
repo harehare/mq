@@ -37,6 +37,7 @@ mod module_search;
 #[cfg(feature = "http-import")]
 mod module_update;
 mod mqc;
+mod section;
 mod text_input;
 
 /// A file's query prefix and, for a `.mqc` program, its input format.
@@ -273,36 +274,6 @@ impl InputFormat {
 }
 
 /// Rejects an invalid JSONL record, reporting its position in the input rather than in the module.
-/// Splits a `--section` value into an optional heading level and the title. The level is read
-/// only from 1 to 6 `#`s followed by a space, so `#hashtag` and `C# tips` stay titles.
-fn parse_section_spec(spec: &str) -> (Option<usize>, &str) {
-    let spec = spec.trim();
-    let hashes = spec.bytes().take_while(|b| *b == b'#').count();
-    if (1..=6).contains(&hashes) && spec[hashes..].starts_with(' ') {
-        (Some(hashes), spec[hashes..].trim())
-    } else {
-        (None, spec)
-    }
-}
-
-type PositionKey = (u32, u32, u32, u32);
-
-fn position_key(pos: &mq_markdown::Position) -> PositionKey {
-    (pos.start.line, pos.start.column, pos.end.line, pos.end.column)
-}
-
-fn collect_positions(value: &mq_lang::RuntimeValue, out: &mut HashSet<PositionKey>) {
-    match value {
-        mq_lang::RuntimeValue::Markdown(node, _) => {
-            if let Some(pos) = node.position() {
-                out.insert(position_key(&pos));
-            }
-        }
-        mq_lang::RuntimeValue::Array(items) => items.iter().for_each(|item| collect_positions(item, out)),
-        _ => {}
-    }
-}
-
 fn check_jsonl_line(file: Option<&Path>, line_no: usize, line: &str) -> miette::Result<()> {
     serde_json::from_str::<serde_json::Value>(line)
         .map(|_| ())
@@ -2740,62 +2711,20 @@ impl Cli {
     ) -> miette::Result<Vec<mq_lang::RuntimeValue>> {
         let input = self.resolve_input(file, content)?;
         let mask = self.section_mask(&input, file)?;
-        Ok(Self::apply_section_mask(input, mask.as_deref()))
+        Ok(section::apply_mask(input, mask.as_deref()))
     }
 
-    /// Marks the top-level nodes of `input` that lie in a section titled `--section`.
-    /// The sections come from the `section` module, matched back to `input` by position.
+    /// The `--section` mask of `input`, if the flag is given.
     fn section_mask(
         &self,
         input: &[mq_lang::RuntimeValue],
         file: &Option<PathBuf>,
     ) -> miette::Result<Option<Vec<bool>>> {
-        let Some(spec) = &self.input.section else {
-            return Ok(None);
-        };
-        let (level, title) = parse_section_spec(spec);
-        let mut engine = mq_lang::DefaultEngine::default();
-        engine.load_builtin_module();
-        engine.import_module("section").map_err(|e| *e)?;
-        engine.define_string_value("title", title);
-        let by_level = level
-            .map(|level| format!(" | section::by_level({level})"))
-            .unwrap_or_default();
-        let query =
-            format!("nodes | section::sections(self, true){by_level} | section::title_is(title) | section::collect");
-        let sections = engine.eval(&query, input.iter().cloned()).map_err(|e| *e)?;
-
-        let mut positions = HashSet::new();
-        for value in sections.values() {
-            collect_positions(value, &mut positions);
-        }
-        let mask: Vec<bool> = input
-            .iter()
-            .map(|value| match value {
-                mq_lang::RuntimeValue::Markdown(node, _) => node
-                    .position()
-                    .is_some_and(|pos| positions.contains(&position_key(&pos))),
-                _ => false,
-            })
-            .collect();
-        if !mask.contains(&true) {
-            let target = file
-                .as_ref()
-                .map_or_else(|| "stdin".to_string(), |path| path.display().to_string());
-            eprintln!("warning: no section titled {spec:?} in {target}");
-        }
-        Ok(Some(mask))
-    }
-
-    fn apply_section_mask(input: Vec<mq_lang::RuntimeValue>, mask: Option<&[bool]>) -> Vec<mq_lang::RuntimeValue> {
-        match mask {
-            Some(mask) => input
-                .into_iter()
-                .zip(mask)
-                .filter_map(|(value, &inside)| inside.then_some(value))
-                .collect(),
-            None => input,
-        }
+        self.input
+            .section
+            .as_deref()
+            .map(|spec| section::mask(spec, input, file))
+            .transpose()
     }
 
     fn resolve_input(
@@ -3190,10 +3119,10 @@ impl Cli {
         let mask = self.section_mask(&input, file)?;
         // `-U` writes back over the whole input, so only then is it kept beside the section.
         let (input, scoped) = if self.output.update {
-            let scoped = Self::apply_section_mask(input.clone(), mask.as_deref());
+            let scoped = section::apply_mask(input.clone(), mask.as_deref());
             (input, scoped)
         } else {
-            (Vec::new(), Self::apply_section_mask(input, mask.as_deref()))
+            (Vec::new(), section::apply_mask(input, mask.as_deref()))
         };
         let is_grep = matches!(self.resolved_output_format(), OutputFormat::Grep);
         let grep_input: Option<Vec<mq_lang::RuntimeValue>> = is_grep.then(|| scoped.clone());
@@ -3204,20 +3133,7 @@ impl Cli {
         let runtime_values = if self.output.update {
             let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
             let results = match mask {
-                // Nodes outside the section get `None`, which `apply_update` keeps unchanged.
-                Some(mask) => {
-                    let mut results = results.into_iter();
-                    mask.iter()
-                        .map(|&inside| {
-                            if inside {
-                                results.next().unwrap_or(mq_lang::RuntimeValue::NONE)
-                            } else {
-                                mq_lang::RuntimeValue::NONE
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .into()
-                }
+                Some(mask) => section::spread_results(results, &mask),
                 None => results,
             };
             self.apply_update(input, results)?
