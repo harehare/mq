@@ -273,6 +273,36 @@ impl InputFormat {
 }
 
 /// Rejects an invalid JSONL record, reporting its position in the input rather than in the module.
+/// Splits a `--section` value into an optional heading level and the title. The level is read
+/// only from 1 to 6 `#`s followed by a space, so `#hashtag` and `C# tips` stay titles.
+fn parse_section_spec(spec: &str) -> (Option<usize>, &str) {
+    let spec = spec.trim();
+    let hashes = spec.bytes().take_while(|b| *b == b'#').count();
+    if (1..=6).contains(&hashes) && spec[hashes..].starts_with(' ') {
+        (Some(hashes), spec[hashes..].trim())
+    } else {
+        (None, spec)
+    }
+}
+
+type PositionKey = (u32, u32, u32, u32);
+
+fn position_key(pos: &mq_markdown::Position) -> PositionKey {
+    (pos.start.line, pos.start.column, pos.end.line, pos.end.column)
+}
+
+fn collect_positions(value: &mq_lang::RuntimeValue, out: &mut HashSet<PositionKey>) {
+    match value {
+        mq_lang::RuntimeValue::Markdown(node, _) => {
+            if let Some(pos) = node.position() {
+                out.insert(position_key(&pos));
+            }
+        }
+        mq_lang::RuntimeValue::Array(items) => items.iter().for_each(|item| collect_positions(item, out)),
+        _ => {}
+    }
+}
+
 fn check_jsonl_line(file: Option<&Path>, line_no: usize, line: &str) -> miette::Result<()> {
     serde_json::from_str::<serde_json::Value>(line)
         .map(|_| ())
@@ -712,6 +742,12 @@ struct InputArgs {
     /// Enable streaming mode for processing large files line by line
     #[arg(long, default_value_t = false)]
     stream: bool,
+
+    /// Runs the query only on the section under the heading TITLE, subsections included.
+    /// Matches the heading text exactly; prefix `#`s (e.g. "## Install") to match one level.
+    /// With -U, the rest of the document is written unchanged
+    #[arg(long, value_name = "TITLE", conflicts_with = "stream")]
+    section: Option<String>,
 
     /// Merge all input files into one input and run the query once (like yq's `eval-all`),
     /// instead of once per file
@@ -1791,6 +1827,20 @@ impl Cli {
         );
         let _ = writeln!(out, "  (unmatched content is reformatted too)");
 
+        let _ = writeln!(out, "\n{}", "Limiting to a section (--section):".bold().cyan());
+        let _ = writeln!(
+            out,
+            "  mq --section Install . README.md                 # the Install section, subsections included"
+        );
+        let _ = writeln!(
+            out,
+            "  mq --section \"## Install\" '.code' README.md      # only an h2 titled Install"
+        );
+        let _ = writeln!(
+            out,
+            "  mq -U --section Install '.h2 | update(\"Setup\")' README.md  # edit only that section"
+        );
+
         let _ = writeln!(out, "\n{}", "Filtering with context (-F grep):".bold().cyan());
         let _ = writeln!(
             out,
@@ -1937,6 +1987,14 @@ impl Cli {
             mq -U --diff '.h1 | update(\"New title\")' file.md  # preview the change as a unified diff\n\
             mq -U -i --backup=.bak '.h1 | update(\"New title\")' docs/*.md  # rewrite each file atomically, keeping a .bak copy\n```\n\n\
             Unmatched content is reformatted too."
+        );
+
+        let _ = writeln!(out, "\n## Limiting to a section (--section)\n");
+        let _ = writeln!(
+            out,
+            "```sh\nmq --section Install . README.md                 # the Install section, subsections included\n\
+            mq --section \"## Install\" '.code' README.md      # only an h2 titled Install\n\
+            mq -U --section Install '.h2 | update(\"Setup\")' README.md  # edit only that section\n```"
         );
 
         let _ = writeln!(out, "\n## Filtering with context (-F grep)\n");
@@ -2239,6 +2297,15 @@ impl Cli {
             return Err(miette!("The output format is not supported for the update option"));
         }
 
+        if self.input.section.is_some()
+            && !matches!(
+                self.explicit_input_format(),
+                Some(InputFormat::Markdown | InputFormat::Mdx) | None
+            )
+        {
+            return Err(miette!("--section only applies to -I markdown or -I mdx"));
+        }
+
         if self.output.diff.is_some() && matches!(self.resolved_output_format(), OutputFormat::Grep) {
             return Err(miette!("--diff is not supported with -F grep"));
         }
@@ -2289,7 +2356,7 @@ impl Cli {
                 let contents = self.read_files_content(&files)?;
                 let mut combined = Vec::new();
                 for (file, content) in &contents {
-                    combined.extend(self.resolve_input(file, content)?);
+                    combined.extend(self.scoped_input(file, content)?);
                 }
                 combined
             }
@@ -2665,6 +2732,72 @@ impl Cli {
         engine.define_string_values(&[("__FILE__", &path), ("__FILE_NAME__", &name), ("__FILE_STEM__", &stem)]);
     }
 
+    /// The input of `file`, limited to the `--section` sections when one is given.
+    fn scoped_input(
+        &self,
+        file: &Option<PathBuf>,
+        content: &ContentData,
+    ) -> miette::Result<Vec<mq_lang::RuntimeValue>> {
+        let input = self.resolve_input(file, content)?;
+        let mask = self.section_mask(&input, file)?;
+        Ok(Self::apply_section_mask(input, mask.as_deref()))
+    }
+
+    /// Marks the top-level nodes of `input` that lie in a section titled `--section`.
+    /// The sections come from the `section` module, matched back to `input` by position.
+    fn section_mask(
+        &self,
+        input: &[mq_lang::RuntimeValue],
+        file: &Option<PathBuf>,
+    ) -> miette::Result<Option<Vec<bool>>> {
+        let Some(spec) = &self.input.section else {
+            return Ok(None);
+        };
+        let (level, title) = parse_section_spec(spec);
+        let mut engine = mq_lang::DefaultEngine::default();
+        engine.load_builtin_module();
+        engine.import_module("section").map_err(|e| *e)?;
+        engine.define_string_value("title", title);
+        let by_level = level
+            .map(|level| format!(" | section::by_level({level})"))
+            .unwrap_or_default();
+        let query =
+            format!("nodes | section::sections(self, true){by_level} | section::title_is(title) | section::collect");
+        let sections = engine.eval(&query, input.iter().cloned()).map_err(|e| *e)?;
+
+        let mut positions = HashSet::new();
+        for value in sections.values() {
+            collect_positions(value, &mut positions);
+        }
+        let mask: Vec<bool> = input
+            .iter()
+            .map(|value| match value {
+                mq_lang::RuntimeValue::Markdown(node, _) => node
+                    .position()
+                    .is_some_and(|pos| positions.contains(&position_key(&pos))),
+                _ => false,
+            })
+            .collect();
+        if !mask.contains(&true) {
+            let target = file
+                .as_ref()
+                .map_or_else(|| "stdin".to_string(), |path| path.display().to_string());
+            eprintln!("warning: no section titled {spec:?} in {target}");
+        }
+        Ok(Some(mask))
+    }
+
+    fn apply_section_mask(input: Vec<mq_lang::RuntimeValue>, mask: Option<&[bool]>) -> Vec<mq_lang::RuntimeValue> {
+        match mask {
+            Some(mask) => input
+                .into_iter()
+                .zip(mask)
+                .filter_map(|(value, &inside)| inside.then_some(value))
+                .collect(),
+            None => input,
+        }
+    }
+
     fn resolve_input(
         &self,
         file: &Option<PathBuf>,
@@ -3024,7 +3157,7 @@ impl Cli {
 
         let mut combined_input = Vec::new();
         for (file, content) in files {
-            combined_input.extend(self.resolve_input(file, content)?);
+            combined_input.extend(self.scoped_input(file, content)?);
         }
 
         let is_grep = matches!(self.resolved_output_format(), OutputFormat::Grep);
@@ -3054,19 +3187,42 @@ impl Cli {
         content: &ContentData,
     ) -> miette::Result<()> {
         let input = self.resolve_input(file, content)?;
+        let mask = self.section_mask(&input, file)?;
+        // `-U` writes back over the whole input, so only then is it kept beside the section.
+        let (input, scoped) = if self.output.update {
+            let scoped = Self::apply_section_mask(input.clone(), mask.as_deref());
+            (input, scoped)
+        } else {
+            (Vec::new(), Self::apply_section_mask(input, mask.as_deref()))
+        };
         let is_grep = matches!(self.resolved_output_format(), OutputFormat::Grep);
-        let grep_input: Option<Vec<mq_lang::RuntimeValue>> = is_grep.then(|| input.clone());
+        let grep_input: Option<Vec<mq_lang::RuntimeValue>> = is_grep.then(|| scoped.clone());
 
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
 
         let runtime_values = if self.output.update {
-            let results = engine
-                .eval_compiled(program, input.clone().into_iter())
-                .map_err(|e| *e)?;
+            let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
+            let results = match mask {
+                // Nodes outside the section get `None`, which `apply_update` keeps unchanged.
+                Some(mask) => {
+                    let mut results = results.into_iter();
+                    mask.iter()
+                        .map(|&inside| {
+                            if inside {
+                                results.next().unwrap_or(mq_lang::RuntimeValue::NONE)
+                            } else {
+                                mq_lang::RuntimeValue::NONE
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .into()
+                }
+                None => results,
+            };
             self.apply_update(input, results)?
         } else {
-            engine.eval_compiled(program, input.into_iter()).map_err(|e| *e)?
+            engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?
         };
 
         #[cfg(feature = "vm-profile")]
@@ -3105,7 +3261,7 @@ impl Cli {
         let index = self.program_index(engine, cache, query, file)?;
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
-        let input = self.resolve_input(file, content)?;
+        let input = self.scoped_input(file, content)?;
         let runtime_values = engine
             .eval_compiled(&cache.programs[index].1, input.into_iter())
             .map_err(|error| *error)?;

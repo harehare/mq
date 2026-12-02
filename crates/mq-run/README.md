@@ -36,6 +36,13 @@ A directory argument reads every `.md`, `.markdown` and `.mdx` file under it, re
 mq '.h1' docs/                                  # level-1 headings of every Markdown file under docs/
 ```
 
+`--section TITLE` runs the query only on the section under the heading TITLE, subsections included. The title matches exactly; prefix `#`s to match one level. With `-U`, the rest of the document is written unchanged.
+
+```sh
+mq --section Install . README.md                # the Install section
+mq --section "## Install" '.code' README.md     # code blocks under an h2 titled Install
+```
+
 Text input is UTF-8. A UTF-8 BOM is removed and UTF-16 with a BOM is decoded. Any other encoding is an error; re-save the input as UTF-8.
 
 ### Update a document in place

@@ -3331,3 +3331,69 @@ fn test_modules_table_is_up_to_date() {
         "modules.md is out of date, run `just modules-table`"
     );
 }
+
+const SECTION_DOC: &str =
+    "# Title\n\n# Install\n\nRun this.\n\n## Linux\n\napt\n\n## Install\n\nnested\n\n# Usage\n\nuse\n";
+
+#[rstest]
+#[case::any_level_with_nested_match(
+    &["--section", "Install", "."],
+    "# Install\n\nRun this.\n\n## Linux\n\napt\n\n## Install\n\nnested\n"
+)]
+#[case::level(&["--section", "## Install", "."], "## Install\n\nnested\n")]
+#[case::query_runs_per_node(&["--section", "# Install", ".h | to_text"], "Install\nLinux\nInstall\n")]
+#[case::aggregate(&["-A", "--section", "# Install", "len"], "6\n")]
+#[case::aggregate_with_section_module(
+    &["-A", "--section", "# Install", "section::sections() | section::by_level(2) | section::titles"],
+    "Linux\nInstall\n"
+)]
+#[case::update_keeps_the_rest(
+    &["-U", "--section", "# Install", r#".h2 | update("X")"#],
+    "# Title\n\n# Install\n\nRun this.\n\n## X\n\napt\n\n## X\n\nnested\n\n# Usage\n\nuse\n"
+)]
+fn test_section_flag(#[case] args: &[&str], #[case] expected: &str) {
+    cargo::cargo_bin_cmd!("mq")
+        .args(args)
+        .write_stdin(SECTION_DOC)
+        .assert()
+        .success()
+        .stdout(expected.to_owned())
+        .stderr("");
+}
+
+#[test]
+fn test_section_flag_hash_without_space_is_part_of_the_title() {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--section", "#tag", "."])
+        .write_stdin("# #tag\n\nx\n\n# tag\n\ny\n")
+        .assert()
+        .success()
+        .stdout("# #tag\n\nx\n");
+}
+
+#[test]
+fn test_section_flag_without_match_warns() {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--section", "Nope", "."])
+        .write_stdin(SECTION_DOC)
+        .assert()
+        .stdout("")
+        .stderr("warning: no section titled \"Nope\" in stdin\n");
+}
+
+#[test]
+fn test_section_flag_rejects_non_markdown_input() {
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-I", "json", "--section", "Install", "."])
+        .write_stdin("{}")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8_lossy(&output);
+    assert!(
+        stderr.contains("--section only applies to -I markdown or -I mdx"),
+        "stderr was:\n{stderr}"
+    );
+}

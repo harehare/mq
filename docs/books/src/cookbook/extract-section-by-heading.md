@@ -2,11 +2,17 @@
 
 Goal: Pull just one section (say, the "Installation" section of a README) out of a larger document, heading included.
 
-Prerequisites: The `section` module. Section functions need all document nodes at once, not one node at a time, so pass `-A` on the command line or pipe through `nodes` in a script.
+Prerequisites: None for `--section`. Inside a query, the `section` module, whose functions need all document nodes at once, so pass `-A` on the command line or pipe through `nodes` in a script.
 
 ## Query
 
-`-A` flag (command line):
+`--section` flag (command line):
+
+```bash
+$ mq --section Installation . README.md
+```
+
+`-A` flag with the `section` module:
 
 ```bash
 $ mq -A 'section::section("Installation")' README.md
@@ -54,6 +60,8 @@ Run the following command.
 
 ## Notes
 
+- `--section` matches the heading text exactly and includes subsections. Prefix `#`s to match one level only: `--section "## Installation"`. The query after it runs on the nodes of the section, so `mq --section Installation '.code' README.md` gets only the code blocks in it. With `-U`, only that section is changed and the rest of the document is written as is.
+- `section::section` matches by substring and, by default, stops at the next heading of any level. To include subsections, pass `true`: `section::section(self, "Installation", true)`.
 - Section objects are automatically expanded back to Markdown nodes in CLI output, so `section::collect` isn't needed there. If you forget `-A`/`nodes` and call `section::*` on a single node, it raises an error.
 - Calling the section module from Rust or other code (not the CLI)? Section objects are plain dicts there and need an explicit `section::collect` to turn back into Markdown:
 
