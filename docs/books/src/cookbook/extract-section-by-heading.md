@@ -60,7 +60,7 @@ Run the following command.
 
 ## Notes
 
-- `--section` matches the heading text exactly and includes subsections. Prefix `#`s to match one level only: `--section "## Installation"`. The query after it runs on the nodes of the section, so `mq --section Installation '.code' README.md` gets only the code blocks in it. With `-U`, only that section is changed and the rest of the document is written as is.
+- `--section` works like `section::section(self, "Installation", true)`: it matches part of the heading text and includes subsections. Prefix `#`s to match one level only: `--section "## Installation"`. When several sections match, it lists their titles on stderr. The query after it runs on the nodes of the section, so `mq --section Installation '.code' README.md` gets only the code blocks in it. With `-U`, only that section is changed and the rest of the document is written as is; there, several matches are an error, so a longer title or a `#` level is needed.
 - `section::section` matches by substring and, by default, stops at the next heading of any level. To include subsections, pass `true`: `section::section(self, "Installation", true)`.
 - Section objects are automatically expanded back to Markdown nodes in CLI output, so `section::collect` isn't needed there. If you forget `-A`/`nodes` and call `section::*` on a single node, it raises an error.
 - Calling the section module from Rust or other code (not the CLI)? Section objects are plain dicts there and need an explicit `section::collect` to turn back into Markdown:

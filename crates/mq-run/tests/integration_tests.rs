@@ -3341,6 +3341,7 @@ const SECTION_DOC: &str =
     "# Install\n\nRun this.\n\n## Linux\n\napt\n\n## Install\n\nnested\n"
 )]
 #[case::level(&["--section", "## Install", "."], "## Install\n\nnested\n")]
+#[case::part_of_the_title(&["--section", "Linu", "."], "## Linux\n\napt\n")]
 #[case::query_runs_per_node(&["--section", "# Install", ".h | to_text"], "Install\nLinux\nInstall\n")]
 #[case::aggregate(&["-A", "--section", "# Install", "len"], "6\n")]
 #[case::aggregate_with_section_module(
@@ -3369,6 +3370,36 @@ fn test_section_flag_hash_without_space_is_part_of_the_title() {
         .assert()
         .success()
         .stdout("# #tag\n\nx\n");
+}
+
+const SECTION_DOC_TWO_MATCHES: &str = "# Install\n\na\n\n# Installation Guide\n\nb\n\n# Usage\n\nc\n";
+
+#[test]
+fn test_section_flag_lists_several_matches() {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--section", "Install", "."])
+        .write_stdin(SECTION_DOC_TWO_MATCHES)
+        .assert()
+        .success()
+        .stdout("# Install\n\na\n\n# Installation Guide\n\nb\n")
+        .stderr("note: --section \"Install\" matched 2 sections in stdin: Install, Installation Guide\n");
+}
+
+#[test]
+fn test_section_flag_rejects_several_matches_on_update() {
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", "Install", "."])
+        .write_stdin(SECTION_DOC_TWO_MATCHES)
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--section \"Install\" matched 2 sections"),
+        "stderr was:\n{stderr}"
+    );
 }
 
 #[test]

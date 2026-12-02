@@ -1,4 +1,4 @@
-//! `--section`: limits the query to the sections under a heading.
+//! `--section`: limits the query to the sections whose heading contains a title.
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -6,9 +6,15 @@ use mq_lang::RuntimeValue;
 
 type PositionKey = (u32, u32, u32, u32);
 
-/// Marks the top-level nodes of `input` that lie in a section titled `spec`.
-/// The sections come from the `section` module, matched back to `input` by position.
-pub(super) fn mask(spec: &str, input: &[RuntimeValue], file: &Option<PathBuf>) -> miette::Result<Vec<bool>> {
+/// Marks the top-level nodes of `input` that lie in a section whose title contains `spec`, like
+/// `section::section(self, spec, true)`. A section nested in another match adds nothing, so
+/// only the outermost matches count. With `single`, more than one of them is an error.
+pub(super) fn mask(
+    spec: &str,
+    input: &[RuntimeValue],
+    file: &Option<PathBuf>,
+    single: bool,
+) -> miette::Result<Vec<bool>> {
     let (level, title) = parse_spec(spec);
     let mut engine = mq_lang::DefaultEngine::default();
     engine.load_builtin_module();
@@ -17,15 +23,48 @@ pub(super) fn mask(spec: &str, input: &[RuntimeValue], file: &Option<PathBuf>) -
     let by_level = level
         .map(|level| format!(" | section::by_level({level})"))
         .unwrap_or_default();
-    let query =
-        format!("nodes | section::sections(self, true){by_level} | section::title_is(title) | section::collect");
-    let sections = engine.eval(&query, input.iter().cloned()).map_err(|e| *e)?;
+    let query = format!(
+        "nodes | section::sections(self, true){by_level} | section::title_contains(title) \
+         | map(fn(s): [section::title(s), section::all_nodes(s)];)"
+    );
+    let results = engine.eval(&query, input.iter().cloned()).map_err(|e| *e)?;
+    let matches: Vec<Match> = results.values().iter().flat_map(matches_from).collect();
 
-    let mut positions = HashSet::new();
-    for value in sections.values() {
-        collect_positions(value, &mut positions);
+    let outermost: Vec<&Match> = matches
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| {
+            !matches
+                .iter()
+                .enumerate()
+                .any(|(j, other)| *i != j && m.header.is_some_and(|header| other.nodes.contains(&header)))
+        })
+        .map(|(_, m)| m)
+        .collect();
+    let target = file
+        .as_ref()
+        .map_or_else(|| "stdin".to_string(), |path| path.display().to_string());
+    match outermost.len() {
+        0 => eprintln!("warning: no section titled {spec:?} in {target}"),
+        1 => {}
+        n => {
+            let titles = outermost
+                .iter()
+                .map(|m| m.title.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if single {
+                return Err(miette::miette!(
+                    help = "use more of the title, or prefix `#`s to match one heading level",
+                    "--section {spec:?} matched {n} sections in {target}: {titles}"
+                ));
+            }
+            eprintln!("note: --section {spec:?} matched {n} sections in {target}: {titles}");
+        }
     }
-    let mask: Vec<bool> = input
+
+    let positions: HashSet<PositionKey> = matches.iter().flat_map(|m| m.nodes.iter().copied()).collect();
+    Ok(input
         .iter()
         .map(|value| match value {
             RuntimeValue::Markdown(node, _) => node
@@ -33,14 +72,33 @@ pub(super) fn mask(spec: &str, input: &[RuntimeValue], file: &Option<PathBuf>) -
                 .is_some_and(|pos| positions.contains(&position_key(&pos))),
             _ => false,
         })
-        .collect();
-    if !mask.contains(&true) {
-        let target = file
-            .as_ref()
-            .map_or_else(|| "stdin".to_string(), |path| path.display().to_string());
-        eprintln!("warning: no section titled {spec:?} in {target}");
+        .collect())
+}
+
+/// A section that `--section` matched: its title and the positions of its heading and nodes.
+struct Match {
+    title: String,
+    header: Option<PositionKey>,
+    nodes: HashSet<PositionKey>,
+}
+
+/// Reads the `[title, nodes]` pairs the section query returns, whether given one by one or in an array.
+fn matches_from(value: &RuntimeValue) -> Vec<Match> {
+    let RuntimeValue::Array(items) = value else {
+        return Vec::new();
+    };
+    match items.as_slice() {
+        [RuntimeValue::String(title), nodes] => {
+            let mut keys = Vec::new();
+            collect_positions(nodes, &mut keys);
+            vec![Match {
+                title: title.to_string(),
+                header: keys.first().copied(),
+                nodes: keys.into_iter().collect(),
+            }]
+        }
+        _ => items.iter().flat_map(matches_from).collect(),
     }
-    Ok(mask)
 }
 
 /// Keeps the nodes of `input` that `mask` marks, or all of them without a mask.
@@ -87,11 +145,11 @@ fn position_key(pos: &mq_markdown::Position) -> PositionKey {
     (pos.start.line, pos.start.column, pos.end.line, pos.end.column)
 }
 
-fn collect_positions(value: &RuntimeValue, out: &mut HashSet<PositionKey>) {
+fn collect_positions(value: &RuntimeValue, out: &mut Vec<PositionKey>) {
     match value {
         RuntimeValue::Markdown(node, _) => {
             if let Some(pos) = node.position() {
-                out.insert(position_key(&pos));
+                out.push(position_key(&pos));
             }
         }
         RuntimeValue::Array(items) => items.iter().for_each(|item| collect_positions(item, out)),

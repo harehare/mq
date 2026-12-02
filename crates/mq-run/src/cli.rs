@@ -714,9 +714,10 @@ struct InputArgs {
     #[arg(long, default_value_t = false)]
     stream: bool,
 
-    /// Runs the query only on the section under the heading TITLE, subsections included.
-    /// Matches the heading text exactly; prefix `#`s (e.g. "## Install") to match one level.
-    /// With -U, the rest of the document is written unchanged
+    /// Runs the query only on the sections whose heading contains TITLE, subsections included,
+    /// like `section::section(self, TITLE, true)`. Prefix `#`s (e.g. "## Install") to match one
+    /// level. Several matches are listed on stderr; with -U they are an error, and the rest of
+    /// the document is written unchanged
     #[arg(long, value_name = "TITLE", conflicts_with = "stream")]
     section: Option<String>,
 
@@ -1805,7 +1806,7 @@ impl Cli {
         );
         let _ = writeln!(
             out,
-            "  mq --section \"## Install\" '.code' README.md      # only an h2 titled Install"
+            "  mq --section \"## Install\" '.code' README.md      # only h2 headings containing Install"
         );
         let _ = writeln!(
             out,
@@ -1964,7 +1965,7 @@ impl Cli {
         let _ = writeln!(
             out,
             "```sh\nmq --section Install . README.md                 # the Install section, subsections included\n\
-            mq --section \"## Install\" '.code' README.md      # only an h2 titled Install\n\
+            mq --section \"## Install\" '.code' README.md      # only h2 headings containing Install\n\
             mq -U --section Install '.h2 | update(\"Setup\")' README.md  # edit only that section\n```"
         );
 
@@ -2723,7 +2724,7 @@ impl Cli {
         self.input
             .section
             .as_deref()
-            .map(|spec| section::mask(spec, input, file))
+            .map(|spec| section::mask(spec, input, file, self.output.update))
             .transpose()
     }
 
