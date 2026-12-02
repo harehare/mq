@@ -89,21 +89,26 @@ def sections(md_nodes, depth = false):
     else:
       if (depth):
         do
+          # Scans backwards once; next_end[l] is the index of the nearest later
+          # heading at level <= l, i.e. where a level-l section ends.
           let n = len(agg_nodes)
-          | let start_indices = do foreach (i, range(n - 1)): if (_md_heading_level(agg_nodes[i]) > 0): i; | compact();
-          | let start_index_len = len(start_indices)
+          | var next_end = [n, n, n, n, n, n, n]
           | var result = []
-          | var i = 0
-          | while (i < start_index_len):
-              let start = start_indices[i]
-              | let lvl = _md_heading_level(agg_nodes[start])
-              | let boundaries = do foreach (j, range(n - 1)): let candidate_level = _md_heading_level(agg_nodes[j]) | if (candidate_level > 0 && candidate_level <= lvl): j; | compact();
-              | let boundaries_with_end = boundaries + n
-              | let end_node = first(filter(boundaries_with_end, fn(b): b > start;))
-              | result += [{type: :section, header: agg_nodes[start], children: agg_nodes[start + 1:end_node]}]
-              | i += 1
+          | var i = n - 1
+          | while (i >= 0):
+              let lvl = _md_heading_level(agg_nodes[i])
+              | if (lvl > 0):
+                  do
+                    result += [{type: :section, header: agg_nodes[i], children: agg_nodes[i + 1:next_end[lvl]]}]
+                    | var l = lvl
+                    | while (l <= 6):
+                        next_end[l] = i
+                        | l += 1
+                      end
+                  end
+              | i -= 1
             end
-          | result
+          | reverse(result)
         end
       else:
         do
