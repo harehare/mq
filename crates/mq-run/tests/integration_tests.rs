@@ -3386,9 +3386,16 @@ fn test_section_flag_keeps_several_matches() {
 }
 
 #[rstest]
-#[case::several_matches("Install", "--section \"Install\" matched 2 sections")]
-#[case::no_match("Nope", "--section \"Nope\" matched no section")]
-fn test_section_flag_on_update_needs_one_match(#[case] title: &str, #[case] message: &str) {
+#[case::several_matches(
+    "Install",
+    &["--section \"Install\" matched 2 sections", "# Install (line 1)", "# Installation Guide (line 5)"]
+)]
+#[case::no_match(
+    "Nope",
+    &["--section \"Nope\" matched no section", "# Install (line 1)", "# Usage (line 9)"]
+)]
+#[case::no_match_at_level("## Install", &["Headings at level 2:", "(none)"])]
+fn test_section_flag_on_update_needs_one_match(#[case] title: &str, #[case] messages: &[&str]) {
     let output = cargo::cargo_bin_cmd!("mq")
         .args(["-U", "--section", title, "."])
         .write_stdin(SECTION_DOC_TWO_MATCHES)
@@ -3398,7 +3405,9 @@ fn test_section_flag_on_update_needs_one_match(#[case] title: &str, #[case] mess
         .clone();
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(message), "stderr was:\n{stderr}");
+    for message in messages {
+        assert!(stderr.contains(message), "{message:?} not in stderr:\n{stderr}");
+    }
 }
 
 #[test]

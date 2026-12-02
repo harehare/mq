@@ -51,6 +51,8 @@ struct ProgramCache {
     separator: Option<mq_lang::CompiledProgram>,
     /// Whether a file's `__FILE__` globals are installed and need resetting for stdin.
     file_vars_set: bool,
+    /// The `--section` query, prepared on first use.
+    section: Option<section::Filter>,
 }
 
 /// Default limit on the decompressed size of a `.gz` input (1 GiB).
@@ -2327,8 +2329,9 @@ impl Cli {
                 }
                 let contents = self.read_files_content(&files)?;
                 let mut combined = Vec::new();
+                let mut section = None;
                 for (file, content) in &contents {
-                    combined.extend(self.scoped_input(file, content)?);
+                    combined.extend(self.scoped_input(&mut section, file, content)?);
                 }
                 combined
             }
@@ -2707,25 +2710,33 @@ impl Cli {
     /// The input of `file`, limited to the `--section` sections when one is given.
     fn scoped_input(
         &self,
+        section: &mut Option<section::Filter>,
         file: &Option<PathBuf>,
         content: &ContentData,
     ) -> miette::Result<Vec<mq_lang::RuntimeValue>> {
         let input = self.resolve_input(file, content)?;
-        let mask = self.section_mask(&input, file)?;
+        let mask = self.section_mask(section, &input, file)?;
         Ok(section::apply_mask(input, mask.as_deref()))
     }
 
     /// The `--section` mask of `input`, if the flag is given.
     fn section_mask(
         &self,
+        section: &mut Option<section::Filter>,
         input: &[mq_lang::RuntimeValue],
         file: &Option<PathBuf>,
     ) -> miette::Result<Option<Vec<bool>>> {
-        self.input
-            .section
-            .as_deref()
-            .map(|spec| section::mask(spec, input, file, self.output.update))
-            .transpose()
+        let Some(spec) = self.input.section.as_deref() else {
+            return Ok(None);
+        };
+        let mut filter = match section.take() {
+            Some(filter) => filter,
+            None => section::Filter::new(spec)?,
+        };
+        let mask = filter.mask(spec, input, file, self.output.update);
+
+        *section = Some(filter);
+        mask.map(Some)
     }
 
     fn resolve_input(
@@ -2850,6 +2861,7 @@ impl Cli {
             engine,
             &cache.programs[index].1,
             cache.separator.as_ref(),
+            &mut cache.section,
             file,
             content,
         )
@@ -3085,9 +3097,10 @@ impl Cli {
         let first_file = files.first().map(|(f, _)| f).unwrap_or(&None);
         let mut engine = self.create_engine()?;
 
+        let mut cache = ProgramCache::default();
         let mut combined_input = Vec::new();
         for (file, content) in files {
-            combined_input.extend(self.scoped_input(file, content)?);
+            combined_input.extend(self.scoped_input(&mut cache.section, file, content)?);
         }
 
         let is_grep = matches!(self.resolved_output_format(), OutputFormat::Grep);
@@ -3095,7 +3108,6 @@ impl Cli {
 
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
-        let mut cache = ProgramCache::default();
         let index = self.program_index(&mut engine, &mut cache, query, first_file)?;
         let runtime_values = engine
             .eval_compiled(&cache.programs[index].1, combined_input.into_iter())
@@ -3113,11 +3125,12 @@ impl Cli {
         engine: &mut mq_lang::DefaultEngine,
         program: &mq_lang::CompiledProgram,
         separator: Option<&mq_lang::CompiledProgram>,
+        section: &mut Option<section::Filter>,
         file: &Option<PathBuf>,
         content: &ContentData,
     ) -> miette::Result<()> {
         let input = self.resolve_input(file, content)?;
-        let mask = self.section_mask(&input, file)?;
+        let mask = self.section_mask(section, &input, file)?;
         // `-U` writes back over the whole input, so only then is it kept beside the section.
         let (input, scoped) = if self.output.update {
             let scoped = section::apply_mask(input.clone(), mask.as_deref());
@@ -3178,7 +3191,7 @@ impl Cli {
         let index = self.program_index(engine, cache, query, file)?;
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
-        let input = self.scoped_input(file, content)?;
+        let input = self.scoped_input(&mut cache.section, file, content)?;
         let runtime_values = engine
             .eval_compiled(&cache.programs[index].1, input.into_iter())
             .map_err(|error| *error)?;
@@ -3286,6 +3299,7 @@ impl Cli {
                 &mut engine,
                 &cache.programs[program_index].1,
                 None,
+                &mut cache.section,
                 current_file,
                 &line.into(),
             )
