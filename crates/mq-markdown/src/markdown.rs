@@ -82,11 +82,15 @@ pub(crate) fn last_line(position: &Position, node: Option<&Node>) -> u32 {
     }
 }
 
-/// The number of line endings before `node`, from the lines between it and the node written before.
-/// A node that starts at or before the previous one, such as a repeated or reordered query result,
-/// has no gap in the source, so it is written as a block of its own.
 fn line_gap(pos: &Position, previous: Option<&Position>, prev_node: Option<&Node>, node: &Node, is_first: bool) -> u32 {
     match previous {
+        Some(p)
+            if pos.start.line == p.start.line
+                && matches!((prev_node, node), (Some(Node::List(parent)), Node::List(item))
+                    if parent.values.is_empty() && parent.level < item.level) =>
+        {
+            0
+        }
         Some(p) if (pos.start.line, pos.start.column) <= (p.start.line, p.start.column) => {
             if matches!((prev_node, node), (Some(Node::List(_)), Node::List(_))) {
                 1
@@ -498,6 +502,25 @@ mod tests {
             super::Markdown::new(vec![nodes[0].clone(), nodes[0].clone()]).to_string(),
             "# A\n\n# A\n"
         );
+    }
+
+    #[test]
+    fn an_item_nested_on_the_line_of_its_parent_keeps_the_paragraph_and_list_apart() {
+        let source = "Intro\n- - - deep\n\n  Tail\n";
+        let rendered = source.parse::<super::Markdown>().unwrap().to_string();
+        assert_eq!(rendered, source);
+
+        let nodes = rendered.parse::<super::Markdown>().unwrap().nodes;
+        assert!(matches!(&nodes[0], super::Node::Text(text) if text.value == "Intro"));
+        let levels: Vec<u8> = nodes[1..]
+            .iter()
+            .map(|node| match node {
+                super::Node::List(list) => list.level,
+                other => panic!("expected a list item, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(levels, vec![0, 1, 2]);
+        assert_eq!(nodes[1].value(), "Tail");
     }
 
     #[test]
