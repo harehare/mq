@@ -12,17 +12,22 @@ pub(crate) struct Reordered {
     /// For each node, whether it holds the rest of an item that follows the items nested in it. It is
     /// rendered as its content, indented to the content of the item, without a marker.
     pub(crate) continuation: Vec<bool>,
+    /// For each node, whether it is the marker of an item whose children all follow the items nested
+    /// in it. The first of those is written on the line of the marker.
+    pub(crate) holds_next: Vec<bool>,
 }
 
 impl Reordered {
     fn push(&mut self, node: Node) {
         self.nodes.push(node);
         self.continuation.push(false);
+        self.holds_next.push(false);
     }
 
     fn push_continuation(&mut self, node: Node) {
         self.nodes.push(node);
         self.continuation.push(true);
+        self.holds_next.push(false);
     }
 }
 
@@ -45,6 +50,7 @@ pub(crate) fn reorder(nodes: &[Node]) -> Option<Reordered> {
     let mut out = Reordered {
         nodes: Vec::with_capacity(nodes.len() + 4),
         continuation: Vec::with_capacity(nodes.len() + 4),
+        holds_next: Vec::with_capacity(nodes.len() + 4),
     };
     reorder_into(nodes, &mut out);
     Some(out)
@@ -110,6 +116,9 @@ fn reorder_into(nodes: &[Node], out: &mut Reordered) {
             }),
             ..item.clone()
         }));
+        if head == 0 {
+            *out.holds_next.last_mut().unwrap() = true;
+        }
 
         let mut child = head;
         for (segment, line) in segments.iter().zip(&segment_lines) {

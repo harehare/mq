@@ -82,15 +82,11 @@ pub(crate) fn last_line(position: &Position, node: Option<&Node>) -> u32 {
     }
 }
 
+/// The number of line endings before `node`, from the lines between it and the node written before.
+/// A node that starts at or before the previous one, such as a repeated or reordered query result,
+/// has no gap in the source, so it is written as a block of its own.
 fn line_gap(pos: &Position, previous: Option<&Position>, prev_node: Option<&Node>, node: &Node, is_first: bool) -> u32 {
     match previous {
-        Some(p)
-            if pos.start.line == p.start.line
-                && matches!((prev_node, node), (Some(Node::List(parent)), Node::List(item))
-                    if parent.values.is_empty() && parent.level < item.level) =>
-        {
-            0
-        }
         Some(p) if (pos.start.line, pos.start.column) <= (p.start.line, p.start.column) => {
             if matches!((prev_node, node), (Some(Node::List(_)), Node::List(_))) {
                 1
@@ -151,6 +147,7 @@ impl Markdown {
                 .as_ref()
                 .is_some_and(|reordered| reordered.continuation[index])
         };
+        let holds_next = |index: usize| reordered.as_ref().is_some_and(|reordered| reordered.holds_next[index]);
         let mut buffer = String::with_capacity(nodes.len() * 50);
 
         for (i, node) in nodes.iter().enumerate() {
@@ -294,7 +291,12 @@ impl Markdown {
             previous_rendered = plain.then(|| value.clone());
 
             if let Some(pos) = node.position() {
-                let mut new_line_count = line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first);
+                // A reconstructed marker is followed on its line by the first item nested in it.
+                let mut new_line_count = if i > 0 && prev_index == Some(i - 1) && holds_next(i - 1) {
+                    0
+                } else {
+                    line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first)
+                };
 
                 new_line_count = separated_from(new_line_count, prev_node, node, &value);
 
