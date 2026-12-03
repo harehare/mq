@@ -170,3 +170,34 @@ fn span(values: &[Node]) -> Option<Position> {
         end: values.last()?.position()?.end,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::reorder;
+    use crate::Markdown;
+
+    #[rstest]
+    #[case::empty_parent("- - deep\n\n  Tail\n", vec![true, false, false], vec![false, false, true])]
+    #[case::empty_parents(
+        "- - - deep\n\n  Tail\n",
+        vec![true, false, false, false],
+        vec![false, false, false, true]
+    )]
+    #[case::parent_with_own_content(
+        "- Head\n  - deep\n\n  Tail\n",
+        vec![false, false, false],
+        vec![false, false, true]
+    )]
+    fn holds_next_marks_only_a_reconstructed_marker(
+        #[case] source: &str,
+        #[case] holds_next: Vec<bool>,
+        #[case] continuation: Vec<bool>,
+    ) {
+        let nodes = source.parse::<Markdown>().unwrap().nodes;
+        let reordered = reorder(&nodes).unwrap();
+        assert_eq!(reordered.holds_next, holds_next);
+        assert_eq!(reordered.continuation, continuation);
+    }
+}

@@ -525,6 +525,29 @@ mod tests {
         assert_eq!(nodes[1].value(), "Tail");
     }
 
+    #[rstest]
+    #[case::three_levels("Intro\n- - - deep\n\n  Tail\n")]
+    #[case::four_levels("Intro\n- - - - deep\n\n  Tail\n")]
+    #[case::two_levels("Intro\n- - deep\n\n  Tail\n")]
+    #[case::ordered_parent("Intro\n1. - deep\n\n   Tail\n")]
+    #[case::ordered_child("Intro\n- 1. deep\n\n  Tail\n")]
+    #[case::no_paragraph_before("- - - deep\n\n  Tail\n")]
+    #[case::sibling_nested_item("Intro\n- - - deep\n  - next\n\n  Tail\n")]
+    #[case::two_outer_items("Intro\n- - a\n\n  Tail\n- - b\n\n  Tail2\n")]
+    #[case::parent_with_own_content("Intro\n- Head\n  - deep\n\n  Tail\n")]
+    #[case::child_between_nested_items("Intro\n- - - deep\n\n    Mid\n\n  Tail\n")]
+    #[case::paragraph_after_list("Intro\n- - - deep\n\n  Tail\n\nAfter\n")]
+    fn an_item_nested_on_the_line_of_its_parent_round_trips(#[case] source: &str) {
+        assert_eq!(source.parse::<super::Markdown>().unwrap().to_string(), source);
+    }
+
+    #[test]
+    fn repeated_items_nested_on_the_line_of_their_parent_stay_on_their_own_lines() {
+        let nodes = "- - x\n".parse::<super::Markdown>().unwrap().nodes;
+        let repeated = super::Markdown::new(nodes.iter().chain(&nodes).cloned().collect());
+        assert_eq!(repeated.to_string(), "- - x\n- - x\n");
+    }
+
     #[test]
     fn a_dropped_node_after_a_quote_keeps_the_next_paragraph_out_of_it() {
         let nodes = "> quote\n\nSome text\n\nAfter\n"
