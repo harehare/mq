@@ -3427,7 +3427,7 @@ fn eval_number_binary_op(op: BinaryOp, left: Number, right: Number) -> VmResult<
 
 fn binop(
     op: BinaryOp,
-    a: RuntimeValue,
+    mut a: RuntimeValue,
     b: RuntimeValue,
     locals: &Locals,
     chunks: &Shared<Vec<Chunk>>,
@@ -3436,6 +3436,13 @@ fn binop(
 ) -> VmResult<RuntimeValue> {
     if let (RuntimeValue::Number(n1), RuntimeValue::Number(n2)) = (&a, &b) {
         return eval_number_binary_op(op, *n1, *n2);
+    }
+
+    if op == BinaryOp::Add
+        && matches!(a, RuntimeValue::Array(_) | RuntimeValue::String(_))
+        && builtin::add_in_place(&mut a, &b).map_err(VmError::from)?
+    {
+        return Ok(a);
     }
     let ident = match op {
         BinaryOp::Add => &ADD_IDENT,
