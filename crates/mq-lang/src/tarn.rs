@@ -25,6 +25,7 @@ mod last_use;
 mod nodes_split;
 mod peephole;
 mod resolver;
+mod self_release;
 #[cfg(any(feature = "mqc", not(feature = "debugger")))]
 pub(crate) mod split_program;
 pub(crate) mod value;

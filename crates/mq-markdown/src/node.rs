@@ -1305,7 +1305,8 @@ pub enum Node {
 
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
-        self.to_string() == other.to_string()
+        let options = RenderOptions::default();
+        self.to_string_with(&options) == other.to_string_with(&options)
     }
 }
 
@@ -1372,7 +1373,7 @@ impl From<&str> for Node {
 
 impl Display for Node {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.to_string_with(&RenderOptions::default()))
+        f.write_str(&self.to_string_with(&RenderOptions::default()))
     }
 }
 

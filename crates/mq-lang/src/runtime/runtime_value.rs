@@ -369,7 +369,10 @@ impl PartialOrd for RuntimeValue {
             (RuntimeValue::String(a), RuntimeValue::String(b)) => a.partial_cmp(b),
             (RuntimeValue::Symbol(a), RuntimeValue::Symbol(b)) => a.partial_cmp(b),
             (RuntimeValue::Array(a), RuntimeValue::Array(b)) => a.partial_cmp(b),
-            (RuntimeValue::Markdown(a, _), RuntimeValue::Markdown(b, _)) => a.to_string().partial_cmp(&b.to_string()),
+            (RuntimeValue::Markdown(a, _), RuntimeValue::Markdown(b, _)) => {
+                let options = mq_markdown::RenderOptions::default();
+                a.to_string_with(&options).partial_cmp(&b.to_string_with(&options))
+            }
             (RuntimeValue::Bytes(a), RuntimeValue::Bytes(b)) => a.partial_cmp(b),
             (RuntimeValue::Dict(_), _) => None,
             (_, RuntimeValue::Dict(_)) => None,
