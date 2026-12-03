@@ -281,7 +281,17 @@ impl Type {
         Some(Type::Record(fields, rest_a.clone()))
     }
 
-    /// Removes a type from a union by discriminant, returning the remaining type.
+    /// The runtime category of a type: a tuple is an array and a record is a dict, as the type
+    /// guards see them.
+    pub(crate) fn runtime_kind(&self) -> std::mem::Discriminant<Type> {
+        match self {
+            Type::Tuple(_) => std::mem::discriminant(&Type::Array(Box::new(Type::Never))),
+            Type::Record(..) => std::mem::discriminant(&Type::Dict(Box::new(Type::Never), Box::new(Type::Never))),
+            other => std::mem::discriminant(other),
+        }
+    }
+
+    /// Removes a type from a union by runtime category, returning the remaining type.
     ///
     /// If this is not a union, returns self unchanged.
     /// If only one type remains after subtraction, returns it directly (unwrapped).
@@ -299,7 +309,7 @@ impl Type {
                             let rest = set.difference(*excluded);
                             (!rest.is_empty()).then_some(Type::Node(rest))
                         }
-                        _ if std::mem::discriminant(t) == std::mem::discriminant(exclude) => None,
+                        _ if t.runtime_kind() == exclude.runtime_kind() => None,
                         _ => Some(t.clone()),
                     })
                     .collect();
@@ -1284,6 +1294,8 @@ mod tests {
     #[case(Type::union(vec![Type::Number, Type::String]), &Type::Number, Type::String)]
     #[case(Type::union(vec![Type::Number, Type::String, Type::Bool]), &Type::String, Type::union(vec![Type::Number, Type::Bool]))]
     #[case(Type::Number, &Type::Number, Type::Number)]
+    #[case(Type::union(vec![Type::None, Type::Tuple(vec![Type::Number, Type::String])]), &Type::array(Type::Never), Type::None)]
+    #[case(Type::union(vec![Type::None, Type::Record(Default::default(), Box::new(Type::RowEmpty))]), &Type::dict(Type::Never, Type::Never), Type::None)]
     fn test_type_subtract(#[case] ty: Type, #[case] exclude: &Type, #[case] expected: Type) {
         assert_eq!(ty.subtract(exclude), expected);
     }

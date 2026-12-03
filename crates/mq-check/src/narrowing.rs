@@ -753,6 +753,7 @@ pub(crate) fn resolve_type_narrowings(
                 };
                 apply_entry(
                     ctx,
+                    narrowing.then_branch_id,
                     entry,
                     &effective_ty,
                     &[narrowing.then_branch_id],
@@ -762,6 +763,7 @@ pub(crate) fn resolve_type_narrowings(
             } else if awaits_source(ctx, hir, entry) {
                 apply_entry(
                     ctx,
+                    narrowing.then_branch_id,
                     entry,
                     &Type::Never,
                     &[narrowing.then_branch_id],
@@ -795,6 +797,7 @@ pub(crate) fn resolve_type_narrowings(
                 } else {
                     apply_entry(
                         ctx,
+                        narrowing.then_branch_id,
                         entry,
                         &effective_ty,
                         &narrowing.else_branch_ids,
@@ -805,6 +808,7 @@ pub(crate) fn resolve_type_narrowings(
             } else if awaits_source(ctx, hir, entry) {
                 apply_entry(
                     ctx,
+                    narrowing.then_branch_id,
                     entry,
                     &Type::Never,
                     &narrowing.else_branch_ids,
@@ -823,6 +827,7 @@ pub(crate) fn resolve_type_narrowings(
                 Some(effective_ty) if !effective_ty.is_never() => {
                     apply_entry(
                         ctx,
+                        narrowing.then_branch_id,
                         entry,
                         &effective_ty,
                         &narrowing.else_branch_ids,
@@ -833,6 +838,7 @@ pub(crate) fn resolve_type_narrowings(
                 None if awaits_source(ctx, hir, entry) => {
                     apply_entry(
                         ctx,
+                        narrowing.then_branch_id,
                         entry,
                         &Type::Never,
                         &narrowing.else_branch_ids,
@@ -1018,24 +1024,35 @@ fn is_disjoint_from_known_type(ctx: &InferenceContext, entry: &NarrowingEntry, h
 
 /// Facts about variable definitions that the dead code checks ask of every narrowing, gathered in
 /// one pass over the HIR.
-#[derive(Default)]
-struct DefFacts {
+struct DefFacts<'a> {
+    hir: &'a Hir,
     /// Targets of an assignment `x = ...` or `x += ...`.
     reassigned: FxHashSet<SymbolId>,
+    /// The assignments to each variable, in source order.
+    assignments: FxHashMap<SymbolId, Vec<SymbolId>>,
+    /// The value of each plain assignment `x = v` whose value is not a variable.
+    assigned_values: FxHashMap<SymbolId, SymbolId>,
     /// Definitions whose first child is a literal (Number, String, Bool, None). Variables
     /// initialized from calls or expressions may hold different types at runtime.
     literal_initialized: FxHashSet<SymbolId>,
 }
 
-impl DefFacts {
-    fn build(hir: &Hir) -> Self {
-        let mut facts = Self::default();
+impl<'a> DefFacts<'a> {
+    fn build(hir: &'a Hir) -> Self {
+        let mut facts = Self {
+            hir,
+            reassigned: FxHashSet::default(),
+            assignments: FxHashMap::default(),
+            assigned_values: FxHashMap::default(),
+            literal_initialized: FxHashSet::default(),
+        };
         let mut seen_parents: FxHashSet<SymbolId> = FxHashSet::default();
         for (id, sym) in hir.symbols() {
             let Some(parent_id) = sym.parent else {
                 continue;
             };
-            if seen_parents.insert(parent_id)
+            let first_child = seen_parents.insert(parent_id);
+            if first_child
                 && matches!(
                     sym.kind,
                     SymbolKind::Number | SymbolKind::String | SymbolKind::Boolean | SymbolKind::None
@@ -1043,16 +1060,75 @@ impl DefFacts {
             {
                 facts.literal_initialized.insert(parent_id);
             }
-            if sym.kind == SymbolKind::Ref
-                && hir
-                    .symbol(parent_id)
-                    .is_some_and(|parent| parent.kind == SymbolKind::Assign)
+            let Some(parent) = hir.symbol(parent_id).filter(|parent| parent.kind == SymbolKind::Assign) else {
+                continue;
+            };
+            if !first_child {
+                // `x = y` joins what `x` held with `y`, and `x += v` is not `v`.
+                if parent.value.as_deref() == Some("=") && sym.kind != SymbolKind::Ref {
+                    facts.assigned_values.insert(parent_id, id);
+                }
+            } else if sym.kind == SymbolKind::Ref
                 && let Some(def_id) = hir.resolve_reference_symbol(id)
             {
                 facts.reassigned.insert(def_id);
+                facts.assignments.entry(def_id).or_default().push(parent_id);
             }
         }
+        for assigns in facts.assignments.values_mut() {
+            assigns.sort_by_key(|&id| hir.symbol_insertion_order(id));
+        }
         facts
+    }
+
+    /// The symbol whose type is the value of `def_id` at `guard`, as [`PendingNarrowing::source`].
+    ///
+    /// The variable's own type is that of its last assignment, so it holds when no assignment can
+    /// run after the guard. Otherwise the last assignment that always runs before the guard gives
+    /// it, if its value is known.
+    fn source_at(&self, def_id: SymbolId, guard: SymbolId) -> Option<SymbolId> {
+        let hir = self.hir;
+        let Some(assigns) = self.assignments.get(&def_id) else {
+            return Some(def_id);
+        };
+        let guard_order = hir.symbol_insertion_order(guard);
+        let guard_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, guard).map(|(id, _)| id).collect();
+        // An assignment in a function body runs whenever the function is called, so it may come
+        // after the guard wherever it is written.
+        if assigns.iter().any(|&assign| {
+            walk_ancestors(hir, assign)
+                .any(|(id, sym)| matches!(sym.kind, SymbolKind::Function(_)) && !guard_ancestors.contains(&id))
+        }) {
+            return None;
+        }
+        let (before, after) =
+            assigns.split_at(assigns.partition_point(|&id| hir.symbol_insertion_order(id) < guard_order));
+        // The last one before the guard runs whenever the guard does, so the earlier ones do not
+        // reach it.
+        let reaching = *before.last()?;
+        if hir
+            .symbol(reaching)
+            .and_then(|sym| sym.parent)
+            .is_some_and(|parent| !guard_ancestors.contains(&parent))
+        {
+            return None;
+        }
+        // A loop around the guard runs an assignment after it before the guard's next turn.
+        if after.iter().any(|&assign| {
+            walk_ancestors(hir, assign).any(|(id, sym)| {
+                matches!(
+                    sym.kind,
+                    SymbolKind::While | SymbolKind::Until | SymbolKind::Loop | SymbolKind::Foreach
+                ) && guard_ancestors.contains(&id)
+            })
+        }) {
+            return None;
+        }
+        if after.is_empty() {
+            Some(def_id)
+        } else {
+            self.assigned_values.get(&reaching).copied()
+        }
     }
 }
 
@@ -1238,7 +1314,7 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
     let mut settled = false;
     for pending in ctx.take_pending_narrowings() {
         if !ctx
-            .get_symbol_type(pending.entry.def_id)
+            .get_symbol_type(pending.source_id())
             .is_some_and(|ty| ctx.kinds_are_known(ty))
         {
             ctx.add_pending_narrowing(pending);
@@ -1246,8 +1322,12 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
         }
         // Nothing to subtract (the source settled on a non-union type): the references still
         // read the source, so their placeholders take its type.
-        let narrowed = compute_narrowed_type(ctx, &pending.entry)
-            .or_else(|| ctx.get_symbol_type(pending.entry.def_id).map(|ty| ctx.resolve_type(ty)));
+        let source = NarrowingEntry {
+            def_id: pending.source_id(),
+            ..pending.entry.clone()
+        };
+        let narrowed = compute_narrowed_type(ctx, &source)
+            .or_else(|| ctx.get_symbol_type(source.def_id).map(|ty| ctx.resolve_type(ty)));
         if let Some(narrowed) = narrowed {
             for (ref_id, previous) in pending.ref_ids.into_iter().zip(pending.previous) {
                 // Still the placeholder: nothing narrowed the reference since. Otherwise another
@@ -1259,11 +1339,14 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
                     .filter(|ty| !ty.is_var())
                     .unwrap_or(previous);
                 // A base the complement leaves nothing of was given by a guard the source rules
-                // out, so the branch is unreachable. The source must not replace it. A reassigned
-                // variable's source may be a later assignment, which says nothing about the value
-                // at the guard, so the guard's type stays.
-                let refined =
-                    refine_narrowing(&base, &narrowed).unwrap_or(if pending.reassigned { base } else { Type::Never });
+                // out, so the branch is unreachable. The source must not replace it. Without a
+                // source known at the guard, the variable's type may come from a later assignment,
+                // which says nothing about the value there, so the guard's type stays.
+                let refined = refine_narrowing(&base, &narrowed).unwrap_or(if pending.source.is_some() {
+                    Type::Never
+                } else {
+                    base
+                });
                 ctx.narrow_symbol_type(ref_id, refined);
             }
         }
@@ -1317,19 +1400,14 @@ fn refine_narrowing(current: &Type, narrowed: &Type) -> Option<Type> {
         return Some(narrowed.clone());
     }
     let allows = |member: &Type| {
-        // A heterogeneous array is a tuple, which `is_array` accepts like any array.
-        let kind = |ty: &Type| match ty {
-            Type::Record(..) => std::mem::discriminant(&Type::Dict(Box::new(Type::Never), Box::new(Type::Never))),
-            Type::Tuple(_) => std::mem::discriminant(&Type::Array(Box::new(Type::Never))),
-            other => std::mem::discriminant(other),
-        };
         let others = match narrowed {
             Type::Union(members) => members.as_slice(),
             single => std::slice::from_ref(single),
         };
         others.iter().any(|other| match (member, other) {
             (Type::Node(have), Type::Node(tested)) => have.intersects(*tested),
-            _ => kind(member) == kind(other),
+            // A heterogeneous array is a tuple, which `is_array` accepts like any array.
+            _ => member.runtime_kind() == other.runtime_kind(),
         })
     };
     let tested = match narrowed {
@@ -1384,6 +1462,7 @@ fn refine_narrowing(current: &Type, narrowed: &Type) -> Option<Type> {
 /// with a fresh variable, which `refresh_pending_narrowings` binds once the source is resolved.
 fn apply_entry(
     ctx: &mut InferenceContext,
+    guard: SymbolId,
     entry: &NarrowingEntry,
     narrowed_type: &Type,
     branch_ids: &[SymbolId],
@@ -1402,7 +1481,7 @@ fn apply_entry(
             ref_ids,
             previous,
             entry: entry.clone(),
-            reassigned: facts.reassigned.contains(&entry.def_id),
+            source: facts.source_at(entry.def_id, guard),
         });
     }
 }

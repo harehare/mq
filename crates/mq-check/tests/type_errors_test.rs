@@ -821,6 +821,21 @@ fn test_unreachable_then_branch_reports_nothing(#[case] code: &str) {
 #[case::pending_complement_of_a_variable_assigned_later(
     r#"let s = "A" | var m = 3 | if (!is_none(m) && is_number(m)): m - 1 else: 0 | m = downcase(s)"#
 )]
+#[case::pending_complement_of_a_variable_assigned_before(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_before_reversed(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | if (is_number(m) && !is_none(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_before_and_after(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0 | m = upcase(s)"#
+)]
+#[case::pending_complement_rules_out_a_tuple_under_opposing_array_guards(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (!is_array(m) && is_array(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_rules_out_a_tuple_under_opposing_array_guards_reversed(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (is_array(m) && !is_array(m)): keys(m) else: 0"#
+)]
 fn test_narrowing_and_set_report_nothing_for_valid_programs(#[case] code: &str) {
     let result = check_types_with_builtins(code);
     assert!(result.is_empty(), "valid program must not report: {:?}", result);
@@ -983,6 +998,12 @@ fn test_strict_array_heterogeneous_is_an_error() {
 )]
 #[case::pending_complement_of_a_variable_assigned_later_reversed(
     r#"let s = "A" | var m = 3 | if (is_number(m) && !is_none(m)): keys(m) else: 0 | m = downcase(s)"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_a_branch_before(
+    r#"let s = "A" | var m = 3 | if (true): m = downcase(s) else: 0 | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later_in_a_loop(
+    r#"let s = "A" | var m = downcase(s) | var i = 0 | while (i < 2): do i += 1 | let r = if (!is_none(m) && is_number(m)): keys(m) else: 0 | m = 3 | r end"#
 )]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(

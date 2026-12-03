@@ -240,8 +240,17 @@ pub struct PendingNarrowing {
     pub previous: Vec<Type>,
     /// The narrowing to retry
     pub entry: NarrowingEntry,
-    /// Whether the variable is assigned to, so its type may come from after the guard
-    pub reassigned: bool,
+    /// The symbol whose type is the variable's value at the guard: the definition, or the value
+    /// of the assignment that reaches the guard. `None` when assignments that may run after the
+    /// guard leave it unknown.
+    pub source: Option<SymbolId>,
+}
+
+impl PendingNarrowing {
+    /// The symbol whose type the narrowing waits for
+    pub fn source_id(&self) -> SymbolId {
+        self.source.unwrap_or(self.entry.def_id)
+    }
 }
 
 /// Collected type narrowing information for an if/elif expression.
@@ -692,7 +701,7 @@ impl InferenceContext {
     /// Whether the source type of a waiting narrowing is known by now
     pub fn has_settled_pending_narrowing(&self) -> bool {
         self.pending_narrowings.iter().any(|pending| {
-            self.get_symbol_type(pending.entry.def_id)
+            self.get_symbol_type(pending.source_id())
                 .is_some_and(|ty| self.kinds_are_known(ty))
         })
     }
