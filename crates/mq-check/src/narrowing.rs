@@ -1208,14 +1208,18 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
             .or_else(|| ctx.get_symbol_type(pending.entry.def_id).map(|ty| ctx.resolve_type(ty)));
         if let Some(narrowed) = narrowed {
             for (ref_id, previous) in pending.ref_ids.into_iter().zip(pending.previous) {
-                // Still the placeholder: nothing narrowed the reference since. Otherwise an inner
-                // narrowing already did, and this one composes with it.
+                // Still the placeholder: nothing narrowed the reference since. Otherwise another
+                // narrowing (an inner one, or the other operand of `&&`) already did, and this one
+                // composes with it.
                 let base = ctx
                     .get_symbol_type(ref_id)
                     .map(|ty| ctx.resolve_type(ty))
                     .filter(|ty| !ty.is_var())
                     .unwrap_or(previous);
-                ctx.narrow_symbol_type(ref_id, compose_narrowing(&base, &narrowed));
+                // A base the complement leaves nothing of was given by a guard the source rules
+                // out, so the branch is unreachable. The source must not replace it.
+                let refined = refine_narrowing(&base, &narrowed).unwrap_or(Type::Never);
+                ctx.narrow_symbol_type(ref_id, refined);
             }
         }
         settled = true;
@@ -1245,21 +1249,27 @@ fn awaits_source(ctx: &InferenceContext, hir: &Hir, entry: &NarrowingEntry) -> b
 
 /// The type a reference has once `narrowed` applies to it on top of what it already is.
 ///
+/// Like [`refine_narrowing`], except that `narrowed` replaces `current` when nothing is left.
+fn compose_narrowing(current: &Type, narrowed: &Type) -> Type {
+    refine_narrowing(current, narrowed).unwrap_or_else(|| narrowed.clone())
+}
+
 /// Node kinds intersect. Otherwise the members of `current` that `narrowed` also allows are kept
 /// (a member keeps its own element types, so `is_array(x)` leaves `[number]` and not `[?]`). When
-/// nothing is left, or either type is still a type variable, `narrowed` replaces it.
-fn compose_narrowing(current: &Type, narrowed: &Type) -> Type {
+/// either type is still a type variable, or `current` is dynamic or never, `narrowed` replaces it.
+/// `None` when no member of `current` is left.
+fn refine_narrowing(current: &Type, narrowed: &Type) -> Option<Type> {
     if let (Type::Node(current), Type::Node(narrowed)) = (current, narrowed)
         && current.intersects(*narrowed)
     {
-        return Type::Node(current.intersect(*narrowed));
+        return Some(Type::Node(current.intersect(*narrowed)));
     }
     let unsettled = |ty: &Type| match ty {
         Type::Union(members) => members.iter().any(Type::is_var),
         other => other.is_var(),
     };
     if current.is_dynamic() || current.is_never() || unsettled(current) || unsettled(narrowed) {
-        return narrowed.clone();
+        return Some(narrowed.clone());
     }
     let allows = |member: &Type| {
         let kind = |ty: &Type| match ty {
@@ -1320,11 +1330,7 @@ fn compose_narrowing(current: &Type, narrowed: &Type) -> Type {
         .filter(|member| allows(member))
         .map(keep)
         .collect();
-    if kept.is_empty() {
-        narrowed.clone()
-    } else {
-        Type::union(kept)
-    }
+    (!kept.is_empty()).then(|| Type::union(kept))
 }
 
 /// Applies a narrowing to a branch. A complement narrowing that has to wait leaves the references

@@ -803,6 +803,18 @@ fn test_unreachable_then_branch_reports_nothing(#[case] code: &str) {
 #[case::and_right_operand(r#"let u = if (true): 1 else: "a" | if (is_string(u) && len(u) > 0): upcase(u) else: 0"#)]
 #[case::or_right_operand(r#"let u = if (true): 1 else: "a" | if (is_string(u) || u > 0): 1 else: 0"#)]
 #[case::set_other_value_type(r#"let d = {"a": 1} | set(d, "c", "x") | keys(d)"#)]
+#[case::noop_pending_complement_keeps_an_independent_guard(
+    r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (is_dict(u) && !is_none(u)): keys(u) else: 0"#
+)]
+#[case::noop_pending_complement_keeps_a_guard_the_source_rules_out(
+    r#"let s = "A" | let m = downcase(s) | if (!is_none(m) && is_number(m)): m - 1 else: 0"#
+)]
+#[case::noop_pending_complement_keeps_a_guard_the_source_rules_out_reversed(
+    r#"let s = "A" | let m = downcase(s) | if (is_number(m) && !is_none(m)): m - 1 else: 0"#
+)]
+#[case::noop_pending_complement_keeps_an_independent_guard_reversed(
+    r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (!is_none(u) && is_dict(u)): keys(u) else: 0"#
+)]
 fn test_narrowing_and_set_report_nothing_for_valid_programs(#[case] code: &str) {
     let result = check_types_with_builtins(code);
     assert!(result.is_empty(), "valid program must not report: {:?}", result);
@@ -950,6 +962,9 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::non_string_prefix(r#"starts_with(["a"], 1)"#)]
 #[case::non_string_suffix(r#"ends_with(["a"], 1)"#)]
 #[case::shift_right_array_number(r#"shift_right(["a"], 1)"#)]
+#[case::noop_pending_complement_restores_the_source(
+    r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (!is_none(u)): keys(u) else: 0"#
+)]
 #[case::branch_of_a_variable_assigned_later(r#"var x = "a" | if (is_string(x)): x - 1 else: 0 | x = 2"#)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
