@@ -83,7 +83,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.90.10
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: nextest
       - name: Configure RUSTFLAGS for Windows
@@ -111,7 +111,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.90.10
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: nextest,cargo-llvm-cov
       - name: Run tests
@@ -148,7 +148,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.90.10
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: nextest
       - name: Run feature-gated tests
@@ -176,7 +176,7 @@ jobs:
           shared-key: check-features
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.partition == 1 }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.90.10
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-hack
       - name: Check each feature on its own
