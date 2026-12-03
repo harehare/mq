@@ -4,19 +4,19 @@ use crate::Shared;
 use crate::runtime::runtime_value::RuntimeValue;
 use regex::{Regex, RegexBuilder};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use std::sync::{LazyLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::Error;
 
-static REGEX_CACHE: LazyLock<RwLock<FxHashMap<String, Regex>>> =
+static REGEX_CACHE: LazyLock<RwLock<FxHashMap<String, Arc<Regex>>>> =
     LazyLock::new(|| RwLock::new(FxHashMap::with_hasher(FxBuildHasher)));
 
 // The cache only memoizes compiled patterns, so a poisoned lock is safe to keep using.
-fn regex_cache_read() -> RwLockReadGuard<'static, FxHashMap<String, Regex>> {
+fn regex_cache_read() -> RwLockReadGuard<'static, FxHashMap<String, Arc<Regex>>> {
     REGEX_CACHE.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn regex_cache_write() -> RwLockWriteGuard<'static, FxHashMap<String, Regex>> {
+fn regex_cache_write() -> RwLockWriteGuard<'static, FxHashMap<String, Arc<Regex>>> {
     REGEX_CACHE.write().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -37,7 +37,7 @@ fn compile_regex(pattern: &str) -> Result<Regex, Error> {
         .map_err(|_| Error::InvalidRegularExpression(pattern.to_string()))
 }
 
-fn cache_regex(pattern: &str, regex: Regex) {
+fn cache_regex(pattern: &str, regex: Arc<Regex>) {
     let mut cache = regex_cache_write();
     if !cache.contains_key(pattern)
         && cache.len() >= MAX_REGEX_CACHE_ENTRIES
@@ -48,16 +48,17 @@ fn cache_regex(pattern: &str, regex: Regex) {
     cache.insert(pattern.to_string(), regex);
 }
 
-pub(super) fn match_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        let matches: Vec<RuntimeValue> = re
-            .find_iter(input)
-            .map(|m| RuntimeValue::String(Shared::new(m.as_str().to_string())))
-            .collect();
-        return Ok(RuntimeValue::Array(Shared::new(matches)));
+fn get_regex(pattern: &str) -> Result<Arc<Regex>, Error> {
+    if let Some(re) = regex_cache_read().get(pattern) {
+        return Ok(Arc::clone(re));
     }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = Arc::new(compile_regex(pattern)?);
+    cache_regex(pattern, Arc::clone(&re));
+    Ok(re)
+}
+
+pub(super) fn match_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
+    let re = get_regex(pattern)?;
     let matches: Vec<RuntimeValue> = re
         .find_iter(input)
         .map(|m| RuntimeValue::String(Shared::new(m.as_str().to_string())))
@@ -66,11 +67,7 @@ pub(super) fn match_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error
 }
 
 pub(super) fn is_match_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return Ok(re.is_match(input).into());
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     Ok(re.is_match(input).into())
 }
 
@@ -93,20 +90,12 @@ pub(super) fn capture_re_inner(re: &Regex, input: &str) -> Result<RuntimeValue, 
 }
 
 pub(super) fn capture_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return capture_re_inner(&re, input);
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     capture_re_inner(&re, input)
 }
 
 pub(super) fn replace_re(input: &str, pattern: &str, replacement: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return Ok(re.replace_all(input, replacement).to_string().into());
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     Ok(re.replace_all(input, replacement).to_string().into())
 }
 
@@ -136,11 +125,7 @@ fn scan_re_inner(re: &Regex, input: &str) -> RuntimeValue {
 }
 
 pub(super) fn scan_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return Ok(scan_re_inner(&re, input));
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     Ok(scan_re_inner(&re, input))
 }
 
@@ -273,16 +258,10 @@ fn match_details_inner(re: &Regex, input: &str) -> RuntimeValue {
 
 /// Every match of `pattern` in `input` with its position and capture groups.
 pub(super) fn match_details(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return Ok(match_details_inner(&re, input));
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     Ok(match_details_inner(&re, input))
 }
 
-/// Splits `input` on every match of `re`. Yields `matches.len() + 1` segments, so the
-/// original text is `segments[0] + matches[0] + segments[1] + ... + segments[n]`.
 fn regex_replace_matches_inner(re: &Regex, input: &str) -> Result<RuntimeValue, Error> {
     let mut segments = Vec::new();
     let mut matches = Vec::new();
@@ -310,19 +289,10 @@ fn regex_replace_matches_inner(re: &Regex, input: &str) -> Result<RuntimeValue, 
 }
 
 pub(super) fn regex_replace_matches(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return regex_replace_matches_inner(&re, input);
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     regex_replace_matches_inner(&re, input)
 }
 
-/// Escapes `text` so it can be inserted literally into a regex *pattern*.
-///
-/// This is unrelated to escaping a *replacement* string (e.g. for `gsub`),
-/// where the special character is `$` rather than the regex metacharacters
-/// escaped here.
 pub(super) fn regex_escape(text: &str) -> RuntimeValue {
     RuntimeValue::String(Shared::new(regex::escape(text)))
 }
@@ -334,13 +304,7 @@ pub(super) fn split_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error
             input.chars().map(|c| c.to_string().into()).collect::<Vec<_>>(),
         )));
     }
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return Ok(RuntimeValue::Array(Shared::new(
-            re.split(input).map(|s| s.to_owned().into()).collect::<Vec<_>>(),
-        )));
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     Ok(RuntimeValue::Array(Shared::new(
         re.split(input).map(|s| s.to_owned().into()).collect::<Vec<_>>(),
     )))
@@ -385,11 +349,7 @@ fn split_record(input: &str, index: usize, start: usize, end: usize, terminator:
 /// Splits `input` on `pattern` like [`split_re`], but keeps each piece's byte
 /// range and the separator that followed it instead of discarding them.
 pub(super) fn split_records_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
-    if let Some(re) = regex_cache_read().get(pattern).cloned() {
-        return split_records_re_inner(&re, input);
-    }
-    let re = compile_regex(pattern)?;
-    cache_regex(pattern, re.clone());
+    let re = get_regex(pattern)?;
     split_records_re_inner(&re, input)
 }
 
@@ -400,10 +360,6 @@ static URL_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// Caps matches collected per `extract_urls` call.
 const MAX_EXTRACTED_URLS: usize = 10_000;
 
-/// Strips trailing prose punctuation (`.,;:!?'"`) and, for closing brackets
-/// (`)]}>`), only the ones left unbalanced by an opening counterpart earlier
-/// in `s`, so a wiki-style URL ending in `(...)` keeps its matched pair,
-/// while a URL merely wrapped in prose parens loses the stray closer.
 fn trim_trailing_url_punctuation(s: &str) -> &str {
     let mut end = s.len();
     while let Some(c) = s[..end].chars().next_back() {
@@ -429,9 +385,6 @@ fn trim_trailing_url_punctuation(s: &str) -> &str {
     &s[..end]
 }
 
-/// Extracts `http(s)://` and `mailto:` URLs from plain text (not Markdown links or
-/// HTML) as `{url, start_byte, end_byte, kind}` records, trimming trailing prose
-/// punctuation off each match. Does not detect bare domains without a scheme.
 pub(super) fn extract_urls(input: &str) -> Result<RuntimeValue, Error> {
     let mut results = Vec::new();
 
