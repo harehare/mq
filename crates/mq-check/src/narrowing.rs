@@ -752,6 +752,8 @@ pub(crate) fn resolve_type_narrowings(
                     effective_ty
                 };
                 apply_entry(ctx, entry, &effective_ty, &[narrowing.then_branch_id], &branch_refs);
+            } else if awaits_source(ctx, hir, entry) {
+                apply_entry(ctx, entry, &Type::Never, &[narrowing.then_branch_id], &branch_refs);
             }
         }
 
@@ -779,6 +781,8 @@ pub(crate) fn resolve_type_narrowings(
                 } else {
                     apply_entry(ctx, entry, &effective_ty, &narrowing.else_branch_ids, &branch_refs);
                 }
+            } else if awaits_source(ctx, hir, entry) {
+                apply_entry(ctx, entry, &Type::Never, &narrowing.else_branch_ids, &branch_refs);
             }
         }
 
@@ -787,8 +791,14 @@ pub(crate) fn resolve_type_narrowings(
             if narrowing.else_narrowings.contains(entry) {
                 continue;
             }
-            if let Some(effective_ty) = compute_narrowed_type(ctx, entry).filter(|ty| !ty.is_never()) {
-                apply_entry(ctx, entry, &effective_ty, &narrowing.else_branch_ids, &branch_refs);
+            match compute_narrowed_type(ctx, entry) {
+                Some(effective_ty) if !effective_ty.is_never() => {
+                    apply_entry(ctx, entry, &effective_ty, &narrowing.else_branch_ids, &branch_refs);
+                }
+                None if awaits_source(ctx, hir, entry) => {
+                    apply_entry(ctx, entry, &Type::Never, &narrowing.else_branch_ids, &branch_refs);
+                }
+                _ => {}
             }
         }
     }
@@ -1209,13 +1219,24 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
     settled
 }
 
-/// Whether a complement narrowing has to wait: its source union still has unresolved variables.
+/// Whether a complement narrowing has to wait: its source is a variable or a union with one.
 fn is_pending_complement(ctx: &InferenceContext, entry: &NarrowingEntry) -> bool {
     entry.is_complement
         && ctx
             .get_symbol_type(entry.def_id)
-            .map(|ty| ctx.resolve_type(ty))
-            .is_some_and(|ty| ty.is_union() && ty.has_var_member())
+            .is_some_and(|ty| ctx.resolve_type(ty).has_var_member())
+}
+
+/// Whether a complement narrowing of a variable whose type is not known yet (`let m = first(xs)`
+/// with `xs` still to be resolved) has to wait for it.
+///
+/// Parameters do not: their variable is resolved only by how the body uses them, so the branch
+/// keeps reading the parameter.
+fn awaits_source(ctx: &InferenceContext, hir: &Hir, entry: &NarrowingEntry) -> bool {
+    is_pending_complement(ctx, entry)
+        && hir
+            .symbol(entry.def_id)
+            .is_some_and(|sym| !matches!(sym.kind, SymbolKind::Parameter))
 }
 
 /// The type a reference has once `narrowed` applies to it on top of what it already is.

@@ -1652,6 +1652,31 @@ fn test_var_reassignment_type_error_after() {
     true,
     "&& should narrow both variables in then-branch"
 )]
+#[case::is_none_else_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (is_none(m)): "x" else: "y" + m end"#,
+    true,
+    "the else-branch of is_none narrows a variable whose type is resolved after narrowing"
+)]
+#[case::negated_is_none_then_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (!is_none(m)): "y" + m else: "x" end"#,
+    true,
+    "!is_none narrows a variable whose type is resolved after narrowing"
+)]
+#[case::eq_none_else_in_nested_let_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (m == None): "x" else: do let n = if (s == "a"): 1 else: "y" + m | n end end"#,
+    true,
+    "the else-branch of == None narrows references nested in a let"
+)]
+#[case::or_is_none_else_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (is_none(m) || m == "*"): None else: downcase(m) end"#,
+    true,
+    "the else-branch of is_none(m) || ... narrows a variable whose type is resolved after narrowing"
+)]
+#[case::is_none_else_on_deferred_call_result_keeps_errors(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (is_none(m)): "x" else: m - 1 end"#,
+    false,
+    "the narrowed else-branch still rejects a string operand of `-`"
+)]
 #[case::non_union_type_is_noop(
     r#"let x = 42 | if (is_number(x)): x + 1 else: x;"#,
     true,
