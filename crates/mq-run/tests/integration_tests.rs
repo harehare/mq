@@ -3437,3 +3437,98 @@ fn test_section_flag_rejects_non_markdown_input() {
         "stderr was:\n{stderr}"
     );
 }
+
+#[rstest]
+#[case::short_aggregate(&["-A", "-U", "--section", "Install", "last"], "the section has 2 nodes, the query returned 1")]
+#[case::excess_aggregate(
+    &["-A", "-U", "--section", "Install", "[1, 2, 3] | flatten"],
+    "the section has 2 nodes, the query returned 3"
+)]
+fn test_section_flag_on_update_checks_the_result_count(#[case] args: &[&str], #[case] message: &str) {
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(args)
+        .write_stdin("# Install\n\nRun setup.\n\n# Usage\n\nuse\n")
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty());
+    // The report wraps long messages, so compare it as one line.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let joined = stderr
+        .split_whitespace()
+        .filter(|word| *word != "\u{2502}")
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(joined.contains(message), "stderr was:\n{stderr}");
+}
+
+#[rstest]
+#[case::html("guide.html", "<h1>Install</h1><p>Run setup.</p>")]
+#[case::json("data.json", r#"{"Install": 1}"#)]
+fn test_section_flag_rejects_a_format_inferred_from_the_extension(#[case] name: &str, #[case] content: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let markdown = dir.path().join("a.md");
+    let other = dir.path().join(name);
+    std::fs::write(&markdown, "# Install\n\nRun setup.\n").unwrap();
+    std::fs::write(&other, content).unwrap();
+
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "-i", "--section", "Install", r#".h1 | update("Setup")"#])
+        .arg(&markdown)
+        .arg(&other)
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8_lossy(&output);
+    assert!(
+        stderr.contains("--section only applies to Markdown or MDX input"),
+        "stderr was:\n{stderr}"
+    );
+    // Neither file is rewritten, not even the Markdown one given first.
+    assert_eq!(std::fs::read_to_string(&markdown).unwrap(), "# Install\n\nRun setup.\n");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), content);
+}
+
+const SECTION_DOC_NONCANONICAL: &str =
+    "Overview\n========\n\nSome   *text*.\n\n## Install\n\nRun.\n\n## Usage\n\nOther\n-----\n\n+ item";
+
+#[test]
+fn test_section_flag_on_update_keeps_the_source_outside_the_section() {
+    let expected = SECTION_DOC_NONCANONICAL.replace("## Install", "## Setup");
+
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", "Install", r#".h2 | update("Setup")"#])
+        .write_stdin(SECTION_DOC_NONCANONICAL)
+        .assert()
+        .success()
+        .stdout(expected.clone());
+
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--diff", "--section", "Install", r#".h2 | update("Setup")"#])
+        .write_stdin(SECTION_DOC_NONCANONICAL)
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    let diff = String::from_utf8_lossy(&output);
+    assert!(diff.contains("-## Install\n+## Setup\n"), "diff was:\n{diff}");
+    assert_eq!(
+        diff.lines().filter(|line| line.starts_with(['-', '+'])).count(),
+        4,
+        "diff was:\n{diff}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("doc.md");
+    std::fs::write(&file, SECTION_DOC_NONCANONICAL).unwrap();
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "-i", "--section", "Install", r#".h2 | update("Setup")"#])
+        .arg(&file)
+        .assert()
+        .success();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+}

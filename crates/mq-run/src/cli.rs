@@ -2719,6 +2719,24 @@ impl Cli {
         Ok(section::apply_mask(input, mask.as_deref()))
     }
 
+    /// `--section` reads Markdown headings, so it rejects an input read in another format,
+    /// whether that format comes from `-I` or from the file's extension.
+    fn check_section_input(&self, file: &Option<PathBuf>) -> miette::Result<()> {
+        if self.input.section.is_none() {
+            return Ok(());
+        }
+
+        match self.resolved_input_format(file, false) {
+            InputFormat::Markdown | InputFormat::Mdx => Ok(()),
+            _ => Err(miette!(
+                help = "pass -I markdown to read it as Markdown",
+                "--section only applies to Markdown or MDX input, but {} is read in another format",
+                file.as_ref()
+                    .map_or_else(|| "stdin".to_string(), |path| path.display().to_string())
+            )),
+        }
+    }
+
     /// The `--section` mask of `input`, if the flag is given.
     fn section_mask(
         &self,
@@ -2729,6 +2747,7 @@ impl Cli {
         let Some(spec) = self.input.section.as_deref() else {
             return Ok(None);
         };
+        self.check_section_input(file)?;
         let mut filter = match section.take() {
             Some(filter) => filter,
             None => section::Filter::new(spec)?,
@@ -3003,6 +3022,10 @@ impl Cli {
         let query = self.get_query()?;
         self.precompile_before_stdin(&query)?;
         let files = self.read_contents()?;
+        // Checked for every file first, so a later one cannot fail after an earlier one is rewritten.
+        for (file, _) in &files {
+            self.check_section_input(file)?;
+        }
         self.check_in_place_inputs(&files)?;
 
         if self.output.count {
@@ -3144,10 +3167,17 @@ impl Cli {
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
 
+        // A scoped update rewrites only the bytes the section spans, so the rest keeps its formatting.
+        let scope = match (&mask, content.as_str()) {
+            (Some(mask), Some(source)) if self.output.update => {
+                section::source_range(source, &input, mask).map(|range| (mask.clone(), range))
+            }
+            _ => None,
+        };
         let runtime_values = if self.output.update {
             let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
-            let results = match mask {
-                Some(mask) => section::spread_results(results, &mask),
+            let results = match &mask {
+                Some(mask) => section::spread_results(results, mask)?,
                 None => results,
             };
             self.apply_update(input, results)?
@@ -3159,11 +3189,24 @@ impl Cli {
         self.emit_vm_profile(vm_profile, file);
 
         if self.output.update && self.output.diff.is_some() {
-            return self.emit_diff(&runtime_values, file, content);
+            let rendered = self.render_update(&runtime_values, file, content, scope)?;
+            self.record_exit_status(runtime_values.values());
+            return self.emit_diff(&rendered, file, content);
         }
 
         if self.output.in_place {
-            return self.write_in_place(&runtime_values, file, content);
+            let rendered = self.render_update(&runtime_values, file, content, scope)?;
+            self.record_exit_status(runtime_values.values());
+            return self.write_in_place(&rendered, file, content);
+        }
+
+        if let Some(scope) = scope
+            && matches!(self.resolved_output_format(), OutputFormat::Markdown)
+            && !self.use_color()
+        {
+            let rendered = self.render_update(&runtime_values, file, content, Some(scope))?;
+            self.record_exit_status(runtime_values.values());
+            return self.print_rendered(&rendered);
         }
 
         if let Some(separator) = separator {
@@ -3852,39 +3895,67 @@ impl Cli {
         Ok(())
     }
 
-    /// Rewrites `file` with what `--update` would print, unless that equals the input.
-    fn write_in_place(
+    /// Renders what `--update` writes. With `scope` (a section's mask and the source bytes it
+    /// spans), only that section is rendered and spliced into the original source.
+    fn render_update(
         &self,
         runtime_values: &mq_lang::RuntimeValues,
         file: &Option<PathBuf>,
         content: &ContentData,
-    ) -> miette::Result<()> {
-        self.record_exit_status(runtime_values.values());
-        let path = file
-            .as_deref()
-            .ok_or_else(|| miette!("--in-place requires input files, not stdin"))?;
-        let rendered = self.render(runtime_values.values().clone(), false, self.is_mdx_input(file))?;
+        scope: Option<(Vec<bool>, std::ops::Range<usize>)>,
+    ) -> miette::Result<Vec<u8>> {
+        let mdx = self.is_mdx_input(file);
 
-        if content.as_bytes() == rendered.as_slice() {
+        match (scope, content.as_str()) {
+            (Some((mask, range)), Some(source)) => {
+                let selected = section::apply_mask(runtime_values.values().clone(), Some(&mask));
+                let rendered = self.render(selected, false, mdx)?;
+
+                Ok(section::splice(source, range, &String::from_utf8_lossy(&rendered)).into_bytes())
+            }
+            _ => self.render(runtime_values.values().clone(), false, mdx),
+        }
+    }
+
+    /// Writes already rendered output to stdout (or `-o`).
+    fn print_rendered(&self, rendered: &[u8]) -> miette::Result<()> {
+        if self.quiet {
             return Ok(());
         }
 
-        OutputSink::replace_file(path, &rendered, self.output.backup.as_deref(), &|dest| {
+        let mut handle = OutputSink::open(
+            &self.output.output_file,
+            self.output.atomic_output,
+            self.output.unbuffered,
+            self.clobber_mode(),
+            &self.output.output_claimed,
+        )?;
+
+        Self::write_ignore_pipe(&mut handle, rendered)?;
+        handle.finish()?;
+
+        Ok(())
+    }
+
+    /// Rewrites `file` with `rendered`, what `--update` would print, unless that equals the input.
+    fn write_in_place(&self, rendered: &[u8], file: &Option<PathBuf>, content: &ContentData) -> miette::Result<()> {
+        let path = file
+            .as_deref()
+            .ok_or_else(|| miette!("--in-place requires input files, not stdin"))?;
+
+        if content.as_bytes() == rendered {
+            return Ok(());
+        }
+
+        OutputSink::replace_file(path, rendered, self.output.backup.as_deref(), &|dest| {
             self.check_in_place_permitted(dest)
         })
     }
 
-    /// Renders what `--update` would print and diffs it against the original input.
-    fn emit_diff(
-        &self,
-        runtime_values: &mq_lang::RuntimeValues,
-        file: &Option<PathBuf>,
-        content: &ContentData,
-    ) -> miette::Result<()> {
-        self.record_exit_status(runtime_values.values());
+    /// Diffs `rendered`, what `--update` would print, against the original input.
+    fn emit_diff(&self, rendered: &[u8], file: &Option<PathBuf>, content: &ContentData) -> miette::Result<()> {
         let original = content.as_str().unwrap_or("");
-        let rendered = self.render(runtime_values.values().clone(), false, self.is_mdx_input(file))?;
-        let rendered = String::from_utf8_lossy(&rendered);
+        let rendered = String::from_utf8_lossy(rendered);
 
         if original != rendered {
             match self.output.diff {

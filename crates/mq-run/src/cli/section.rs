@@ -1,5 +1,6 @@
 //! `--section`: limits the query to the sections `section::section(self, TITLE, true)` picks.
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::PathBuf;
 
 use mq_lang::RuntimeValue;
@@ -198,11 +199,22 @@ pub(super) fn apply_mask(input: Vec<RuntimeValue>, mask: Option<&[bool]>) -> Vec
 }
 
 /// Spreads `-U` results for the section back over the whole input. Nodes outside it get `None`,
-/// which `apply_update` keeps unchanged.
-pub(super) fn spread_results(results: mq_lang::RuntimeValues, mask: &[bool]) -> mq_lang::RuntimeValues {
+/// which `apply_update` keeps unchanged. An update pairs each node of the section with one
+/// result, so any other count is an error rather than being padded or cut to fit.
+pub(super) fn spread_results(results: mq_lang::RuntimeValues, mask: &[bool]) -> miette::Result<mq_lang::RuntimeValues> {
+    let selected = mask.iter().filter(|&&inside| inside).count();
+
+    if results.len() != selected {
+        return Err(miette::miette!(
+            "The number of input and output values do not match: the section has {selected} nodes, the query returned {}",
+            results.len()
+        ));
+    }
+
     let mut results = results.into_iter();
 
-    mask.iter()
+    Ok(mask
+        .iter()
         .map(|&inside| {
             if inside {
                 results.next().unwrap_or(RuntimeValue::NONE)
@@ -211,7 +223,85 @@ pub(super) fn spread_results(results: mq_lang::RuntimeValues, mask: &[bool]) -> 
             }
         })
         .collect::<Vec<_>>()
-        .into()
+        .into())
+}
+
+/// The bytes of `source` the nodes `mask` marks span, from the first one's start to the last
+/// one's end without the line ending after it. `None` when a position is missing or does not
+/// fall in `source`, so the caller renders the whole document instead.
+pub(super) fn source_range(source: &str, input: &[RuntimeValue], mask: &[bool]) -> Option<Range<usize>> {
+    // Positions count lines by `\n` (with `\r\n` as one); a lone `\r` would shift them.
+    if source
+        .bytes()
+        .enumerate()
+        .any(|(i, b)| b == b'\r' && source.as_bytes().get(i + 1) != Some(&b'\n'))
+    {
+        return None;
+    }
+
+    let mut start: Option<(u32, u32)> = None;
+    let mut end: Option<(u32, u32)> = None;
+
+    for (value, _) in input.iter().zip(mask).filter(|(_, inside)| **inside) {
+        let RuntimeValue::Markdown(node, _) = value else {
+            return None;
+        };
+        let pos = node.position()?;
+        let (from, to) = ((pos.start.line, pos.start.column), (pos.end.line, pos.end.column));
+
+        start = Some(start.map_or(from, |start| start.min(from)));
+        end = Some(end.map_or(to, |end| end.max(to)));
+    }
+
+    let start = byte_offset(source, start?)?;
+    let mut end = byte_offset(source, end?)?;
+
+    while end > start && matches!(source.as_bytes()[end - 1], b'\n' | b'\r') {
+        end -= 1;
+    }
+
+    (start <= end).then_some(start..end)
+}
+
+/// Replaces `range` of `source` with `rendered`, keeping every byte outside it. `rendered` takes
+/// the `\r\n` line endings of a source that uses them, so the file does not mix the two.
+pub(super) fn splice(source: &str, range: Range<usize>, rendered: &str) -> String {
+    let rendered = rendered.trim_end_matches(['\n', '\r']);
+    let crlf;
+    let rendered = if source.contains("\r\n") {
+        crlf = rendered.replace("\r\n", "\n").replace('\n', "\r\n");
+        crlf.as_str()
+    } else {
+        rendered
+    };
+    let mut out = String::with_capacity(source.len() - range.len() + rendered.len());
+
+    out.push_str(&source[..range.start]);
+    out.push_str(rendered);
+    out.push_str(&source[range.end..]);
+    out
+}
+
+/// The byte offset of a one-based line and column counted in UTF-16 code units.
+fn byte_offset(source: &str, (line, column): (u32, u32)) -> Option<usize> {
+    let line_start = match line {
+        0 => return None,
+        1 => 0,
+        line => source.match_indices('\n').nth(line as usize - 2)?.0 + 1,
+    };
+    let mut units = 1;
+
+    for (i, ch) in source[line_start..].char_indices() {
+        if units == column {
+            return Some(line_start + i);
+        }
+        if units > column || ch == '\n' {
+            return None;
+        }
+        units += ch.len_utf16() as u32;
+    }
+
+    (units == column).then_some(source.len())
 }
 
 /// Splits a `--section` value into an optional heading level and the title. The level is read
@@ -254,5 +344,43 @@ mod tests {
 
         assert!(listed.starts_with("  ## H1 (line 1)\n"), "{listed}");
         assert!(listed.ends_with("  ## H10 (line 19)\n  and 2 more"), "{listed}");
+    }
+
+    #[rstest]
+    #[case::first_column("ab\ncd", (2, 1), Some(3))]
+    #[case::end_of_input("ab\ncd", (2, 3), Some(5))]
+    #[case::utf16_columns("\u{1F600}é x", (1, 4), Some(6))]
+    #[case::inside_a_surrogate_pair("\u{1F600}x", (1, 2), None)]
+    #[case::past_the_line("ab\ncd", (1, 5), None)]
+    #[case::past_the_last_line("ab", (3, 1), None)]
+    fn byte_offset(#[case] source: &str, #[case] point: (u32, u32), #[case] expected: Option<usize>) {
+        assert_eq!(super::byte_offset(source, point), expected);
+    }
+
+    #[rstest]
+    #[case::lf("Title\n=====\n\n## Install\n\nRun.\n\n## Usage\n")]
+    #[case::crlf("Title\r\n=====\r\n\r\n## Install\r\n\r\nRun.\r\n\r\n## Usage\r\n")]
+    fn source_range_spans_the_selected_nodes(#[case] source: &str) {
+        let input = mq_lang::parse_markdown_input(source).unwrap();
+        let mask: Vec<bool> = input
+            .iter()
+            .map(|value| matches!(value.to_string().as_str(), "## Install" | "Run."))
+            .collect();
+        let range = super::source_range(source, &input, &mask).unwrap();
+
+        assert_eq!(&source[range.clone()].replace("\r\n", "\n"), "## Install\n\nRun.");
+        assert_eq!(
+            super::splice(source, range, "## Setup\n\nRun.\n"),
+            source.replace("## Install", "## Setup")
+        );
+    }
+
+    #[test]
+    fn source_range_gives_up_on_a_lone_carriage_return() {
+        let source = "# A\r\rtext\n";
+        let input = mq_lang::parse_markdown_input(source).unwrap();
+        let mask = vec![true; input.len()];
+
+        assert_eq!(super::source_range(source, &input, &mask), None);
     }
 }
