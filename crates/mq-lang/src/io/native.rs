@@ -363,27 +363,45 @@ impl Io for NativeIo {
         let stdout_thread = read_pipe(child.stdout.take());
         let stderr_thread = read_pipe(child.stderr.take());
 
-        let status = match options.timeout {
+        let deadline = options.timeout.map(|timeout| Instant::now() + timeout);
+        let timed_out = || {
+            IoError::Other(Cow::Owned(format!(
+                "`{command}` timed out after {}s",
+                options.timeout.unwrap_or_default().as_secs_f64()
+            )))
+        };
+        let poll = || std::thread::sleep(std::time::Duration::from_millis(5));
+
+        let status = match deadline {
             None => child.wait().map_err(failed)?,
-            Some(timeout) => {
-                let deadline = Instant::now() + timeout;
-                loop {
-                    if let Some(status) = child.try_wait().map_err(failed)? {
-                        break status;
-                    }
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(IoError::Other(Cow::Owned(format!(
-                            "`{command}` timed out after {}s",
-                            timeout.as_secs_f64()
-                        ))));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+            Some(deadline) => loop {
+                if let Some(status) = child.try_wait().map_err(failed)? {
+                    break status;
                 }
-            }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(timed_out());
+                }
+                poll();
+            },
         };
 
+        // A background process started by the child can keep the pipes open after it exits.
+        // Wait for the input to be fully written and the output fully read, within the deadline.
+        if let Some(deadline) = deadline {
+            let pending = || {
+                !stdout_thread.is_finished()
+                    || !stderr_thread.is_finished()
+                    || stdin_thread.as_ref().is_some_and(|t| !t.is_finished())
+            };
+            while pending() {
+                if Instant::now() >= deadline {
+                    return Err(timed_out());
+                }
+                poll();
+            }
+        }
         if let Some(thread) = stdin_thread {
             let _ = thread.join();
         }
@@ -648,6 +666,53 @@ mod tests {
         let err = sh(&NativeIo::default(), "sleep 30", &options).unwrap_err();
         assert!(err.to_string().contains("timed out"), "{err}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_waits_for_stdin_held_by_a_background_process() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let count = dir.path().join("count");
+        let input = "x".repeat(1 << 20);
+        let options = ExecOptions {
+            stdin: Some(input.clone()),
+            ..Default::default()
+        };
+        let script = format!(
+            "exec 3<&0; (sleep 0.2; wc -c <&3 > '{}') >/dev/null 2>&1 &",
+            count.display()
+        );
+        let out = sh(&NativeIo::default(), &script, &options).unwrap();
+        assert_eq!(out.status, Some(0));
+
+        let started = std::time::Instant::now();
+        let written = loop {
+            let text = std::fs::read_to_string(&count).unwrap_or_default();
+            if text.ends_with('\n') || started.elapsed() > std::time::Duration::from_secs(10) {
+                break text;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(written.trim(), input.len().to_string());
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest::rstest]
+    #[case::stdin("exec 3<&0; sleep 5 >/dev/null 2>&1 &", Some("x".repeat(1 << 20)))]
+    #[case::stdout("sleep 5 &", None)]
+    fn test_execute_timeout_covers_pipes_held_by_a_background_process(
+        #[case] script: &str,
+        #[case] stdin: Option<String>,
+    ) {
+        let options = ExecOptions {
+            stdin,
+            timeout: Some(std::time::Duration::from_millis(200)),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let err = sh(&NativeIo::default(), script, &options).unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
     }
 
     #[cfg(feature = "process-io")]
