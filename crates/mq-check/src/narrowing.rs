@@ -1202,7 +1202,11 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
             ctx.add_pending_narrowing(pending);
             continue;
         }
-        if let Some(narrowed) = compute_narrowed_type(ctx, &pending.entry) {
+        // Nothing to subtract (the source settled on a non-union type): the references still
+        // read the source, so their placeholders take its type.
+        let narrowed = compute_narrowed_type(ctx, &pending.entry)
+            .or_else(|| ctx.get_symbol_type(pending.entry.def_id).map(|ty| ctx.resolve_type(ty)));
+        if let Some(narrowed) = narrowed {
             for (ref_id, previous) in pending.ref_ids.into_iter().zip(pending.previous) {
                 // Still the placeholder: nothing narrowed the reference since. Otherwise an inner
                 // narrowing already did, and this one composes with it.

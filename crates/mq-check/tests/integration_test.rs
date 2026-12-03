@@ -1677,6 +1677,21 @@ fn test_var_reassignment_type_error_after() {
     false,
     "the narrowed else-branch still rejects a string operand of `-`"
 )]
+#[case::is_none_else_on_deferred_non_union_keeps_errors(
+    r#"let s = "A" | let m = downcase(s) | if (is_none(m)): "" else: m - 1"#,
+    false,
+    "the else-branch of is_none keeps a deferred source that resolves to a non-union type"
+)]
+#[case::negated_is_none_then_on_deferred_non_union_keeps_errors(
+    r#"let s = "A" | let m = downcase(s) | if (!is_none(m)): m - 1 else: """#,
+    false,
+    "the then-branch of !is_none keeps a deferred source that resolves to a non-union type"
+)]
+#[case::is_none_else_on_deferred_non_union(
+    r#"let s = "A" | let m = downcase(s) | if (is_none(m)): "" else: m + "x""#,
+    true,
+    "the else-branch of is_none accepts string operations on a deferred string source"
+)]
 #[case::non_union_type_is_noop(
     r#"let x = 42 | if (is_number(x)): x + 1 else: x;"#,
     true,
