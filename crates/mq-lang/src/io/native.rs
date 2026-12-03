@@ -413,6 +413,20 @@ impl Io for NativeIo {
         })
     }
 
+    fn is_executable(&self, path: &Path) -> bool {
+        // `metadata` follows symlinks, so a dangling symlink is rejected.
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        meta.is_file()
+    }
+
     #[cfg(not(feature = "process-io"))]
     fn execute(&self, _command: &str, _args: &[String], _options: &ExecOptions) -> Result<ExecOutput, IoError> {
         Err(IoError::Other(Cow::Borrowed(
@@ -435,6 +449,31 @@ mod tests {
     fn test_response_has_no_body(#[case] method: &str, #[case] status: u16, #[case] expected: bool) {
         let status = ureq::http::StatusCode::from_u16(status).unwrap();
         assert_eq!(response_has_no_body(method, status), expected);
+    }
+
+    /// `PATH` lookup must skip entries a spawn would reject, so a later runnable copy is found.
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::executable_file("exec", true)]
+    #[case::symlink_to_executable("link_to_exec", true)]
+    #[case::non_executable_file("plain", false)]
+    #[case::dangling_symlink("dangling", false)]
+    #[case::directory("dir", false)]
+    #[case::missing("missing", false)]
+    fn test_is_executable(#[case] name: &str, #[case] expected: bool) {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("exec"), "").unwrap();
+        std::fs::set_permissions(root.join("exec"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(root.join("plain"), "").unwrap();
+        std::fs::set_permissions(root.join("plain"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        symlink(root.join("exec"), root.join("link_to_exec")).unwrap();
+        symlink(root.join("nowhere"), root.join("dangling")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+
+        assert_eq!(NativeIo::default().is_executable(&root.join(name)), expected);
     }
 
     #[test]

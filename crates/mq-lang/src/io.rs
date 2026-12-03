@@ -235,6 +235,14 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
     /// [`fetch`](Self::fetch)'s URL/domain policy.
     fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError>;
 
+    /// Whether `path` is a file [`execute`](Self::execute) could launch, following symlinks.
+    /// Used to search `PATH` the way process spawning does. The default accepts any existing
+    /// non-directory.
+    fn is_executable(&self, path: &Path) -> bool {
+        self.metadata(path)
+            .is_ok_and(|meta| !matches!(meta.kind, FileKind::Dir))
+    }
+
     /// Backs `print`. Defaults to the process stdout.
     fn write_stdout_line(&self, line: &str) -> Result<(), IoError> {
         process_stdout_line(line)

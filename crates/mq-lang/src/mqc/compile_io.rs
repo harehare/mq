@@ -121,4 +121,8 @@ impl Io for CompileTimeIo {
     fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError> {
         self.inner.execute(command, args, options)
     }
+
+    fn is_executable(&self, path: &Path) -> bool {
+        self.inner.is_executable(path)
+    }
 }

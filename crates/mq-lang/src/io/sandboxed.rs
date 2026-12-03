@@ -207,11 +207,7 @@ impl<Inner: Io> SandboxedIo<Inner> {
         std::env::split_paths(&search_path)
             .filter(|dir| dir.is_absolute())
             .map(|dir| dir.join(command))
-            .find(|candidate| {
-                self.inner
-                    .metadata(candidate)
-                    .is_ok_and(|meta| !matches!(meta.kind, super::FileKind::Dir))
-            })
+            .find(|candidate| self.inner.is_executable(candidate))
             .ok_or_else(|| denied_unresolved(command))
     }
 }
