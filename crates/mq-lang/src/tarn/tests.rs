@@ -1196,6 +1196,28 @@ fn add_assignment_appends_to_local_in_place_preserving_value_semantics(#[case] c
 }
 
 #[rstest]
+#[case::fold_array(
+    "def fold(xs, init, f): var acc = init | var i = 0 | while (i < len(xs)): acc = f(acc, xs[i]) | i += 1; | acc; | fold([1, 2, 3], [], fn(acc, x): acc + [x * 2];) == [2, 4, 6]"
+)]
+#[case::fold_string(r#"def fold(xs, init, f): var acc = init | var i = 0 | while (i < len(xs)): acc = f(acc, xs[i]) | i += 1; | acc; | fold(["a", "b"], "", fn(acc, x): acc + x;) == "ab""#)]
+#[case::fold_dict_field(r#"def fold(xs, init, f): var acc = init | var i = 0 | while (i < len(xs)): acc = f(acc, xs[i]) | i += 1; | acc; | fold([1, 2], {"xs": []}, fn(st, x): {"xs": st["xs"] + [x]};) == {"xs": [1, 2]}"#)]
+#[case::fold_keeps_shared_init(
+    "def fold(xs, init, f): var acc = init | var i = 0 | while (i < len(xs)): acc = f(acc, xs[i]) | i += 1; | acc; | let init = [0] | let r = fold([1, 2], init, fn(acc, x): acc + [x];) | init == [0] && r == [0, 1, 2]"
+)]
+#[case::let_alias_keeps_original("let a = [1] | let b = a + [2] | a == [1] && b == [1, 2]")]
+#[case::argument_keeps_original("let a = [1] | def f(v): v + [9]; | let b = f(a) | a == [1] && b == [1, 9]")]
+#[case::closure_keeps_captured("let a = [1] | let f = fn(x): a + [x]; | f(2) == [1, 2] && f(3) == [1, 3] && a == [1]")]
+#[case::nested_keeps_original("let a = [1] | let xs = [a] | let b = xs[0] + [2] | xs == [[1]] && b == [1, 2]")]
+#[case::scalar_element("let a = [1] | a + 2 == [1, 2] && a == [1]")]
+#[case::none_element("[1] + None == [1, None]")]
+#[case::string_number(r#""n" + 1 == "n1""#)]
+#[case::self_append("let a = [1] | a + a == [1, 1]")]
+#[case::unsupported_falls_back(r#""a" + [1] == ["a", 1]"#)]
+fn binary_add_reuses_unshared_left_side_preserving_value_semantics(#[case] code: &str) {
+    assert_eq!(run(code), RuntimeValue::from(true), "{code}");
+}
+
+#[rstest]
 #[case::array("var a = [] | def f(x): a += [x]; | f(1) | f(2) | a == [1, 2]")]
 #[case::string(r#"var s = "a" | def f(x): s += x; | f("b") | f("c") | s == "abc""#)]
 #[case::number("var n = 1 | def f(x): n += x; | f(2) | f(3) | n == 6")]
