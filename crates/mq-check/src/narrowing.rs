@@ -751,9 +751,23 @@ pub(crate) fn resolve_type_narrowings(
                 } else {
                     effective_ty
                 };
-                apply_entry(ctx, entry, &effective_ty, &[narrowing.then_branch_id], &branch_refs);
+                apply_entry(
+                    ctx,
+                    entry,
+                    &effective_ty,
+                    &[narrowing.then_branch_id],
+                    &branch_refs,
+                    &facts,
+                );
             } else if awaits_source(ctx, hir, entry) {
-                apply_entry(ctx, entry, &Type::Never, &[narrowing.then_branch_id], &branch_refs);
+                apply_entry(
+                    ctx,
+                    entry,
+                    &Type::Never,
+                    &[narrowing.then_branch_id],
+                    &branch_refs,
+                    &facts,
+                );
             }
         }
 
@@ -779,10 +793,24 @@ pub(crate) fn resolve_type_narrowings(
                         ));
                     }
                 } else {
-                    apply_entry(ctx, entry, &effective_ty, &narrowing.else_branch_ids, &branch_refs);
+                    apply_entry(
+                        ctx,
+                        entry,
+                        &effective_ty,
+                        &narrowing.else_branch_ids,
+                        &branch_refs,
+                        &facts,
+                    );
                 }
             } else if awaits_source(ctx, hir, entry) {
-                apply_entry(ctx, entry, &Type::Never, &narrowing.else_branch_ids, &branch_refs);
+                apply_entry(
+                    ctx,
+                    entry,
+                    &Type::Never,
+                    &narrowing.else_branch_ids,
+                    &branch_refs,
+                    &facts,
+                );
             }
         }
 
@@ -793,10 +821,24 @@ pub(crate) fn resolve_type_narrowings(
             }
             match compute_narrowed_type(ctx, entry) {
                 Some(effective_ty) if !effective_ty.is_never() => {
-                    apply_entry(ctx, entry, &effective_ty, &narrowing.else_branch_ids, &branch_refs);
+                    apply_entry(
+                        ctx,
+                        entry,
+                        &effective_ty,
+                        &narrowing.else_branch_ids,
+                        &branch_refs,
+                        &facts,
+                    );
                 }
                 None if awaits_source(ctx, hir, entry) => {
-                    apply_entry(ctx, entry, &Type::Never, &narrowing.else_branch_ids, &branch_refs);
+                    apply_entry(
+                        ctx,
+                        entry,
+                        &Type::Never,
+                        &narrowing.else_branch_ids,
+                        &branch_refs,
+                        &facts,
+                    );
                 }
                 _ => {}
             }
@@ -1217,8 +1259,11 @@ pub(crate) fn refresh_pending_narrowings(ctx: &mut InferenceContext) -> bool {
                     .filter(|ty| !ty.is_var())
                     .unwrap_or(previous);
                 // A base the complement leaves nothing of was given by a guard the source rules
-                // out, so the branch is unreachable. The source must not replace it.
-                let refined = refine_narrowing(&base, &narrowed).unwrap_or(Type::Never);
+                // out, so the branch is unreachable. The source must not replace it. A reassigned
+                // variable's source may be a later assignment, which says nothing about the value
+                // at the guard, so the guard's type stays.
+                let refined =
+                    refine_narrowing(&base, &narrowed).unwrap_or(if pending.reassigned { base } else { Type::Never });
                 ctx.narrow_symbol_type(ref_id, refined);
             }
         }
@@ -1255,7 +1300,7 @@ fn compose_narrowing(current: &Type, narrowed: &Type) -> Type {
 }
 
 /// Node kinds intersect. Otherwise the members of `current` that `narrowed` also allows are kept
-/// (a member keeps its own element types, so `is_array(x)` leaves `[number]` and not `[?]`). When
+/// (a member keeps its own element types, so `is_array(x)` leaves `[number]` or a tuple and not `[?]`). When
 /// either type is still a type variable, or `current` is dynamic or never, `narrowed` replaces it.
 /// `None` when no member of `current` is left.
 fn refine_narrowing(current: &Type, narrowed: &Type) -> Option<Type> {
@@ -1272,8 +1317,10 @@ fn refine_narrowing(current: &Type, narrowed: &Type) -> Option<Type> {
         return Some(narrowed.clone());
     }
     let allows = |member: &Type| {
+        // A heterogeneous array is a tuple, which `is_array` accepts like any array.
         let kind = |ty: &Type| match ty {
             Type::Record(..) => std::mem::discriminant(&Type::Dict(Box::new(Type::Never), Box::new(Type::Never))),
+            Type::Tuple(_) => std::mem::discriminant(&Type::Array(Box::new(Type::Never))),
             other => std::mem::discriminant(other),
         };
         let others = match narrowed {
@@ -1341,6 +1388,7 @@ fn apply_entry(
     narrowed_type: &Type,
     branch_ids: &[SymbolId],
     branch_refs: &BranchRefs,
+    facts: &DefFacts,
 ) {
     let wait = is_pending_complement(ctx, entry);
     let mut applied: Vec<(SymbolId, Type)> = Vec::new();
@@ -1354,6 +1402,7 @@ fn apply_entry(
             ref_ids,
             previous,
             entry: entry.clone(),
+            reassigned: facts.reassigned.contains(&entry.def_id),
         });
     }
 }

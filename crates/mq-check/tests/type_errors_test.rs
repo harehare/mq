@@ -815,6 +815,12 @@ fn test_unreachable_then_branch_reports_nothing(#[case] code: &str) {
 #[case::noop_pending_complement_keeps_an_independent_guard_reversed(
     r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (!is_none(u) && is_dict(u)): keys(u) else: 0"#
 )]
+#[case::pending_complement_keeps_a_tuple_under_an_array_guard(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (!is_none(m) && is_array(m)): len(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later(
+    r#"let s = "A" | var m = 3 | if (!is_none(m) && is_number(m)): m - 1 else: 0 | m = downcase(s)"#
+)]
 fn test_narrowing_and_set_report_nothing_for_valid_programs(#[case] code: &str) {
     let result = check_types_with_builtins(code);
     assert!(result.is_empty(), "valid program must not report: {:?}", result);
@@ -966,6 +972,18 @@ fn test_strict_array_heterogeneous_is_an_error() {
     r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (!is_none(u)): keys(u) else: 0"#
 )]
 #[case::branch_of_a_variable_assigned_later(r#"var x = "a" | if (is_string(x)): x - 1 else: 0 | x = 2"#)]
+#[case::pending_complement_keeps_a_tuple_under_an_array_guard(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (!is_none(m) && is_array(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_keeps_a_tuple_under_an_array_guard_reversed(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (is_array(m) && !is_none(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later(
+    r#"let s = "A" | var m = 3 | if (!is_none(m) && is_number(m)): keys(m) else: 0 | m = downcase(s)"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later_reversed(
+    r#"let s = "A" | var m = 3 | if (is_number(m) && !is_none(m)): keys(m) else: 0 | m = downcase(s)"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),

@@ -240,6 +240,8 @@ pub struct PendingNarrowing {
     pub previous: Vec<Type>,
     /// The narrowing to retry
     pub entry: NarrowingEntry,
+    /// Whether the variable is assigned to, so its type may come from after the guard
+    pub reassigned: bool,
 }
 
 /// Collected type narrowing information for an if/elif expression.
