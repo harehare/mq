@@ -82,6 +82,16 @@ pub(crate) fn last_line(position: &Position, node: Option<&Node>) -> u32 {
     }
 }
 
+fn same_paragraph(nodes: &[Node]) -> bool {
+    nodes.iter().all(Node::is_paragraph_text)
+        && nodes
+            .windows(2)
+            .all(|pair| match (pair[0].position(), pair[1].position()) {
+                (Some(prev), Some(next)) => prev.end == next.start,
+                _ => false,
+            })
+}
+
 /// The number of line endings before `node`, from the lines between it and the node written before.
 /// A node that starts at or before the previous one, such as a repeated or reordered query result,
 /// has no gap in the source, so it is written as a block of its own.
@@ -294,7 +304,7 @@ impl Markdown {
                 pre_position = None;
                 previous_rendered = previous;
                 soft_break = if matches!(node, Node::Text(crate::Text { value, .. }) if value == "\n") {
-                    Some(i)
+                    prev_index.filter(|&j| same_paragraph(&nodes[j..=i])).map(|_| i)
                 } else {
                     pending_break
                 };
@@ -955,6 +965,10 @@ mod tests {
     #[case::before_a_paragraph("*Keep*\n[Remove](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
     #[case::inside_a_paragraph("*Keep*\n[Remove](https://example.com) next\n", "*Keep*\n next\n")]
     #[case::multiline_inside_a_paragraph("*Keep*\n[Remove\nme](https://example.com) next\n", "*Keep*\n next\n")]
+    #[case::all_of_a_paragraph_after_a_quote(
+        "> Keep\n\n[First](https://example.com)\n[Second\nlink](https://example.com) Next\n",
+        "> Keep\n\n Next\n"
+    )]
     #[case::multiline_before_a_paragraph("*Keep*\n[Remove\nme](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
     #[case::before_an_html_block(
         "*Keep*\n[Remove](https://example.com)\n<div>\nx\n</div>\n",
