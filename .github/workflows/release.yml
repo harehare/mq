@@ -70,7 +70,7 @@ jobs:
         run: |
           src="$RUNNER_TEMP/sbom-src"
           mkdir -p "$src"
-          git archive HEAD | tar -x -C "$src"
+          git archive HEAD Cargo.toml Cargo.lock crates | tar -x -C "$src"
           perl -0pi -e 's/^members = \[.*?^\]/members = ["crates\/mq-run"]/ms' "$src/Cargo.toml"
           grep -q '^members = \["crates/mq-run"\]$' "$src/Cargo.toml"
           cargo cyclonedx --manifest-path "$src/crates/mq-run/Cargo.toml" --target ${{ matrix.target }} --format json --spec-version 1.5 --override-filename mq-${{ matrix.asset_name }}

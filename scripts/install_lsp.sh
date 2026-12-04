@@ -258,8 +258,7 @@ install_mq_lsp() {
     fi
 
     # Verify checksum
-    # Checksum format: mq-<target>/mq-lsp-<target>
-    local release_binary_name="mq-${target}/mq-lsp-${target}${ext}"
+    local release_binary_name="mq-lsp-${target}${ext}"
     if [[ -n "$checksums_file" && -f "$checksums_file" ]]; then
         if ! verify_checksum "$temp_file" "$checksums_file" "$release_binary_name"; then
             rm -f "$checksums_file"
