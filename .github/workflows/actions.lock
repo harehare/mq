@@ -18,7 +18,7 @@ workflows:
         - 'actions-rust-lang/setup-rust-toolchain@v2.0.1'
         - 'actions/checkout@v7.0.1'
         - 'codecov/codecov-action@v7.1.1'
-        - 'embarkstudios/cargo-deny-action@v2.1.4'
+        - 'embarkstudios/cargo-deny-action@v2.1.5'
         - 'extractions/setup-just@v4.0.0'
         - 'harehare/setup-mq@v1.1.7'
         - 'swatinem/rust-cache@v2.9.3'
@@ -228,9 +228,9 @@ dependencies:
         commit: 'sha1-f87e5991a6d7451dcb8d9637bfbc97413f497069'
         owner_id: 5429470
         repo_id: 288485773
-    'embarkstudios/cargo-deny-action@v2.1.4':
-        ref: 'v2.1.4'
-        commit: 'sha1-81891abc19297b21343b15ef67dc61e4aea74fda'
+    'embarkstudios/cargo-deny-action@v2.1.5':
+        ref: 'v2.1.5'
+        commit: 'sha1-bb119f768ea239e765aeaef5769558d4f21213aa'
         owner_id: 44887257
         repo_id: 228054692
     'extractions/setup-crate@0551596312d4008a6dfbc4d3c38fa20eaef46d2d':
