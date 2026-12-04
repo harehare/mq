@@ -3544,6 +3544,16 @@ fn test_section_flag_on_update_keeps_the_source_outside_the_section() {
     r#"if (is_h1()): first(to_markdown("Replacement")) else: self"#,
     "> Outside\n\nReplacement\n\nRun.\n"
 )]
+#[case::heading_after_a_quote(
+    "> Outside\n# Install\n\n> Inside\n# Next\n",
+    r#".h1 | update("Setup")"#,
+    "> Outside\n# Setup\n\n> Inside\n# Next\n"
+)]
+#[case::heading_after_a_footnote(
+    "[^1]: Outside\n# Install\n\n[^2]: Inside\n# Next\n",
+    r#".h1 | update("Setup")"#,
+    "[^1]: Outside\n# Setup\n\n[^2]: Inside\n# Next\n"
+)]
 fn test_section_flag_on_update_splices_at_block_boundaries(
     #[case] doc: &str,
     #[case] query: &str,

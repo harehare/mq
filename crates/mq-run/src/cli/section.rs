@@ -288,7 +288,9 @@ pub(super) fn boundary_breaks(
         _ => None,
     };
     let breaks = |gap: &str, previous: Option<&mq_markdown::Node>, next: Option<&mq_markdown::Node>, text: &str| {
-        let Some(next) = next.filter(|_| previous.is_some()) else {
+        // An ATX heading ends any block before it, so the source's own line endings suffice.
+        let Some(next) = next.filter(|next| previous.is_some() && !matches!(next, mq_markdown::Node::Heading(_)))
+        else {
             return 0;
         };
         let count = gap.matches('\n').count() as u32;
