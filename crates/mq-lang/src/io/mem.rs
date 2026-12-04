@@ -1,4 +1,4 @@
-use super::{FileKind, FileMetadata, Io, IoError, IoReader};
+use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -332,13 +332,18 @@ impl Io for MemIo {
         }
     }
 
-    fn execute(&self, command: &str, args: &[String]) -> Result<String, IoError> {
+    fn execute(&self, command: &str, args: &[String], _options: &ExecOptions) -> Result<ExecOutput, IoError> {
         let key = command_key(command, args);
         self.command_responses
             .lock()
             .unwrap()
             .get(&key)
-            .cloned()
+            .map(|stdout| ExecOutput {
+                status: Some(0),
+                status_text: "exit status: 0".to_string(),
+                stdout: stdout.clone(),
+                stderr: String::new(),
+            })
             .ok_or_else(|| IoError::NotFound(Cow::Owned(format!("command `{key}`"))))
     }
 }
@@ -419,9 +424,14 @@ mod tests {
     #[test]
     fn test_execute_returns_seeded_response_and_not_found_otherwise() {
         let io = MemIo::default().with_command_response("git", &["status".to_string()], "clean");
-        assert_eq!(io.execute("git", &["status".to_string()]).unwrap(), "clean");
+        assert_eq!(
+            io.execute("git", &["status".to_string()], &ExecOptions::default())
+                .unwrap()
+                .stdout,
+            "clean"
+        );
         assert!(matches!(
-            io.execute("git", &["log".to_string()]),
+            io.execute("git", &["log".to_string()], &ExecOptions::default()),
             Err(IoError::NotFound(_))
         ));
     }

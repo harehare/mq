@@ -67,6 +67,28 @@ pub struct HttpRequestSpec {
     pub headers: Vec<(String, String)>,
 }
 
+/// Options for [`Io::execute`].
+#[derive(Debug, Clone, Default)]
+pub struct ExecOptions {
+    /// Working directory of the child process. Defaults to the current one.
+    pub cwd: Option<String>,
+    /// Text written to the child's stdin. Without it stdin is closed.
+    pub stdin: Option<String>,
+    /// Kills the child and fails once this much time has passed.
+    pub timeout: Option<std::time::Duration>,
+}
+
+/// Captured result of [`Io::execute`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExecOutput {
+    /// Exit code, or `None` when the process was terminated by a signal.
+    pub status: Option<i32>,
+    /// Platform description of the exit status, e.g. `exit status: 1`.
+    pub status_text: String,
+    pub stdout: String,
+    pub stderr: String,
+}
+
 /// Kind of filesystem entry reported by [`Io::metadata`]. Reflects the entry itself
 /// (via a symlink-unaware stat), not what a symlink points to; a symlink is always
 /// reported as `Symlink`, never followed to its target's kind.
@@ -207,11 +229,20 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
     fn current_dir(&self) -> Option<PathBuf>;
 
     /// Runs `command` with `args` as a child process, never through a shell, so shell
-    /// metacharacters in `args` are never interpreted, and returns its captured stdout as a
-    /// string. A non-zero exit status is reported as an error that includes the process's
-    /// stderr. Callers are responsible for policy (which commands are permitted) before calling
-    /// this, same as [`fetch`](Self::fetch)'s URL/domain policy.
-    fn execute(&self, command: &str, args: &[String]) -> Result<String, IoError>;
+    /// metacharacters in `args` are never interpreted, and returns its captured output. A
+    /// non-zero exit status is not an error: it is reported in [`ExecOutput::status`]. Failing to
+    /// start the process or exceeding [`ExecOptions::timeout`] is an error. Callers are
+    /// responsible for policy (which commands are permitted) before calling this, same as
+    /// [`fetch`](Self::fetch)'s URL/domain policy.
+    fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError>;
+
+    /// Whether `path` is a file [`execute`](Self::execute) could launch, following symlinks.
+    /// Used to search `PATH` the way process spawning does. The default accepts any existing
+    /// non-directory.
+    fn is_executable(&self, path: &Path) -> bool {
+        self.metadata(path)
+            .is_ok_and(|meta| !matches!(meta.kind, FileKind::Dir))
+    }
 
     /// Backs `print`. Defaults to the process stdout.
     fn write_stdout_line(&self, line: &str) -> Result<(), IoError> {

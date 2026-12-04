@@ -51,6 +51,16 @@ $ git log -2 | mq -I raw 'import "cmd" | cmd::git_log_parse | map(fn(c): "- " + 
 $ mq -I null --allow-run=df -F json 'import "cmd" | cmd::run("df", ["-k"]) | filter(fn(r): r["mounted_on"] == "/";)'
 ```
 
+### Exit code, stdin, timeout and working directory
+
+`system` takes an options dict as a third argument: `cwd`, `stdin`, `timeout` (seconds) and `check`. By default a non-zero exit is a runtime error. With `check: false` it returns `{status, stdout, stderr}` instead, so the script can branch on the exit code:
+
+```bash
+$ mq -I null --allow-run=git 'let r = system("git", ["diff", "--quiet"], {check: false, cwd: "/path/to/repo", timeout: 10}) | if (r["status"] == 0): "clean" else: "dirty"'
+```
+
+A timeout kills the child and is always a runtime error. `status` is `none` when the process was ended by a signal.
+
 ## Detect the command automatically
 
 `cmd::parse_auto` recognizes the command from the output text (header line or line shape), so you do not have to name the parser:

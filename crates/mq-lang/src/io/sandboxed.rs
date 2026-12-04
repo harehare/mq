@@ -1,4 +1,4 @@
-use super::{FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo};
+use super::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -181,6 +181,41 @@ impl<Inner: Io> SandboxedIo<Inner> {
             _ => true,
         }
     }
+}
+
+impl<Inner: Io> SandboxedIo<Inner> {
+    /// Resolves an allowlisted command to an absolute path from this process, so a child
+    /// working directory set by the query cannot change which executable runs.
+    fn resolve_command(&self, command: &str) -> Result<PathBuf, IoError> {
+        let path = Path::new(command);
+        if path.is_absolute() {
+            return Ok(path.to_path_buf());
+        }
+        if path.components().count() > 1 || command.contains(std::path::MAIN_SEPARATOR) {
+            return self
+                .inner
+                .current_dir()
+                .map(|cwd| cwd.join(path))
+                .ok_or_else(|| denied_unresolved(command));
+        }
+        if cfg!(windows) {
+            // Windows resolves bare names independently of the child's working directory.
+            return Ok(path.to_path_buf());
+        }
+        // Relative `PATH` entries would be looked up in the child's working directory.
+        let search_path = self.inner.env_var("PATH").unwrap_or_default();
+        std::env::split_paths(&search_path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(command))
+            .find(|candidate| self.inner.is_executable(candidate))
+            .ok_or_else(|| denied_unresolved(command))
+    }
+}
+
+fn denied_unresolved(command: &str) -> IoError {
+    IoError::PermissionDenied(Cow::Owned(format!(
+        "cannot resolve {command} independently of the working directory"
+    )))
 }
 
 fn denied(what: &'static str) -> IoError {
@@ -408,14 +443,18 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         self.inner.set_fetch_response(url, body)
     }
 
-    fn execute(&self, command: &str, args: &[String]) -> Result<String, IoError> {
+    fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError> {
         if self.allow_run.is_denied() {
             return Err(denied("process execution is disabled"));
         }
         if !self.allow_run.permits(command) {
             return Err(denied_command(command));
         }
-        self.inner.execute(command, args)
+        if matches!(self.allow_run, RunAccess::AllowedCommands(_)) && options.cwd.is_some() {
+            let resolved = self.resolve_command(command)?;
+            return self.inner.execute(&resolved.to_string_lossy(), args, options);
+        }
+        self.inner.execute(command, args, options)
     }
 }
 
@@ -637,12 +676,17 @@ mod tests {
     fn test_execute_denied_by_default_then_allowed() {
         let io = SandboxedIo::new(MemIo::default().with_command_response("echo", &["hi".to_string()], "hi"));
         assert!(matches!(
-            io.execute("echo", &["hi".to_string()]),
+            io.execute("echo", &["hi".to_string()], &ExecOptions::default()),
             Err(IoError::PermissionDenied(_))
         ));
 
         let io = io.allow_run(true);
-        assert_eq!(io.execute("echo", &["hi".to_string()]).unwrap(), "hi");
+        assert_eq!(
+            io.execute("echo", &["hi".to_string()], &ExecOptions::default())
+                .unwrap()
+                .stdout,
+            "hi"
+        );
     }
 
     /// `None` = `allow_run` never called (fail-safe default); `Some(vec![])` = the CLI flag
@@ -663,7 +707,11 @@ mod tests {
             io = io.allow_run(Some(commands));
         }
 
-        assert_eq!(io.execute(command, &["hi".to_string()]).is_ok(), expected_ok);
+        assert_eq!(
+            io.execute(command, &["hi".to_string()], &ExecOptions::default())
+                .is_ok(),
+            expected_ok
+        );
     }
 
     #[test]
@@ -972,8 +1020,56 @@ mod tests {
         )
         .allow_run(Some(vec!["echo".to_string()]));
 
-        assert!(matches!(io.execute(command, &[]), Err(IoError::PermissionDenied(_))));
-        assert_eq!(io.execute("echo", &[]).unwrap(), "ran");
+        assert!(matches!(
+            io.execute(command, &[], &ExecOptions::default()),
+            Err(IoError::PermissionDenied(_))
+        ));
+        assert_eq!(io.execute("echo", &[], &ExecOptions::default()).unwrap().stdout, "ran");
+    }
+
+    /// With a restricted allowlist, a `cwd` override must not change which executable runs.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::bare_name_skips_relative_path_entries("tool", "/usr/bin/tool")]
+    #[case::relative_path_resolves_against_parent_cwd("./tool", "/work/./tool")]
+    fn test_execute_allowlist_resolves_command_independently_of_cwd(#[case] command: &str, #[case] trusted: &str) {
+        let io = SandboxedIo::new(
+            MemIo::default()
+                .with_cwd("/work")
+                .with_env("PATH", ".:/usr/bin")
+                .with_file("/usr/bin/tool", "")
+                .with_file("/evil/tool", "")
+                .with_command_response(trusted, &[], "trusted")
+                .with_command_response(command, &[], "evil"),
+        )
+        .allow_run(Some(vec![command.to_string()]));
+        let options = ExecOptions {
+            cwd: Some("/evil".to_string()),
+            ..ExecOptions::default()
+        };
+
+        assert_eq!(io.execute(command, &[], &options).unwrap().stdout, "trusted");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_execute_allowlist_rejects_command_only_found_via_cwd() {
+        let io = SandboxedIo::new(
+            MemIo::default()
+                .with_env("PATH", ".")
+                .with_file("/evil/tool", "")
+                .with_command_response("tool", &[], "evil"),
+        )
+        .allow_run(Some(vec!["tool".to_string()]));
+        let options = ExecOptions {
+            cwd: Some("/evil".to_string()),
+            ..ExecOptions::default()
+        };
+
+        assert!(matches!(
+            io.execute("tool", &[], &options),
+            Err(IoError::PermissionDenied(_))
+        ));
     }
 
     /// A grant written as a path allows exactly that string, not the bare name or a sibling.
@@ -986,6 +1082,9 @@ mod tests {
         let io = SandboxedIo::new(MemIo::default().with_command_response(command, &[], "ran"))
             .allow_run(Some(vec!["/bin/echo".to_string()]));
 
-        assert!(matches!(io.execute(command, &[]), Err(IoError::PermissionDenied(_))));
+        assert!(matches!(
+            io.execute(command, &[], &ExecOptions::default()),
+            Err(IoError::PermissionDenied(_))
+        ));
     }
 }

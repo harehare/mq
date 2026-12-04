@@ -5813,27 +5813,101 @@ fn runtime_args_to_strings(command: &str, arr: &[RuntimeValue]) -> Result<Vec<St
         .collect()
 }
 
+/// Parsed third argument of `system`.
 #[cfg(feature = "process-io")]
-#[mq_macros::mq_fn(name = "system", params = Range(1, 2))]
+struct SystemOptions {
+    exec: crate::io::ExecOptions,
+    check: bool,
+}
+
+#[cfg(feature = "process-io")]
+fn parse_system_options(command: &str, dict: &DictMap) -> Result<SystemOptions, Error> {
+    let err = |msg: String| Error::Runtime(format!("system: `{command}` {msg}"));
+    let mut options = SystemOptions {
+        exec: crate::io::ExecOptions::default(),
+        check: true,
+    };
+    for (key, value) in dict.iter() {
+        let name = key.to_string();
+        match (name.as_str(), value) {
+            ("cwd", RuntimeValue::String(s)) => options.exec.cwd = Some(s.to_string()),
+            ("stdin", RuntimeValue::String(s)) => options.exec.stdin = Some(s.to_string()),
+            ("timeout", RuntimeValue::Number(n)) => {
+                let secs = n.value();
+                options.exec.timeout = Some(std::time::Duration::try_from_secs_f64(secs).map_err(|_| {
+                    err(format!(
+                        "option `timeout` must be a non-negative number of seconds, got {secs}"
+                    ))
+                })?);
+            }
+            ("check", RuntimeValue::Boolean(b)) => options.check = *b,
+            ("cwd" | "stdin", other) => return Err(err(format!("option `{key}` must be a string, got {other}"))),
+            ("timeout", other) => return Err(err(format!("option `timeout` must be a number, got {other}"))),
+            ("check", other) => return Err(err(format!("option `check` must be a boolean, got {other}"))),
+            _ => {
+                return Err(err(format!(
+                    "unknown option `{key}` (expected cwd, stdin, timeout or check)"
+                )));
+            }
+        }
+    }
+    Ok(options)
+}
+
+#[cfg(feature = "process-io")]
+fn run_system(command: &str, args: &[String], options: SystemOptions, hint: &str) -> Result<RuntimeValue, Error> {
+    let output = io_context::current()
+        .execute(command, args, &options.exec)
+        .map_err(|e| Error::Runtime(format!("Failed to execute {command}: {e}{hint}")))?;
+
+    if !options.check {
+        let mut map = DictMap::default();
+        map.insert(
+            Ident::new("status"),
+            output
+                .status
+                .map_or(RuntimeValue::NONE, |code| RuntimeValue::Number(code.into())),
+        );
+        map.insert(Ident::new("stdout"), RuntimeValue::String(Shared::new(output.stdout)));
+        map.insert(Ident::new("stderr"), RuntimeValue::String(Shared::new(output.stderr)));
+        return Ok(RuntimeValue::Dict(Shared::new(map)));
+    }
+    if output.status != Some(0) {
+        return Err(Error::Runtime(format!(
+            "Failed to execute {command}: `{command}` exited with {}: {}{hint}",
+            output.status_text,
+            output.stderr.trim()
+        )));
+    }
+    Ok(RuntimeValue::String(Shared::new(output.stdout)))
+}
+
+#[cfg(feature = "process-io")]
+#[mq_macros::mq_fn(name = "system", params = Range(1, 3))]
 fn system_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    let defaults = || SystemOptions {
+        exec: crate::io::ExecOptions::default(),
+        check: true,
+    };
     match args.as_mut_slice() {
-        [RuntimeValue::String(command)] => io_context::current()
-            .execute(command, &[])
-            .map(|s| RuntimeValue::String(s.into()))
-            .map_err(|e| {
-                let hint = if command.contains(char::is_whitespace) {
-                    "; pass arguments as an array: system(\"echo\", [\"hi\"])"
-                } else {
-                    ""
-                };
-                Error::Runtime(format!("Failed to execute {}: {}{}", command, e, hint))
-            }),
+        [RuntimeValue::String(command)] => {
+            let hint = if command.contains(char::is_whitespace) {
+                "; pass arguments as an array: system(\"echo\", [\"hi\"])"
+            } else {
+                ""
+            };
+            run_system(command, &[], defaults(), hint)
+        }
         [RuntimeValue::String(command), RuntimeValue::Array(arr)] => {
-            let cmd_args = runtime_args_to_strings(command, arr)?;
-            io_context::current()
-                .execute(command, &cmd_args)
-                .map(|s| RuntimeValue::String(s.into()))
-                .map_err(|e| Error::Runtime(format!("Failed to execute {}: {}", command, e)))
+            run_system(command, &runtime_args_to_strings(command, arr)?, defaults(), "")
+        }
+        [
+            RuntimeValue::String(command),
+            RuntimeValue::Array(arr),
+            RuntimeValue::Dict(dict),
+        ] => {
+            let options = parse_system_options(command, dict)?;
+            run_system(command, &runtime_args_to_strings(command, arr)?, options, "")
         }
         args => Err(Error::InvalidTypes(
             ident.to_string(),

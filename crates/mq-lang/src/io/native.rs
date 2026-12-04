@@ -1,6 +1,6 @@
 #[cfg(feature = "http")]
 use super::HttpRequestSpec;
-use super::{FileKind, FileMetadata, Io, IoError, IoReader};
+use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -323,25 +323,112 @@ impl Io for NativeIo {
     }
 
     #[cfg(feature = "process-io")]
-    fn execute(&self, command: &str, args: &[String]) -> Result<String, IoError> {
-        let output = std::process::Command::new(command)
-            .args(args)
-            .output()
-            .map_err(|e| IoError::Other(Cow::Owned(format!("failed to execute `{command}`: {e}"))))?;
+    fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError> {
+        use std::io::{Read, Write};
+        use std::process::Stdio;
+        use std::time::Instant;
 
-        if !output.status.success() {
-            return Err(IoError::Other(Cow::Owned(format!(
-                "`{command}` exited with {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))));
+        let failed = |e: std::io::Error| IoError::Other(Cow::Owned(format!("failed to execute `{command}`: {e}")));
+
+        let mut cmd = std::process::Command::new(command);
+        cmd.args(args)
+            .stdin(if options.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(cwd) = &options.cwd {
+            cmd.current_dir(cwd);
         }
+        let mut child = cmd.spawn().map_err(failed)?;
 
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        // Drain the pipes on their own threads so a full pipe cannot block the child.
+        let stdin_thread = child.stdin.take().zip(options.stdin.clone()).map(|(mut pipe, text)| {
+            std::thread::spawn(move || {
+                // A child that exits without reading its stdin closes the pipe; that is not an error.
+                let _ = pipe.write_all(text.as_bytes());
+            })
+        });
+        fn read_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut buf);
+                }
+                String::from_utf8_lossy(&buf).into_owned()
+            })
+        }
+        let stdout_thread = read_pipe(child.stdout.take());
+        let stderr_thread = read_pipe(child.stderr.take());
+
+        let deadline = options.timeout.map(|timeout| Instant::now() + timeout);
+        let timed_out = || {
+            IoError::Other(Cow::Owned(format!(
+                "`{command}` timed out after {}s",
+                options.timeout.unwrap_or_default().as_secs_f64()
+            )))
+        };
+        let poll = || std::thread::sleep(std::time::Duration::from_millis(5));
+
+        let status = match deadline {
+            None => child.wait().map_err(failed)?,
+            Some(deadline) => loop {
+                if let Some(status) = child.try_wait().map_err(failed)? {
+                    break status;
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(timed_out());
+                }
+                poll();
+            },
+        };
+
+        // A background process started by the child can keep the pipes open after it exits.
+        // Wait for the input to be fully written and the output fully read, within the deadline.
+        if let Some(deadline) = deadline {
+            let pending = || {
+                !stdout_thread.is_finished()
+                    || !stderr_thread.is_finished()
+                    || stdin_thread.as_ref().is_some_and(|t| !t.is_finished())
+            };
+            while pending() {
+                if Instant::now() >= deadline {
+                    return Err(timed_out());
+                }
+                poll();
+            }
+        }
+        if let Some(thread) = stdin_thread {
+            let _ = thread.join();
+        }
+        Ok(ExecOutput {
+            status: status.code(),
+            status_text: status.to_string(),
+            stdout: stdout_thread.join().unwrap_or_default(),
+            stderr: stderr_thread.join().unwrap_or_default(),
+        })
+    }
+
+    fn is_executable(&self, path: &Path) -> bool {
+        // `metadata` follows symlinks, so a dangling symlink is rejected.
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        meta.is_file()
     }
 
     #[cfg(not(feature = "process-io"))]
-    fn execute(&self, _command: &str, _args: &[String]) -> Result<String, IoError> {
+    fn execute(&self, _command: &str, _args: &[String], _options: &ExecOptions) -> Result<ExecOutput, IoError> {
         Err(IoError::Other(Cow::Borrowed(
             "process execution is not compiled into this build",
         )))
@@ -362,6 +449,31 @@ mod tests {
     fn test_response_has_no_body(#[case] method: &str, #[case] status: u16, #[case] expected: bool) {
         let status = ureq::http::StatusCode::from_u16(status).unwrap();
         assert_eq!(response_has_no_body(method, status), expected);
+    }
+
+    /// `PATH` lookup must skip entries a spawn would reject, so a later runnable copy is found.
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::executable_file("exec", true)]
+    #[case::symlink_to_executable("link_to_exec", true)]
+    #[case::non_executable_file("plain", false)]
+    #[case::dangling_symlink("dangling", false)]
+    #[case::directory("dir", false)]
+    #[case::missing("missing", false)]
+    fn test_is_executable(#[case] name: &str, #[case] expected: bool) {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("exec"), "").unwrap();
+        std::fs::set_permissions(root.join("exec"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(root.join("plain"), "").unwrap();
+        std::fs::set_permissions(root.join("plain"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        symlink(root.join("exec"), root.join("link_to_exec")).unwrap();
+        symlink(root.join("nowhere"), root.join("dangling")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+
+        assert_eq!(NativeIo::default().is_executable(&root.join(name)), expected);
     }
 
     #[test]
@@ -518,42 +630,128 @@ mod tests {
         assert!(matches!(io.fetch("http://example.com"), Err(IoError::Other(_))));
     }
 
-    #[cfg(all(feature = "process-io", not(windows)))]
-    #[test]
-    fn test_execute_captures_stdout() {
-        let io = NativeIo::default();
-        let output = io.execute("echo", &["hello".to_string()]).unwrap();
-        assert_eq!(output.trim(), "hello");
+    #[cfg(all(feature = "process-io", unix))]
+    fn sh(io: &NativeIo, script: &str, options: &ExecOptions) -> Result<ExecOutput, IoError> {
+        io.execute("sh", &["-c".to_string(), script.to_string()], options)
     }
 
-    #[cfg(all(feature = "process-io", windows))]
+    #[cfg(all(feature = "process-io", unix))]
     #[test]
-    fn test_execute_captures_stdout() {
-        let io = NativeIo::default();
-        let output = io
-            .execute("cmd", &["/C".to_string(), "echo hello".to_string()])
-            .unwrap();
-        assert_eq!(output.trim(), "hello");
+    fn test_execute_reports_exit_status_and_both_streams() {
+        let out = sh(
+            &NativeIo::default(),
+            "echo out; echo err >&2; exit 3",
+            &ExecOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            ExecOutput {
+                status: Some(3),
+                status_text: "exit status: 3".to_string(),
+                stdout: "out\n".to_string(),
+                stderr: "err\n".to_string(),
+            }
+        );
     }
 
-    #[cfg(all(feature = "process-io", not(windows)))]
+    #[cfg(all(feature = "process-io", unix))]
     #[test]
-    fn test_execute_reports_non_zero_exit_status() {
-        let io = NativeIo::default();
-        assert!(matches!(
-            io.execute("sh", &["-c".to_string(), "exit 1".to_string()]),
-            Err(IoError::Other(_))
-        ));
+    fn test_execute_status_is_none_when_killed_by_signal() {
+        let out = sh(&NativeIo::default(), "kill -9 $$", &ExecOptions::default()).unwrap();
+        assert_eq!(out.status, None);
     }
 
-    #[cfg(all(feature = "process-io", windows))]
+    #[cfg(all(feature = "process-io", unix))]
     #[test]
-    fn test_execute_reports_non_zero_exit_status() {
-        let io = NativeIo::default();
-        assert!(matches!(
-            io.execute("cmd", &["/C".to_string(), "exit 1".to_string()]),
-            Err(IoError::Other(_))
-        ));
+    fn test_execute_passes_stdin_and_cwd() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let options = ExecOptions {
+            cwd: Some(dir.to_string_lossy().into_owned()),
+            stdin: Some("piped".to_string()),
+            ..Default::default()
+        };
+        let out = sh(&NativeIo::default(), "cat; pwd", &options).unwrap();
+        assert_eq!(out.stdout, format!("piped{}\n", dir.display()));
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_closes_stdin_without_input() {
+        let out = sh(&NativeIo::default(), "cat", &ExecOptions::default()).unwrap();
+        assert_eq!(out.stdout, "");
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_large_stdin_and_stdout_do_not_deadlock() {
+        let input = "x".repeat(1 << 20);
+        let options = ExecOptions {
+            stdin: Some(input.clone()),
+            ..Default::default()
+        };
+        let out = sh(&NativeIo::default(), "cat", &options).unwrap();
+        assert_eq!(out.stdout.len(), input.len());
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_timeout_kills_the_child() {
+        let options = ExecOptions {
+            timeout: Some(std::time::Duration::from_millis(100)),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let err = sh(&NativeIo::default(), "sleep 30", &options).unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_waits_for_stdin_held_by_a_background_process() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let count = dir.path().join("count");
+        let input = "x".repeat(1 << 20);
+        let options = ExecOptions {
+            stdin: Some(input.clone()),
+            ..Default::default()
+        };
+        let script = format!(
+            "exec 3<&0; (sleep 0.2; wc -c <&3 > '{}') >/dev/null 2>&1 &",
+            count.display()
+        );
+        let out = sh(&NativeIo::default(), &script, &options).unwrap();
+        assert_eq!(out.status, Some(0));
+
+        let started = std::time::Instant::now();
+        let written = loop {
+            let text = std::fs::read_to_string(&count).unwrap_or_default();
+            if text.ends_with('\n') || started.elapsed() > std::time::Duration::from_secs(10) {
+                break text;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(written.trim(), input.len().to_string());
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest::rstest]
+    #[case::stdin("exec 3<&0; sleep 5 >/dev/null 2>&1 &", Some("x".repeat(1 << 20)))]
+    #[case::stdout("sleep 5 &", None)]
+    fn test_execute_timeout_covers_pipes_held_by_a_background_process(
+        #[case] script: &str,
+        #[case] stdin: Option<String>,
+    ) {
+        let options = ExecOptions {
+            stdin,
+            timeout: Some(std::time::Duration::from_millis(200)),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let err = sh(&NativeIo::default(), script, &options).unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
     }
 
     #[cfg(feature = "process-io")]
@@ -561,7 +759,7 @@ mod tests {
     fn test_execute_reports_missing_command() {
         let io = NativeIo::default();
         assert!(matches!(
-            io.execute("mq-this-command-should-not-exist", &[]),
+            io.execute("mq-this-command-should-not-exist", &[], &ExecOptions::default()),
             Err(IoError::Other(_))
         ));
     }
