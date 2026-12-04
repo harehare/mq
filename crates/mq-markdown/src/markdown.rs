@@ -932,8 +932,18 @@ mod tests {
     #[case::html_after_a_list("- a\n<!-- c -->\n")]
     #[case::links_on_their_own_lines("[a](u)\n[b](v)\n")]
     #[case::inline_html_on_the_next_line("a\n<b>x</b>\n")]
+    #[case::indented_comment_in_a_tight_list("- a\n   <!-- note -->\n- b\n")]
+    #[case::block_tag_split_after_its_name("a\n<div\nclass=\"x\">\nb\n</div>\n")]
     fn test_adjacent_lines_stay_together(#[case] input: &str) {
         assert_eq!(Markdown::from_markdown_str(input).unwrap().to_string(), input);
+    }
+
+    #[test]
+    fn test_indented_comment_keeps_a_list_tight() {
+        let html = Markdown::from_markdown_str("- a\n   <!-- note -->\n- b\n")
+            .unwrap()
+            .to_html();
+        assert!(!html.contains("<p>"), "{html}");
     }
 
     #[test]

@@ -848,7 +848,7 @@ pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, r
     // A footnote ends where the next line starts, so a block after it needs a blank line.
     let footnote = matches!(previous, Some(Node::Footnote(_))) && !matches!(node, Node::Footnote(_));
     let opens_text = |node: &Node| match node {
-        Node::Html(Html { value, .. }) => matches!(html_flow::start(value), None | Some(HtmlKind::Complete)),
+        Node::Html(Html { value, .. }) => matches!(html_block_kind(value), None | Some(HtmlKind::Complete)),
         node => node.is_paragraph_text(),
     };
     let holds_text = |node: &Node| match node {
@@ -856,7 +856,7 @@ pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, r
         Node::Text(Text { value, .. }) => !value.ends_with('\n'),
         Node::Html(Html { value, .. }) => {
             matches!(
-                html_flow::start(value),
+                html_block_kind(value),
                 None | Some(HtmlKind::Basic | HtmlKind::Complete)
             )
         }
@@ -864,6 +864,14 @@ pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, r
     };
     let joined = count == 1 && opens_text(node) && previous.is_some_and(holds_text);
     if lazy || setext || footnote || joined { 2 } else { count }
+}
+
+/// Classifies stored HTML as the parser does: by its first line, without the up to three spaces of
+/// indentation a block may keep.
+fn html_block_kind(value: &str) -> Option<HtmlKind> {
+    let line = value.lines().next().unwrap_or_default();
+    let indent = line.bytes().take(3).take_while(|b| *b == b' ').count();
+    html_flow::start(&line[indent..])
 }
 
 /// Writes an item, or the rest of one that follows the items nested in it, inside a container.
