@@ -6,7 +6,7 @@ use crate::html_to_markdown::ConversionOptions;
 use crate::node::ListStyle;
 use crate::node::{
     Code, ColorTheme, Node, Position, RenderOptions, TableAlign, TableCell, indent_lines, list_own_prefix_width,
-    reindent_all_lines, render_before, render_cell_values, render_values_block, separated_from,
+    opens_text, reindent_all_lines, render_before, render_cell_values, render_values_block, separated_from,
 };
 #[cfg(any(feature = "json", feature = "html-to-markdown"))]
 use miette::miette;
@@ -310,10 +310,14 @@ impl Markdown {
                     line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first)
                 };
 
-                // A node on the line a skipped line ending leads to continues the paragraph.
-                let line_ending = pending_break
-                    .map(|j| &nodes[j])
-                    .filter(|line_ending| line_ending.position().is_some_and(|p| p.end.line == pos.start.line));
+                // A node on the line a skipped line ending leads to continues the paragraph. So does
+                // paragraph text one line further down, left there by a dropped multiline inline node:
+                // a new paragraph would need a blank line in between.
+                let line_ending = pending_break.map(|j| &nodes[j]).filter(|line_ending| {
+                    line_ending.position().is_some_and(|p| {
+                        p.end.line == pos.start.line || (p.end.line + 1 == pos.start.line && opens_text(node))
+                    })
+                });
                 new_line_count = match line_ending {
                     Some(line_ending) => separated_from(new_line_count, Some(line_ending), false, node, &value),
                     None => separated_from(new_line_count, prev_node, previous_inline, node, &value),
@@ -950,6 +954,12 @@ mod tests {
     #[rstest]
     #[case::before_a_paragraph("*Keep*\n[Remove](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
     #[case::inside_a_paragraph("*Keep*\n[Remove](https://example.com) next\n", "*Keep*\n next\n")]
+    #[case::multiline_inside_a_paragraph("*Keep*\n[Remove\nme](https://example.com) next\n", "*Keep*\n next\n")]
+    #[case::multiline_before_a_paragraph("*Keep*\n[Remove\nme](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
+    #[case::before_an_html_block(
+        "*Keep*\n[Remove](https://example.com)\n<div>\nx\n</div>\n",
+        "*Keep*\n<div>\nx\n</div>\n"
+    )]
     fn test_removing_the_last_inline_node_of_a_line(#[case] input: &str, #[case] expected: &str) {
         let mut md = Markdown::from_markdown_str(input).unwrap();
         md.nodes.retain(|node| !matches!(node, Node::Link(_)));

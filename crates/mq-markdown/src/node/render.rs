@@ -854,10 +854,6 @@ pub(crate) fn separated_from(
         && previous.is_some_and(Node::is_paragraph_text);
     // A footnote ends where the next line starts, so a block after it needs a blank line.
     let footnote = matches!(previous, Some(Node::Footnote(_))) && !matches!(node, Node::Footnote(_));
-    let opens_text = |node: &Node| match node {
-        Node::Html(Html { value, .. }) => matches!(html_block_kind(value), None | Some(HtmlKind::Complete)),
-        node => node.is_paragraph_text(),
-    };
     let holds_text = |node: &Node| match node {
         Node::List(_) => true,
         Node::Text(Text { value, .. }) => !value.ends_with('\n'),
@@ -873,6 +869,15 @@ pub(crate) fn separated_from(
     };
     let joined = count == 1 && opens_text(node) && previous.is_some_and(holds_text);
     if lazy || setext || footnote || joined { 2 } else { count }
+}
+
+/// Whether `node` reads back as paragraph text rather than opening a block of its own when it
+/// follows paragraph text on the next line.
+pub(crate) fn opens_text(node: &Node) -> bool {
+    match node {
+        Node::Html(Html { value, .. }) => matches!(html_block_kind(value), None | Some(HtmlKind::Complete)),
+        node => node.is_paragraph_text(),
+    }
 }
 
 /// Classifies stored HTML as the parser does: by its first line, without the up to three spaces of

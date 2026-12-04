@@ -16,7 +16,7 @@ pub use attr::SetAttrError;
 pub mod attr_value;
 mod render;
 pub(crate) use render::{
-    for_html, indent_lines, list_own_prefix_width, reindent_all_lines, render_before, render_cell_values,
+    for_html, indent_lines, list_own_prefix_width, opens_text, reindent_all_lines, render_before, render_cell_values,
     render_values_block, separated_from, values_to_string,
 };
 use render::{render_link_destination, render_link_title};
