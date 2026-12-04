@@ -1058,6 +1058,12 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::pending_complement_of_a_variable_assigned_in_an_arm_skipped_by_a_nodes_condition(
     r#"let s = "A" | var m = downcase(s) | false | if (nodes): m = len(s) elif (!is_none(m) && is_string(m)): keys(m) else: 0"#
 )]
+#[case::outer_narrowing_of_a_variable_reassigned_in_a_let_condition(
+    r#"var m = {"a": 1} | true | if (is_dict(m)): if (let ignored = (m = "x")): keys(m) else: 0"#
+)]
+#[case::outer_narrowing_of_a_variable_reassigned_in_a_var_condition(
+    r#"var m = {"a": 1} | true | if (is_dict(m)): if (var ignored = (m = "x")): keys(m) else: 0"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),

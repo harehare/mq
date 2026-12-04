@@ -931,9 +931,10 @@ fn assignments_by_def(hir: &Hir) -> FxHashMap<SymbolId, Vec<SymbolId>> {
 /// The condition of each `if`, `elif`, `unless`, `while` and `until`, which runs whenever the
 /// construct does and before its arms. The lowering adds the condition as the construct's first
 /// child, so it is the child with the lowest insertion order, whatever its kind: a keyword such as
-/// `self` is a condition like any other expression.
+/// `self` is a condition like any other expression. A `let` or `var` condition lowers to a keyword
+/// marker followed by the binding that owns the initializer, so the binding is the condition.
 fn conditions_by_construct(hir: &Hir) -> FxHashMap<SymbolId, SymbolId> {
-    let mut conditions: FxHashMap<SymbolId, SymbolId> = FxHashMap::default();
+    let mut children: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
     for (id, sym) in hir.symbols() {
         if let Some(parent_id) = sym.parent
             && hir.symbol(parent_id).is_some_and(|parent| {
@@ -943,17 +944,25 @@ fn conditions_by_construct(hir: &Hir) -> FxHashMap<SymbolId, SymbolId> {
                 )
             })
         {
-            conditions
-                .entry(parent_id)
-                .and_modify(|cond| {
-                    if hir.symbol_insertion_order(id) < hir.symbol_insertion_order(*cond) {
-                        *cond = id;
-                    }
-                })
-                .or_insert(id);
+            children.entry(parent_id).or_default().push(id);
         }
     }
-    conditions
+    children
+        .into_iter()
+        .map(|(construct, mut ids)| {
+            ids.sort_by_key(|&id| hir.symbol_insertion_order(id));
+            let kind_is = |idx: usize, pred: fn(&SymbolKind) -> bool| {
+                ids.get(idx)
+                    .and_then(|&id| hir.symbol(id))
+                    .is_some_and(|s| pred(&s.kind))
+            };
+            let is_binding_condition = kind_is(0, |k| *k == SymbolKind::Keyword)
+                && kind_is(1, |k| {
+                    matches!(k, SymbolKind::Variable | SymbolKind::DestructuringBinding)
+                });
+            (construct, ids[usize::from(is_binding_condition)])
+        })
+        .collect()
 }
 
 /// Whether the assignment `write` inside `branch_id` may run before `ref_id` is read there: it
