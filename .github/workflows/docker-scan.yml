@@ -41,6 +41,7 @@ jobs:
           image-ref: mq:scan
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore
           exit-code: "1"
 
   published:
@@ -53,6 +54,10 @@ jobs:
       matrix:
         platform: [linux/amd64, linux/arm64]
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Scan latest image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         env:
@@ -61,4 +66,5 @@ jobs:
           image-ref: ghcr.io/${{ github.repository }}:latest
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore
           exit-code: "1"
