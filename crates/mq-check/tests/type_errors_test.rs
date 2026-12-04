@@ -1052,6 +1052,12 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::pending_complement_of_a_captured_variable_assigned_in_the_function_after_the_guard(
     r#"let s = "A" | var m = 3 | m = downcase(s) | def f(): do let r = if (!is_none(m) && is_string(m)): keys(m) else: 0 | m = 3 | r end; | f()"#
 )]
+#[case::pending_complement_of_a_variable_assigned_in_an_arm_skipped_by_a_self_condition(
+    r#"let s = "A" | var m = downcase(s) | false | if (self): m = len(s) elif (!is_none(m) && is_string(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_an_arm_skipped_by_a_nodes_condition(
+    r#"let s = "A" | var m = downcase(s) | false | if (nodes): m = len(s) elif (!is_none(m) && is_string(m)): keys(m) else: 0"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),

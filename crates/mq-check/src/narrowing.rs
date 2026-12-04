@@ -929,13 +929,12 @@ fn assignments_by_def(hir: &Hir) -> FxHashMap<SymbolId, Vec<SymbolId>> {
 }
 
 /// The condition of each `if`, `elif`, `unless`, `while` and `until`, which runs whenever the
-/// construct does and before its arms.
+/// construct does and before its arms. The lowering adds the condition as the construct's first
+/// child, so it is the child with the lowest insertion order, whatever its kind: a keyword such as
+/// `self` is a condition like any other expression.
 fn conditions_by_construct(hir: &Hir) -> FxHashMap<SymbolId, SymbolId> {
     let mut conditions: FxHashMap<SymbolId, SymbolId> = FxHashMap::default();
     for (id, sym) in hir.symbols() {
-        if sym.kind == SymbolKind::Keyword {
-            continue;
-        }
         if let Some(parent_id) = sym.parent
             && hir.symbol(parent_id).is_some_and(|parent| {
                 matches!(
@@ -944,7 +943,14 @@ fn conditions_by_construct(hir: &Hir) -> FxHashMap<SymbolId, SymbolId> {
                 )
             })
         {
-            conditions.entry(parent_id).or_insert(id);
+            conditions
+                .entry(parent_id)
+                .and_modify(|cond| {
+                    if hir.symbol_insertion_order(id) < hir.symbol_insertion_order(*cond) {
+                        *cond = id;
+                    }
+                })
+                .or_insert(id);
         }
     }
     conditions
