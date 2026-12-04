@@ -1016,6 +1016,18 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::pending_complement_of_a_variable_assigned_later_in_a_loop(
     r#"let s = "A" | var m = downcase(s) | var i = 0 | while (i < 2): do i += 1 | let r = if (!is_none(m) && is_number(m)): keys(m) else: 0 | m = 3 | r end"#
 )]
+#[case::pending_complement_of_a_variable_assigned_in_the_then_arm_before_an_elif(
+    r#"let s = "A" | var m = 3 | if (false): m = downcase(s) elif (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_reassigned_in_the_branch(
+    r#"let ds = [{"a": 1}] | let s = "A" | var m = 0 | m = first(ds) | if (!is_none(m)): do m = downcase(s) | keys(m) end else: 0"#
+)]
+#[case::pending_complement_of_a_captured_variable_assigned_before_the_call(
+    r#"let s = "A" | var m = 3 | m = len(s) | def f(): if (!is_none(m) && is_string(m)): keys(m) else: 0; | m = downcase(s) | f()"#
+)]
+#[case::pending_complement_of_a_variable_reassigned_later_in_a_loop_in_the_branch(
+    r#"let ds = [{"a": 1}] | let s = "A" | var m = 0 | m = first(ds) | if (!is_none(m)): do var i = 0 | while (i < 2): do i += 1 | let k = keys(m) | m = downcase(s) | k end end else: 0"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),

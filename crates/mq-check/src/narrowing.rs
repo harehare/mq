@@ -857,7 +857,8 @@ pub(crate) fn resolve_type_narrowings(
 /// The references in each narrowed branch, with the definitions they resolve to.
 ///
 /// References with a selector child (`node.row`) are left out: their type is the selector's
-/// output, not the variable's, so narrowing them would corrupt it.
+/// output, not the variable's, so narrowing them would corrupt it. So are references that an
+/// assignment in the branch may reach, which read the assigned value rather than the tested one.
 struct BranchRefs(FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>>);
 
 impl BranchRefs {
@@ -867,6 +868,7 @@ impl BranchRefs {
             .filter(|(_, sym)| matches!(sym.kind, SymbolKind::Selector(_)))
             .filter_map(|(_, sym)| sym.parent)
             .collect();
+        let assignments = assignments_by_def(hir);
         let mut index: FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>> = FxHashMap::default();
         for (ref_id, ref_sym) in hir.symbols() {
             if !matches!(ref_sym.kind, SymbolKind::Ref) || refs_with_selector_child.contains(&ref_id) {
@@ -875,9 +877,10 @@ impl BranchRefs {
             let Some(def_id) = hir.resolve_reference_symbol(ref_id) else {
                 continue;
             };
+            let writes = assignments.get(&def_id).map_or(&[][..], Vec::as_slice);
             // A branch that is itself a reference (`if (is_h(x)): x`) belongs to its own branch.
             for branch_id in std::iter::once(ref_id).chain(walk_ancestors(hir, ref_id).map(|(id, _)| id)) {
-                if branches.contains(&branch_id) {
+                if branches.contains(&branch_id) && !writes.iter().any(|&w| may_reach(hir, w, ref_id, branch_id)) {
                     index.entry(branch_id).or_default().push((ref_id, def_id));
                 }
             }
@@ -894,6 +897,58 @@ impl BranchRefs {
             .filter(move |(_, def)| *def == def_id)
             .map(|(ref_id, _)| *ref_id)
     }
+}
+
+/// The assignments `x = ...` and `x += ...` to each variable, in source order.
+fn assignments_by_def(hir: &Hir) -> FxHashMap<SymbolId, Vec<SymbolId>> {
+    let mut assignments: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
+    let mut seen_parents: FxHashSet<SymbolId> = FxHashSet::default();
+    for (id, sym) in hir.symbols() {
+        let Some(parent_id) = sym.parent else {
+            continue;
+        };
+        if seen_parents.insert(parent_id)
+            && sym.kind == SymbolKind::Ref
+            && hir
+                .symbol(parent_id)
+                .is_some_and(|parent| parent.kind == SymbolKind::Assign)
+            && let Some(def_id) = hir.resolve_reference_symbol(id)
+        {
+            assignments.entry(def_id).or_default().push(parent_id);
+        }
+    }
+    for assigns in assignments.values_mut() {
+        assigns.sort_by_key(|&id| hir.symbol_insertion_order(id));
+    }
+    assignments
+}
+
+/// Whether the assignment `write` inside `branch_id` may run before `ref_id` is read there: it
+/// comes first, or a loop in the branch runs it before the next turn. A reference in the
+/// assignment itself reads the value from before it.
+fn may_reach(hir: &Hir, write: SymbolId, ref_id: SymbolId, branch_id: SymbolId) -> bool {
+    let write_in_branch = write == branch_id || walk_ancestors(hir, write).any(|(id, _)| id == branch_id);
+    if !write_in_branch || walk_ancestors(hir, ref_id).any(|(id, _)| id == write) {
+        return false;
+    }
+    if hir.symbol_insertion_order(write) < hir.symbol_insertion_order(ref_id) {
+        return true;
+    }
+    let ref_loops: FxHashSet<SymbolId> = walk_ancestors(hir, ref_id)
+        .take_while(|(id, _)| *id != branch_id)
+        .filter(|(_, sym)| is_loop(sym))
+        .map(|(id, _)| id)
+        .collect();
+    walk_ancestors(hir, write)
+        .take_while(|(id, _)| *id != branch_id)
+        .any(|(id, _)| ref_loops.contains(&id))
+}
+
+fn is_loop(sym: &mq_hir::Symbol) -> bool {
+    matches!(
+        sym.kind,
+        SymbolKind::While | SymbolKind::Until | SymbolKind::Loop | SymbolKind::Foreach
+    )
 }
 
 /// Makes the references in a narrowed branch read the narrowed type instead of the variable's.
@@ -1039,10 +1094,11 @@ struct DefFacts<'a> {
 
 impl<'a> DefFacts<'a> {
     fn build(hir: &'a Hir) -> Self {
+        let assignments = assignments_by_def(hir);
         let mut facts = Self {
             hir,
-            reassigned: FxHashSet::default(),
-            assignments: FxHashMap::default(),
+            reassigned: assignments.keys().copied().collect(),
+            assignments,
             assigned_values: FxHashMap::default(),
             literal_initialized: FxHashSet::default(),
         };
@@ -1063,20 +1119,10 @@ impl<'a> DefFacts<'a> {
             let Some(parent) = hir.symbol(parent_id).filter(|parent| parent.kind == SymbolKind::Assign) else {
                 continue;
             };
-            if !first_child {
-                // `x = y` joins what `x` held with `y`, and `x += v` is not `v`.
-                if parent.value.as_deref() == Some("=") && sym.kind != SymbolKind::Ref {
-                    facts.assigned_values.insert(parent_id, id);
-                }
-            } else if sym.kind == SymbolKind::Ref
-                && let Some(def_id) = hir.resolve_reference_symbol(id)
-            {
-                facts.reassigned.insert(def_id);
-                facts.assignments.entry(def_id).or_default().push(parent_id);
+            // `x = y` joins what `x` held with `y`, and `x += v` is not `v`.
+            if !first_child && parent.value.as_deref() == Some("=") && sym.kind != SymbolKind::Ref {
+                facts.assigned_values.insert(parent_id, id);
             }
-        }
-        for assigns in facts.assignments.values_mut() {
-            assigns.sort_by_key(|&id| hir.symbol_insertion_order(id));
         }
         facts
     }
@@ -1093,6 +1139,10 @@ impl<'a> DefFacts<'a> {
         };
         let guard_order = hir.symbol_insertion_order(guard);
         let guard_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, guard).map(|(id, _)| id).collect();
+        // A function reads a captured variable when it is called, which source order does not tell.
+        let guard_function = walk_ancestors(hir, guard)
+            .find(|(_, sym)| matches!(sym.kind, SymbolKind::Function(_)))
+            .map(|(id, _)| id);
         // An assignment in a function body runs whenever the function is called, so it may come
         // after the guard wherever it is written.
         if assigns.iter().any(|&assign| {
@@ -1106,22 +1156,24 @@ impl<'a> DefFacts<'a> {
         // The last one before the guard runs whenever the guard does, so the earlier ones do not
         // reach it.
         let reaching = *before.last()?;
-        if hir
-            .symbol(reaching)
-            .and_then(|sym| sym.parent)
-            .is_some_and(|parent| !guard_ancestors.contains(&parent))
-        {
+        // It always runs before the guard only as a step of a sequence around it. As the direct
+        // child of a conditional or loop it is one arm, which may be skipped (`if (c): x = v elif
+        // (guard): ...`), and `&&`/`||` may skip their right operand.
+        let in_sequence = hir.symbol(reaching).and_then(|sym| sym.parent).is_none_or(|parent| {
+            guard_ancestors.contains(&parent)
+                && hir
+                    .symbol(parent)
+                    .is_some_and(|sym| matches!(sym.kind, SymbolKind::Block | SymbolKind::Function(_)))
+        });
+        let in_guard_function = guard_function.is_none_or(|f| walk_ancestors(hir, reaching).any(|(id, _)| id == f));
+        if !in_sequence || !in_guard_function {
             return None;
         }
         // A loop around the guard runs an assignment after it before the guard's next turn.
-        if after.iter().any(|&assign| {
-            walk_ancestors(hir, assign).any(|(id, sym)| {
-                matches!(
-                    sym.kind,
-                    SymbolKind::While | SymbolKind::Until | SymbolKind::Loop | SymbolKind::Foreach
-                ) && guard_ancestors.contains(&id)
-            })
-        }) {
+        if after
+            .iter()
+            .any(|&assign| walk_ancestors(hir, assign).any(|(id, sym)| is_loop(sym) && guard_ancestors.contains(&id)))
+        {
             return None;
         }
         if after.is_empty() {
