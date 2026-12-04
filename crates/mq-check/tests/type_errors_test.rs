@@ -841,6 +841,17 @@ fn test_narrowing_and_set_report_nothing_for_valid_programs(#[case] code: &str) 
     assert!(result.is_empty(), "valid program must not report: {:?}", result);
 }
 
+/// Unrelated bindings shift symbol ids, and with them the order deferred calls are resolved in.
+#[rstest]
+fn test_pending_complement_does_not_depend_on_symbol_ids(#[values(0, 1, 2, 3)] padding: usize) {
+    let pad: String = (0..padding).map(|i| format!("let p{i} = {i} | ")).collect();
+    let code = format!(
+        r#"{pad}let s = "A" | var m = 3 | m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+    );
+    let result = check_types_with_builtins(&code);
+    assert!(result.is_empty(), "valid program must not report: {:?}", result);
+}
+
 #[rstest]
 #[case::condition(r#""abc" | if (is_string()): 1 else: 2"#)]
 #[case::branch(r#""abc" | if (true): upcase() else: "x""#)]

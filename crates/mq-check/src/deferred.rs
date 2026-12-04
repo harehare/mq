@@ -881,7 +881,7 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
     // Indices of items to store back into ctx after the loop, moved without cloning.
     let mut store_back_for_later: Vec<usize> = Vec::new();
     let max_passes = 3;
-    for _ in 0..max_passes {
+    for pass in 0..max_passes {
         let mut next_remaining = Vec::new();
 
         for &idx in &remaining_indices {
@@ -1046,6 +1046,10 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
                     // Solve constraints incrementally
                     unify::solve_constraints(ctx);
                 }
+            } else if ctx.has_pending_narrowings() && pass + 1 < max_passes {
+                // An operand may read a guarded reference whose complement settles only once a
+                // later overload in this pass resolves its source.
+                next_remaining.push(idx);
             } else if all_concrete
                 || partial_function_known(&d.op_name, &resolved_operands)
                 || no_overload_can_match(ctx, &d.op_name, &resolved_operands)
