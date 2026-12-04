@@ -1,0 +1,4 @@
+# OpenSSL QUIC DoS. mq does not link libssl (TLS via rustls) and does not use QUIC.
+# Remove once gcr.io/distroless/cc ships libssl3t64 >= 3.5.10-1~deb13u1.
+CVE-2026-107494 exp:2027-01-31
+CVE-2026-124709 exp:2027-01-31
