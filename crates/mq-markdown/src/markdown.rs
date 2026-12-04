@@ -130,6 +130,10 @@ impl Markdown {
         let mut pre_position: Option<Position> = None;
         // The last node written; nodes that render empty (dropped query results) are skipped.
         let mut prev_index: Option<usize> = None;
+        // A skipped line ending after `prev_index`, inside the paragraph of that node.
+        let mut soft_break: Option<usize> = None;
+        // Whether the last node written followed other content on its line.
+        let mut previous_inline = false;
         let mut is_first = true;
         let mut current_table_row: Option<usize> = None;
         let mut in_table = false;
@@ -152,6 +156,7 @@ impl Markdown {
 
         for (i, node) in nodes.iter().enumerate() {
             let prev_node = prev_index.and_then(|j| nodes.get(j));
+            let pending_break = soft_break.take();
 
             if let Node::TableCell(TableCell {
                 row, column, values, ..
@@ -220,6 +225,7 @@ impl Markdown {
                 prev_index = Some(i);
                 is_first = false;
                 in_table = true;
+                previous_inline = false;
                 continue;
             }
 
@@ -234,6 +240,7 @@ impl Markdown {
                 prev_index = Some(i);
                 is_first = false;
                 in_table = true;
+                previous_inline = false;
                 continue;
             }
 
@@ -286,10 +293,11 @@ impl Markdown {
                 // Results kept apart by dropped ones are written one line apart.
                 pre_position = None;
                 previous_rendered = previous;
-                // A line ending inside a paragraph keeps the next node in that paragraph.
-                if matches!(node, Node::Text(crate::Text { value, .. }) if value == "\n") {
-                    prev_index = Some(i);
-                }
+                soft_break = if matches!(node, Node::Text(crate::Text { value, .. }) if value == "\n") {
+                    Some(i)
+                } else {
+                    pending_break
+                };
                 continue;
             }
             previous_rendered = plain.then(|| value.clone());
@@ -302,7 +310,14 @@ impl Markdown {
                     line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first)
                 };
 
-                new_line_count = separated_from(new_line_count, prev_node, node, &value);
+                // A node on the line a skipped line ending leads to continues the paragraph.
+                let line_ending = pending_break
+                    .map(|j| &nodes[j])
+                    .filter(|line_ending| line_ending.position().is_some_and(|p| p.end.line == pos.start.line));
+                new_line_count = match line_ending {
+                    Some(line_ending) => separated_from(new_line_count, Some(line_ending), false, node, &value),
+                    None => separated_from(new_line_count, prev_node, previous_inline, node, &value),
+                };
 
                 // An item that starts on the line of the marker that holds it follows it directly.
                 let value =
@@ -329,6 +344,7 @@ impl Markdown {
                 }
 
                 pre_position = Some(pos.clone());
+                previous_inline = new_line_count == 0 && !buffer.is_empty() && !buffer.ends_with('\n');
 
                 for _ in 0..new_line_count {
                     buffer.push('\n');
@@ -342,6 +358,7 @@ impl Markdown {
                     }
                 }
                 pre_position = None;
+                previous_inline = false;
                 buffer.push_str(&value);
             }
 
@@ -915,6 +932,7 @@ mod tests {
     #[case::before_inline_html("# Install\n<span>x</span> y\n", "Replacement\n\n<span>x</span> y\n")]
     #[case::after_a_comment_block("<!-- c -->\n# Install\n", "<!-- c -->\nReplacement\n")]
     #[case::before_an_html_block("# Install\n<div>\nx\n</div>\n", "Replacement\n<div>\nx\n</div>\n")]
+    #[case::after_inline_html_looking_like_a_block("Intro <pre\n/>\n# Install\n", "Intro <pre\n/>\n\nReplacement\n")]
     fn test_paragraph_replacing_a_heading_stays_apart(#[case] input: &str, #[case] expected: &str) {
         let mut md = Markdown::from_markdown_str(input).unwrap();
         let heading = md
@@ -926,6 +944,15 @@ mod tests {
             value: "Replacement".to_string(),
             position: heading.position(),
         });
+        assert_eq!(md.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::before_a_paragraph("*Keep*\n[Remove](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
+    #[case::inside_a_paragraph("*Keep*\n[Remove](https://example.com) next\n", "*Keep*\n next\n")]
+    fn test_removing_the_last_inline_node_of_a_line(#[case] input: &str, #[case] expected: &str) {
+        let mut md = Markdown::from_markdown_str(input).unwrap();
+        md.nodes.retain(|node| !matches!(node, Node::Link(_)));
         assert_eq!(md.to_string(), expected);
     }
 

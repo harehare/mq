@@ -832,8 +832,15 @@ pub(crate) fn render_values(values: &[Node], options: &RenderOptions, theme: &Co
 }
 
 /// The number of line endings to write before `node` after `previous`, raised to a blank line where
-/// the node would otherwise read back as part of `previous`.
-pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, rendered: &str) -> u32 {
+/// the node would otherwise read back as part of `previous`. `previous_inline` tells that `previous`
+/// was written after other content on its line.
+pub(crate) fn separated_from(
+    count: u32,
+    previous: Option<&Node>,
+    previous_inline: bool,
+    node: &Node,
+    rendered: &str,
+) -> u32 {
     if count >= 2 {
         return count;
     }
@@ -854,11 +861,13 @@ pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, r
     let holds_text = |node: &Node| match node {
         Node::List(_) => true,
         Node::Text(Text { value, .. }) => !value.ends_with('\n'),
+        // HTML after inline content is part of a paragraph, whatever its first line looks like.
         Node::Html(Html { value, .. }) => {
-            matches!(
-                html_block_kind(value),
-                None | Some(HtmlKind::Basic | HtmlKind::Complete)
-            )
+            previous_inline
+                || matches!(
+                    html_block_kind(value),
+                    None | Some(HtmlKind::Basic | HtmlKind::Complete)
+                )
         }
         node => node.is_paragraph_text(),
     };
@@ -902,7 +911,8 @@ fn render_list_item(
 }
 
 /// Writes what separates `node` from the one written before it, and trims `rendered` when it follows
-/// the marker that holds it. Not inlined, to keep the frame of the container loop small.
+/// the marker that holds it. Returns whether `node` follows other content on its line. Not inlined,
+/// to keep the frame of the container loop small.
 #[inline(never)]
 fn separate(
     result: &mut String,
@@ -910,26 +920,30 @@ fn separate(
     pre_position: &mut Option<Position>,
     position: Option<Position>,
     previous: Option<&Node>,
+    previous_inline: bool,
     node: &Node,
-) {
+) -> bool {
+    let inline = |result: &String| !result.is_empty() && !result.ends_with('\n');
     if let Some(pos) = position {
         let new_line_count = pre_position
             .as_ref()
             .map(|p: &Position| pos.start.line.saturating_sub(last_line(p, previous)))
             .unwrap_or_default();
-        let new_line_count = separated_from(new_line_count, previous, node, rendered);
+        let new_line_count = separated_from(new_line_count, previous, previous_inline, node, rendered);
         *pre_position = Some(pos);
         result.push_str(&"\n".repeat(new_line_count as usize));
         // An item that starts on the line of the marker that holds it follows it directly.
         if new_line_count == 0 && matches!((previous, node), (Some(Node::List(_)), Node::List(_))) {
             *rendered = rendered.trim_start().to_string();
         }
+        new_line_count == 0 && inline(result)
     } else {
         // Text never follows text inside one paragraph, so without positions that is a new one.
         if pre_position.is_none() && matches!((previous, node), (Some(Node::Text(_)), Node::Text(_))) {
             result.push_str("\n\n");
         }
         *pre_position = None;
+        inline(result)
     }
 }
 
@@ -954,6 +968,8 @@ pub(crate) fn render_values_block(values: &[Node], options: &RenderOptions, them
     let mut previous: Option<&Node> = None;
     // What `render_before` returned for `previous`, or `None` when it is part of a table.
     let mut previous_rendered: Option<String> = None;
+    // Whether `previous` was written after other content on its line.
+    let mut previous_inline = false;
 
     while index < values.len() {
         let first = &values[index];
@@ -985,7 +1001,15 @@ pub(crate) fn render_values_block(values: &[Node], options: &RenderOptions, them
         };
         index = next;
 
-        separate(&mut result, &mut rendered, &mut pre_position, position, previous, first);
+        previous_inline = separate(
+            &mut result,
+            &mut rendered,
+            &mut pre_position,
+            position,
+            previous,
+            previous_inline,
+            first,
+        );
         previous = Some(&values[index - 1]);
         result.push_str(&rendered);
         previous_rendered = (!is_table_part(first)).then_some(rendered);
