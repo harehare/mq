@@ -3532,3 +3532,98 @@ fn test_section_flag_on_update_keeps_the_source_outside_the_section() {
         .success();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
 }
+
+#[rstest]
+#[case::header_only_table_ends_the_section(
+    "# Install\n\n| Name |\n| --- |\n\n# Next\n",
+    r#".h1 | update("Setup")"#,
+    "# Setup\n\n| Name |\n| ---- |\n\n# Next\n"
+)]
+#[case::paragraph_after_a_quote(
+    "> Outside\n# Install\n\nRun.\n",
+    r#"if (is_h1()): first(to_markdown("Replacement")) else: self"#,
+    "> Outside\n\nReplacement\n\nRun.\n"
+)]
+fn test_section_flag_on_update_splices_at_block_boundaries(
+    #[case] doc: &str,
+    #[case] query: &str,
+    #[case] expected: &str,
+    #[values(false, true)] in_place: bool,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("doc.md");
+    std::fs::write(&file, doc).unwrap();
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "--section", "Install"]);
+    if in_place {
+        cmd.arg("-i");
+    }
+    let output = cmd.arg(query).arg(&file).assert().success().get_output().stdout.clone();
+
+    let updated = if in_place {
+        std::fs::read_to_string(&file).unwrap()
+    } else {
+        String::from_utf8(output).unwrap()
+    };
+    assert_eq!(updated, expected);
+}
+
+#[test]
+fn test_section_flag_on_update_ends_each_document_of_a_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.md");
+    let b = dir.path().join("b.md");
+    let combined = dir.path().join("combined.md");
+    std::fs::write(&a, "# Install\n\nRun setup.").unwrap();
+    std::fs::write(&b, "# Install\n\nB.\n").unwrap();
+
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", "Install", "."])
+        .arg(&a)
+        .arg(&b)
+        .arg("-o")
+        .arg(&combined)
+        .assert()
+        .success();
+    assert_eq!(
+        std::fs::read_to_string(&combined).unwrap(),
+        "# Install\n\nRun setup.\n# Install\n\nB.\n"
+    );
+
+    // A single document keeps its missing final newline.
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", "Install", "."])
+        .arg(&a)
+        .assert()
+        .success()
+        .stdout("# Install\n\nRun setup.");
+}
+
+#[test]
+fn test_section_flag_on_update_diff_renders_other_formats_whole() {
+    let doc = "Intro.\n\n# Install\n\nRun.\n";
+    let json = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "-F", "json", "--section", "Install", "."])
+        .write_stdin(doc)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let diff = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--diff", "-F", "json", "--section", "Install", "."])
+        .write_stdin(doc)
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+
+    let added: Vec<&str> = std::str::from_utf8(&diff)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix('+').filter(|_| !line.starts_with("+++")))
+        .collect();
+    assert_eq!(added, String::from_utf8(json).unwrap().lines().collect::<Vec<_>>());
+}

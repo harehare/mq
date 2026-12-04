@@ -2868,6 +2868,7 @@ impl Cli {
         query: &str,
         file: &Option<PathBuf>,
         content: &ContentData,
+        batched: bool,
     ) -> miette::Result<()> {
         self.set_file_vars(engine, cache, file.as_deref());
         let index = self.program_index(engine, cache, query, file)?;
@@ -2883,6 +2884,7 @@ impl Cli {
             &mut cache.section,
             file,
             content,
+            batched,
         )
     }
 
@@ -3036,6 +3038,8 @@ impl Cli {
             return self.execute_eval_all(&query, &files);
         }
 
+        let batched = files.len() > 1;
+
         // Keep writes to one output file sequential: parallel files racing the same
         // read-then-rename append could clobber each other.
         if files.len() > self.parallel_threshold && self.output.output_file.is_none() {
@@ -3048,14 +3052,14 @@ impl Cli {
                     let (engine, cache) = worker
                         .as_mut()
                         .map_err(|error| miette!("Failed to prepare parallel query worker: {error}"))?;
-                    self.execute(engine, cache, &query, file, content)
+                    self.execute(engine, cache, &query, file, content, batched)
                 },
             )?;
         } else {
             let mut engine = self.create_engine()?;
             let mut cache = ProgramCache::default();
             for (file, content) in &files {
-                self.execute(&mut engine, &mut cache, &query, file, content)?;
+                self.execute(&mut engine, &mut cache, &query, file, content, batched)?;
             }
         }
 
@@ -3142,7 +3146,9 @@ impl Cli {
         self.emit_results(runtime_values, grep_input, &None)
     }
 
-    /// Runs `program` on one input, with any file-scoped globals already installed.
+    /// Runs `program` on one input, with any file-scoped globals already installed. `batched` is
+    /// set when other inputs write to the same destination.
+    #[allow(clippy::too_many_arguments)]
     fn run_program(
         &self,
         engine: &mut mq_lang::DefaultEngine,
@@ -3151,6 +3157,7 @@ impl Cli {
         section: &mut Option<section::Filter>,
         file: &Option<PathBuf>,
         content: &ContentData,
+        batched: bool,
     ) -> miette::Result<()> {
         let input = self.resolve_input(file, content)?;
         let mask = self.section_mask(section, &input, file)?;
@@ -3204,7 +3211,15 @@ impl Cli {
             && matches!(self.resolved_output_format(), OutputFormat::Markdown)
             && !self.use_color()
         {
-            let rendered = self.render_update(&runtime_values, file, content, Some(scope))?;
+            let mut rendered = self.render_update(&runtime_values, file, content, Some(scope))?;
+            // The next input's output follows on the same destination, so this one must end its line.
+            if batched && !rendered.is_empty() && !rendered.ends_with(b"\n") {
+                rendered.extend_from_slice(if content.as_str().is_some_and(|s| s.contains("\r\n")) {
+                    b"\r\n"
+                } else {
+                    b"\n"
+                });
+            }
             self.record_exit_status(runtime_values.values());
             return self.print_rendered(&rendered);
         }
@@ -3345,6 +3360,7 @@ impl Cli {
                 &mut cache.section,
                 current_file,
                 &line.into(),
+                false,
             )
         })
     }
@@ -3907,11 +3923,13 @@ impl Cli {
         let mdx = self.is_mdx_input(file);
 
         match (scope, content.as_str()) {
-            (Some((mask, range)), Some(source)) => {
+            (Some((mask, range)), Some(source)) if matches!(self.resolved_output_format(), OutputFormat::Markdown) => {
                 let selected = section::apply_mask(runtime_values.values().clone(), Some(&mask));
                 let rendered = self.render(selected, false, mdx)?;
+                let rendered = String::from_utf8_lossy(&rendered);
+                let breaks = section::boundary_breaks(source, &range, runtime_values.values(), &mask, &rendered);
 
-                Ok(section::splice(source, range, &String::from_utf8_lossy(&rendered)).into_bytes())
+                Ok(section::splice(source, range, &rendered, breaks).into_bytes())
             }
             _ => self.render(runtime_values.values().clone(), false, mdx),
         }

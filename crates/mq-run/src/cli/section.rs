@@ -227,7 +227,8 @@ pub(super) fn spread_results(results: mq_lang::RuntimeValues, mask: &[bool]) -> 
 }
 
 /// The bytes of `source` the nodes `mask` marks span, from the first one's start to the last
-/// one's end without the line ending after it. `None` when a position is missing or does not
+/// one's end without the line ending after it. A table's delimiter row has a zero-width position
+/// at its line start, so it spans its whole line. `None` when a position is missing or does not
 /// fall in `source`, so the caller renders the whole document instead.
 pub(super) fn source_range(source: &str, input: &[RuntimeValue], mask: &[bool]) -> Option<Range<usize>> {
     // Positions count lines by `\n` (with `\r\n` as one); a lone `\r` would shift them.
@@ -240,21 +241,30 @@ pub(super) fn source_range(source: &str, input: &[RuntimeValue], mask: &[bool]) 
     }
 
     let mut start: Option<(u32, u32)> = None;
-    let mut end: Option<(u32, u32)> = None;
+    let mut end: Option<((u32, u32), bool)> = None;
 
     for (value, _) in input.iter().zip(mask).filter(|(_, inside)| **inside) {
         let RuntimeValue::Markdown(node, _) = value else {
             return None;
         };
         let pos = node.position()?;
-        let (from, to) = ((pos.start.line, pos.start.column), (pos.end.line, pos.end.column));
+        let from = (pos.start.line, pos.start.column);
+        let to = (
+            (pos.end.line, pos.end.column),
+            matches!(**node, mq_markdown::Node::TableAlign(_)),
+        );
 
         start = Some(start.map_or(from, |start| start.min(from)));
         end = Some(end.map_or(to, |end| end.max(to)));
     }
 
+    let (end, whole_line) = end?;
     let start = byte_offset(source, start?)?;
-    let mut end = byte_offset(source, end?)?;
+    let mut end = byte_offset(source, end)?;
+
+    if whole_line {
+        end = source[end..].find('\n').map_or(source.len(), |i| end + i);
+    }
 
     while end > start && matches!(source.as_bytes()[end - 1], b'\n' | b'\r') {
         end -= 1;
@@ -263,10 +273,50 @@ pub(super) fn source_range(source: &str, input: &[RuntimeValue], mask: &[bool]) 
     (start <= end).then_some(start..end)
 }
 
-/// Replaces `range` of `source` with `rendered`, keeping every byte outside it. `rendered` takes
-/// the `\r\n` line endings of a source that uses them, so the file does not mix the two.
-pub(super) fn splice(source: &str, range: Range<usize>, rendered: &str) -> String {
+/// The line endings to add before and after the section spliced over `range`, so it does not read
+/// back as part of the unselected node next to it, as Markdown rendering separates blocks.
+/// `values` is the whole updated input and `rendered` the section rendered alone.
+pub(super) fn boundary_breaks(
+    source: &str,
+    range: &Range<usize>,
+    values: &[RuntimeValue],
+    mask: &[bool],
+    rendered: &str,
+) -> (usize, usize) {
+    let node = |i: usize| match values.get(i) {
+        Some(RuntimeValue::Markdown(node, _)) => Some(&**node),
+        _ => None,
+    };
+    let breaks = |gap: &str, previous: Option<&mq_markdown::Node>, next: Option<&mq_markdown::Node>, text: &str| {
+        let Some(next) = next.filter(|_| previous.is_some()) else {
+            return 0;
+        };
+        let count = gap.matches('\n').count() as u32;
+
+        mq_markdown::separated_from(count, previous, false, next, text).saturating_sub(count) as usize
+    };
+    let (Some(first), Some(last)) = (mask.iter().position(|&m| m), mask.iter().rposition(|&m| m)) else {
+        return (0, 0);
+    };
+    let before = &source[..range.start];
+    let after = &source[range.end..];
+    let gap_before = &before[before.trim_end().len()..];
+    let gap_after = &after[..after.len() - after.trim_start().len()];
+
+    (
+        first
+            .checked_sub(1)
+            .map_or(0, |i| breaks(gap_before, node(i), node(first), rendered)),
+        breaks(gap_after, node(last), node(last + 1), after.trim_start()),
+    )
+}
+
+/// Replaces `range` of `source` with `rendered` and `breaks` extra line endings before and after
+/// it, keeping every byte outside it. `rendered` takes the `\r\n` line endings of a source that
+/// uses them, so the file does not mix the two.
+pub(super) fn splice(source: &str, range: Range<usize>, rendered: &str, (before, after): (usize, usize)) -> String {
     let rendered = rendered.trim_end_matches(['\n', '\r']);
+    let line_ending = if source.contains("\r\n") { "\r\n" } else { "\n" };
     let crlf;
     let rendered = if source.contains("\r\n") {
         crlf = rendered.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -277,7 +327,9 @@ pub(super) fn splice(source: &str, range: Range<usize>, rendered: &str) -> Strin
     let mut out = String::with_capacity(source.len() - range.len() + rendered.len());
 
     out.push_str(&source[..range.start]);
+    out.push_str(&line_ending.repeat(before));
     out.push_str(rendered);
+    out.push_str(&line_ending.repeat(after));
     out.push_str(&source[range.end..]);
     out
 }
@@ -370,7 +422,7 @@ mod tests {
 
         assert_eq!(&source[range.clone()].replace("\r\n", "\n"), "## Install\n\nRun.");
         assert_eq!(
-            super::splice(source, range, "## Setup\n\nRun.\n"),
+            super::splice(source, range, "## Setup\n\nRun.\n", (0, 0)),
             source.replace("## Install", "## Setup")
         );
     }

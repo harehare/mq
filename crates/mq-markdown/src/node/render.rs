@@ -834,13 +834,7 @@ pub(crate) fn render_values(values: &[Node], options: &RenderOptions, theme: &Co
 /// The number of line endings to write before `node` after `previous`, raised to a blank line where
 /// the node would otherwise read back as part of `previous`. `previous_inline` tells that `previous`
 /// was written after other content on its line.
-pub(crate) fn separated_from(
-    count: u32,
-    previous: Option<&Node>,
-    previous_inline: bool,
-    node: &Node,
-    rendered: &str,
-) -> u32 {
+pub fn separated_from(count: u32, previous: Option<&Node>, previous_inline: bool, node: &Node, rendered: &str) -> u32 {
     if count >= 2 {
         return count;
     }
