@@ -199,13 +199,10 @@ verify_checksum() {
         return 1
     fi
 
-    # Find the expected checksum from the checksums file
+    # checksums.txt lines are "<sha256>  <artifact dir>/<file name>". Compare the
+    # file name literally so "mq-<target>" does not also match "mq-<target>.cdx.json".
     local expected_checksum
-    if [[ "$binary_name" == mq-dbg* ]]; then
-        expected_checksum=$(grep $binary_name "$checksums_file" | grep "$binary_name" | cut -d' ' -f1)
-    else
-        expected_checksum=$(grep "$binary_name/$binary_name" "$checksums_file" | cut -d' ' -f1)
-    fi
+    expected_checksum=$(awk -v name="$binary_name" '{ f = $2; sub(/^\*/, "", f); n = split(f, p, "/"); if (p[n] == name) { print $1; exit } }' "$checksums_file")
 
     if [[ -z "$expected_checksum" ]]; then
         warn "No checksum found for $binary_name"

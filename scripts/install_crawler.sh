@@ -196,14 +196,10 @@ verify_checksum() {
         return 1
     fi
 
-    # Find the expected checksum from the checksums file
-    # checksums.txt format: <checksum>  mq-<target>/<binary_name>
-    # e.g., "abc123  mq-aarch64-apple-darwin/mq-crawl-aarch64-apple-darwin"
-    local target="${binary_name#mq-crawl-}"  # Remove "mq-crawl-" prefix to get target
-    target="${target%.exe}"                   # Remove .exe suffix for Windows
-    local checksum_pattern="mq-${target}/${binary_name}"
+    # checksums.txt lines are "<sha256>  <artifact dir>/<file name>". Compare the
+    # file name literally so "mq-<target>" does not also match "mq-<target>.cdx.json".
     local expected_checksum
-    expected_checksum=$(grep "$checksum_pattern" "$checksums_file" | cut -d' ' -f1)
+    expected_checksum=$(awk -v name="$binary_name" '{ f = $2; sub(/^\*/, "", f); n = split(f, p, "/"); if (p[n] == name) { print $1; exit } }' "$checksums_file")
 
     if [[ -z "$expected_checksum" ]]; then
         warn "No checksum found for $binary_name"
