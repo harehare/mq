@@ -1064,6 +1064,12 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::outer_narrowing_of_a_variable_reassigned_in_a_var_condition(
     r#"var m = {"a": 1} | true | if (is_dict(m)): if (var ignored = (m = "x")): keys(m) else: 0"#
 )]
+#[case::outer_narrowing_in_the_else_arm_of_an_env_condition_with_a_let_then_arm(
+    r#"var m = {"a": 1} | if (!is_dict(m)): 0 else: if ($FLAG): let ignored = (m = "x") else: upcase(m)"#
+)]
+#[case::outer_narrowing_in_the_else_arm_of_an_env_condition_with_a_var_then_arm(
+    r#"var m = {"a": 1} | if (!is_dict(m)): 0 else: if ($FLAG): var ignored = (m = "x") else: upcase(m)"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),

@@ -51,6 +51,11 @@ pub struct Hir {
     pub(crate) bracket_group_counts: FxHashMap<SymbolId, usize>,
     /// `Variable` symbols declared with `var`.
     pub(crate) mutable_variables: FxHashSet<SymbolId>,
+    /// The condition of each `if`, `elif`, `unless`, `while` and `until` whose condition lowers
+    /// to a symbol. For a `let` or `var` condition it is the binding.
+    pub(crate) conditions: FxHashMap<SymbolId, SymbolId>,
+    /// The construct whose condition is being lowered.
+    pub(crate) lowering_condition_of: Option<SymbolId>,
     pub(crate) scope_name_index: FxHashMap<ScopeId, FxHashMap<SmolStr, Vec<SymbolId>>>,
 }
 
@@ -107,6 +112,8 @@ impl Hir {
             qualified_segments: FxHashMap::default(),
             bracket_group_counts: FxHashMap::default(),
             mutable_variables: FxHashSet::default(),
+            conditions: FxHashMap::default(),
+            lowering_condition_of: None,
             scope_name_index: FxHashMap::default(),
         }
     }
@@ -448,6 +455,8 @@ impl Hir {
             .retain(|access, _| symbols.contains_key(*access));
         self.bracket_group_counts.retain(|call, _| symbols.contains_key(*call));
         self.mutable_variables.retain(|id| symbols.contains_key(*id));
+        self.conditions
+            .retain(|construct, cond| symbols.contains_key(*construct) && symbols.contains_key(*cond));
         self.references
             .retain(|ref_id, def_id| symbols.contains_key(*ref_id) && symbols.contains_key(*def_id));
         let references = &self.references;
@@ -516,6 +525,13 @@ impl Hir {
         self.symbols[symbol_id].insertion_order = self.symbol_insertion_counter;
         self.symbol_insertion_counter += 1;
         let symbol = &self.symbols[symbol_id];
+        // The last child a condition lowers to is the condition: the binding of `let x = v`
+        // comes after its keyword.
+        if let Some(construct) = self.lowering_condition_of
+            && symbol.parent == Some(construct)
+        {
+            self.conditions.insert(construct, symbol_id);
+        }
         // The raw text of a `${...}` embed is not a declaration; its parsed children are the references.
         let is_embed = symbol.is_variable()
             && symbol

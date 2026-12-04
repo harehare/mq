@@ -716,9 +716,29 @@ impl Hir {
             Some(scope_id),
         ));
 
-        node.non_token_children().for_each(|child| {
-            self.add_expr(child, source_id, loop_scope_id, Some(symbol_id));
-        });
+        if let mq_syntax::CstNodeKind::While { args, program, .. }
+        | mq_syntax::CstNodeKind::Until { args, program, .. } = &node.kind
+        {
+            self.add_condition(args, source_id, loop_scope_id, symbol_id);
+            for child in program.iter().filter(|child| !child.is_token()) {
+                self.add_expr(child, source_id, loop_scope_id, Some(symbol_id));
+            }
+        }
+    }
+
+    /// Lowers the condition `args` of `construct`, recording the symbol it lowers to.
+    fn add_condition(
+        &mut self,
+        args: &[mq_syntax::Shared<mq_syntax::CstNode>],
+        source_id: SourceId,
+        scope_id: ScopeId,
+        construct: SymbolId,
+    ) {
+        let outer = self.lowering_condition_of.replace(construct);
+        for cond in args.iter().filter(|arg| !arg.is_token()) {
+            self.add_expr(cond, source_id, scope_id, Some(construct));
+        }
+        self.lowering_condition_of = outer;
     }
 
     fn add_loop_expr(
@@ -957,9 +977,7 @@ impl Hir {
         scope_id: ScopeId,
         symbol_id: SymbolId,
     ) {
-        for cond in args.iter().filter(|arg| !arg.is_token()) {
-            self.add_expr(cond, source_id, scope_id, Some(symbol_id));
-        }
+        self.add_condition(args, source_id, scope_id, symbol_id);
         self.add_expr(then_branch, source_id, scope_id, Some(symbol_id));
     }
 
