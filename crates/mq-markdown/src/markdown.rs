@@ -286,6 +286,10 @@ impl Markdown {
                 // Results kept apart by dropped ones are written one line apart.
                 pre_position = None;
                 previous_rendered = previous;
+                // A line ending inside a paragraph keeps the next node in that paragraph.
+                if matches!(node, Node::Text(crate::Text { value, .. }) if value == "\n") {
+                    prev_index = Some(i);
+                }
                 continue;
             }
             previous_rendered = plain.then(|| value.clone());
