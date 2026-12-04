@@ -858,7 +858,9 @@ pub(crate) fn resolve_type_narrowings(
 ///
 /// References with a selector child (`node.row`) are left out: their type is the selector's
 /// output, not the variable's, so narrowing them would corrupt it. So are references that an
-/// assignment in the branch may reach, which read the assigned value rather than the tested one.
+/// assignment in the branch may reach, which read the assigned value rather than the tested one,
+/// and references in a `while`/`until` body step after an assignment in an earlier step, which ran
+/// after the loop condition.
 struct BranchRefs(FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>>);
 
 impl BranchRefs {
@@ -880,7 +882,11 @@ impl BranchRefs {
             let writes = assignments.get(&def_id).map_or(&[][..], Vec::as_slice);
             // A branch that is itself a reference (`if (is_h(x)): x`) belongs to its own branch.
             for branch_id in std::iter::once(ref_id).chain(walk_ancestors(hir, ref_id).map(|(id, _)| id)) {
-                if branches.contains(&branch_id) && !writes.iter().any(|&w| may_reach(hir, w, ref_id, branch_id)) {
+                if branches.contains(&branch_id)
+                    && !writes
+                        .iter()
+                        .any(|&w| may_reach(hir, w, ref_id, branch_id) || in_earlier_loop_step(hir, w, branch_id))
+                {
                     index.entry(branch_id).or_default().push((ref_id, def_id));
                 }
             }
@@ -943,6 +949,29 @@ fn may_reach(hir: &Hir, write: SymbolId, ref_id: SymbolId, branch_id: SymbolId) 
     walk_ancestors(hir, write)
         .take_while(|(id, _)| *id != branch_id)
         .any(|(id, _)| ref_loops.contains(&id))
+}
+
+/// Whether `write` is in a step of the `while`/`until` body that `step` is a later step of, so that
+/// it runs between the loop condition and `step` in the same turn.
+fn in_earlier_loop_step(hir: &Hir, write: SymbolId, step: SymbolId) -> bool {
+    let Some(loop_id) = hir.symbol(step).and_then(|sym| sym.parent).filter(|&id| {
+        hir.symbol(id)
+            .is_some_and(|sym| matches!(sym.kind, SymbolKind::While | SymbolKind::Until))
+    }) else {
+        return false;
+    };
+    let condition = hir.condition(loop_id);
+    let step_order = hir.symbol_insertion_order(step);
+    let mut child = write;
+    for (id, _) in walk_ancestors(hir, write) {
+        if id == loop_id {
+            return condition != Some(step)
+                && condition != Some(child)
+                && hir.symbol_insertion_order(child) < step_order;
+        }
+        child = id;
+    }
+    false
 }
 
 /// Whether `write` is in an arm of an `if` that `read` is outside of, in a later arm, so that one

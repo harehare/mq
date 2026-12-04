@@ -1073,6 +1073,12 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::guard_after_a_while_loop_with_an_env_condition_that_assigns_in_its_body(
     r#"let s = "A" | var m = 3 | let _ = while ($FLAG): m = downcase(s); | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
 )]
+#[case::loop_condition_narrowing_after_an_assignment_in_an_earlier_while_step(
+    r#"let s = "A" | var m = 3 | while (!is_none(m) && is_number(m)): m = downcase(s) | keys(m);"#
+)]
+#[case::loop_condition_narrowing_after_an_assignment_in_an_earlier_until_step(
+    r#"let s = "A" | var m = 3 | until (is_none(m) || !is_number(m)): m = downcase(s) | keys(m);"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),
@@ -1113,6 +1119,12 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 )]
 #[case::guard_after_an_assignment_in_an_until_body_with_an_env_condition(
     r#"let s = "A" | var m = 3 | until ($FLAG): m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0;"#
+)]
+#[case::guard_after_an_assignment_in_a_while_body_reads_the_assigned_value(
+    r#"let s = "A" | var m = 3 | while (!is_none(m) && is_number(m)): m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0;"#
+)]
+#[case::loop_condition_narrowing_before_an_assignment_in_a_later_while_step(
+    r#"let s = "A" | var m = 3 | while (!is_none(m) && is_number(m)): let k = m - 1 | m = downcase(s) | k;"#
 )]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);
