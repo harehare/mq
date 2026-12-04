@@ -869,6 +869,7 @@ impl BranchRefs {
             .filter_map(|(_, sym)| sym.parent)
             .collect();
         let assignments = assignments_by_def(hir);
+        let conditions = conditions_by_construct(hir);
         let mut index: FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>> = FxHashMap::default();
         for (ref_id, ref_sym) in hir.symbols() {
             if !matches!(ref_sym.kind, SymbolKind::Ref) || refs_with_selector_child.contains(&ref_id) {
@@ -880,7 +881,11 @@ impl BranchRefs {
             let writes = assignments.get(&def_id).map_or(&[][..], Vec::as_slice);
             // A branch that is itself a reference (`if (is_h(x)): x`) belongs to its own branch.
             for branch_id in std::iter::once(ref_id).chain(walk_ancestors(hir, ref_id).map(|(id, _)| id)) {
-                if branches.contains(&branch_id) && !writes.iter().any(|&w| may_reach(hir, w, ref_id, branch_id)) {
+                if branches.contains(&branch_id)
+                    && !writes
+                        .iter()
+                        .any(|&w| may_reach(hir, &conditions, w, ref_id, branch_id))
+                {
                     index.entry(branch_id).or_default().push((ref_id, def_id));
                 }
             }
@@ -923,15 +928,45 @@ fn assignments_by_def(hir: &Hir) -> FxHashMap<SymbolId, Vec<SymbolId>> {
     assignments
 }
 
+/// The condition of each `if`, `elif`, `unless`, `while` and `until`, which runs whenever the
+/// construct does and before its arms.
+fn conditions_by_construct(hir: &Hir) -> FxHashMap<SymbolId, SymbolId> {
+    let mut conditions: FxHashMap<SymbolId, SymbolId> = FxHashMap::default();
+    for (id, sym) in hir.symbols() {
+        if sym.kind == SymbolKind::Keyword {
+            continue;
+        }
+        if let Some(parent_id) = sym.parent
+            && hir.symbol(parent_id).is_some_and(|parent| {
+                matches!(
+                    parent.kind,
+                    SymbolKind::If | SymbolKind::Elif | SymbolKind::Unless | SymbolKind::While | SymbolKind::Until
+                )
+            })
+        {
+            conditions.entry(parent_id).or_insert(id);
+        }
+    }
+    conditions
+}
+
 /// Whether the assignment `write` inside `branch_id` may run before `ref_id` is read there: it
-/// comes first, or a loop in the branch runs it before the next turn. A reference in the
-/// assignment itself reads the value from before it.
-fn may_reach(hir: &Hir, write: SymbolId, ref_id: SymbolId, branch_id: SymbolId) -> bool {
+/// comes first in a path that can run both, or a loop in the branch runs it before the next
+/// turn. A reference in the assignment itself reads the value from before it.
+fn may_reach(
+    hir: &Hir,
+    conditions: &FxHashMap<SymbolId, SymbolId>,
+    write: SymbolId,
+    ref_id: SymbolId,
+    branch_id: SymbolId,
+) -> bool {
     let write_in_branch = write == branch_id || walk_ancestors(hir, write).any(|(id, _)| id == branch_id);
     if !write_in_branch || walk_ancestors(hir, ref_id).any(|(id, _)| id == write) {
         return false;
     }
-    if hir.symbol_insertion_order(write) < hir.symbol_insertion_order(ref_id) {
+    if hir.symbol_insertion_order(write) < hir.symbol_insertion_order(ref_id)
+        && !in_exclusive_arms(hir, conditions, write, ref_id)
+    {
         return true;
     }
     let ref_loops: FxHashSet<SymbolId> = walk_ancestors(hir, ref_id)
@@ -942,6 +977,33 @@ fn may_reach(hir: &Hir, write: SymbolId, ref_id: SymbolId, branch_id: SymbolId) 
     walk_ancestors(hir, write)
         .take_while(|(id, _)| *id != branch_id)
         .any(|(id, _)| ref_loops.contains(&id))
+}
+
+/// Whether `write` is in an arm of an `if` that `read` is outside of, in a later arm, so that one
+/// evaluation of the `if` runs at most one of them. A write in the condition of an `elif` runs
+/// before every later arm and is in none.
+fn in_exclusive_arms(hir: &Hir, conditions: &FxHashMap<SymbolId, SymbolId>, write: SymbolId, read: SymbolId) -> bool {
+    let read_path: Vec<SymbolId> = std::iter::once(read)
+        .chain(walk_ancestors(hir, read).map(|(id, _)| id))
+        .collect();
+    let mut write_child = write;
+    for (id, sym) in walk_ancestors(hir, write) {
+        if let Some(pos) = read_path.iter().position(|&r| r == id) {
+            let in_condition = |construct: SymbolId, node: SymbolId| {
+                conditions.get(&construct).is_some_and(|&cond| {
+                    node == cond || walk_ancestors(hir, node).any(|(ancestor, _)| ancestor == cond)
+                })
+            };
+            return sym.kind == SymbolKind::If
+                && pos > 0
+                && read_path[pos - 1] != write_child
+                && !in_condition(id, write_child)
+                && !(hir.symbol(write_child).is_some_and(|s| s.kind == SymbolKind::Elif)
+                    && in_condition(write_child, write));
+        }
+        write_child = id;
+    }
+    false
 }
 
 fn is_loop(sym: &mq_hir::Symbol) -> bool {
@@ -1090,6 +1152,8 @@ struct DefFacts<'a> {
     /// Definitions whose first child is a literal (Number, String, Bool, None). Variables
     /// initialized from calls or expressions may hold different types at runtime.
     literal_initialized: FxHashSet<SymbolId>,
+    /// The condition of each conditional or loop that has one.
+    conditions: FxHashMap<SymbolId, SymbolId>,
 }
 
 impl<'a> DefFacts<'a> {
@@ -1101,6 +1165,7 @@ impl<'a> DefFacts<'a> {
             assignments,
             assigned_values: FxHashMap::default(),
             literal_initialized: FxHashSet::default(),
+            conditions: conditions_by_construct(hir),
         };
         let mut seen_parents: FxHashSet<SymbolId> = FxHashSet::default();
         for (id, sym) in hir.symbols() {
@@ -1133,16 +1198,17 @@ impl<'a> DefFacts<'a> {
     /// run after the guard. Otherwise the last assignment that always runs before the guard gives
     /// it, if its value is known.
     fn source_at(&self, def_id: SymbolId, guard: SymbolId) -> Option<SymbolId> {
+        self.source_at_depth(def_id, guard, 0)
+    }
+
+    fn source_at_depth(&self, def_id: SymbolId, guard: SymbolId, depth: usize) -> Option<SymbolId> {
+        const MAX_CALL_DEPTH: usize = 8;
         let hir = self.hir;
         let Some(assigns) = self.assignments.get(&def_id) else {
             return Some(def_id);
         };
         let guard_order = hir.symbol_insertion_order(guard);
         let guard_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, guard).map(|(id, _)| id).collect();
-        // A function reads a captured variable when it is called, which source order does not tell.
-        let guard_function = walk_ancestors(hir, guard)
-            .find(|(_, sym)| matches!(sym.kind, SymbolKind::Function(_)))
-            .map(|(id, _)| id);
         // An assignment in a function body runs whenever the function is called, so it may come
         // after the guard wherever it is written.
         if assigns.iter().any(|&assign| {
@@ -1151,22 +1217,31 @@ impl<'a> DefFacts<'a> {
         }) {
             return None;
         }
+        // A function reads a captured variable when it is called, so what reaches its only call
+        // reaches the guard, as long as the function assigns none of it.
+        let guard_function = walk_ancestors(hir, guard)
+            .find(|(_, sym)| matches!(sym.kind, SymbolKind::Function(_)))
+            .map(|(id, _)| id);
+        if let Some(function) = guard_function
+            && !assigns
+                .iter()
+                .any(|&assign| walk_ancestors(hir, assign).any(|(id, _)| id == function))
+        {
+            return match self.only_call(function) {
+                Some(call) if depth < MAX_CALL_DEPTH => self.source_at_depth(def_id, call, depth + 1),
+                _ => None,
+            };
+        }
         let (before, after) =
             assigns.split_at(assigns.partition_point(|&id| hir.symbol_insertion_order(id) < guard_order));
         // The last one before the guard runs whenever the guard does, so the earlier ones do not
         // reach it.
         let reaching = *before.last()?;
-        // It always runs before the guard only as a step of a sequence around it. As the direct
-        // child of a conditional or loop it is one arm, which may be skipped (`if (c): x = v elif
-        // (guard): ...`), and `&&`/`||` may skip their right operand.
-        let in_sequence = hir.symbol(reaching).and_then(|sym| sym.parent).is_none_or(|parent| {
-            guard_ancestors.contains(&parent)
-                && hir
-                    .symbol(parent)
-                    .is_some_and(|sym| matches!(sym.kind, SymbolKind::Block | SymbolKind::Function(_)))
-        });
         let in_guard_function = guard_function.is_none_or(|f| walk_ancestors(hir, reaching).any(|(id, _)| id == f));
-        if !in_sequence || !in_guard_function {
+        if !in_guard_function
+            || guard_ancestors.contains(&reaching)
+            || !self.always_runs_before(reaching, &guard_ancestors)
+        {
             return None;
         }
         // A loop around the guard runs an assignment after it before the guard's next turn.
@@ -1181,6 +1256,42 @@ impl<'a> DefFacts<'a> {
         } else {
             self.assigned_values.get(&reaching).copied()
         }
+    }
+
+    /// Whether `assign`, which comes before a guard with `guard_ancestors`, runs whenever the
+    /// guard does: as a step of a sequence around it, or as the condition of a construct that
+    /// the guard is a later part of. As any other child of a conditional or loop it is one arm,
+    /// which may be skipped (`if (c): x = v elif (guard): ...`), and `&&`/`||` may skip their
+    /// right operand.
+    fn always_runs_before(&self, assign: SymbolId, guard_ancestors: &FxHashSet<SymbolId>) -> bool {
+        let hir = self.hir;
+        let Some(parent_id) = hir.symbol(assign).and_then(|sym| sym.parent) else {
+            return true;
+        };
+        let Some(parent) = hir.symbol(parent_id) else {
+            return false;
+        };
+        match parent.kind {
+            SymbolKind::Block | SymbolKind::Function(_) => guard_ancestors.contains(&parent_id),
+            _ if self.conditions.get(&parent_id) == Some(&assign) => {
+                // An `elif` condition runs before the arms after it, which are its siblings.
+                let construct = if parent.kind == SymbolKind::Elif {
+                    parent.parent
+                } else {
+                    Some(parent_id)
+                };
+                construct.is_some_and(|id| guard_ancestors.contains(&id))
+            }
+            _ => false,
+        }
+    }
+
+    /// The only use of `function`, if it is a direct call outside the function itself. Any other
+    /// use may call it at another time.
+    fn only_call(&self, function: SymbolId) -> Option<SymbolId> {
+        let hir = self.hir;
+        let [(call, sym)] = hir.references(function).try_into().ok()?;
+        (sym.kind == SymbolKind::Call && !walk_ancestors(hir, call).any(|(id, _)| id == function)).then_some(call)
     }
 }
 

@@ -836,6 +836,18 @@ fn test_unreachable_then_branch_reports_nothing(#[case] code: &str) {
 #[case::pending_complement_rules_out_a_tuple_under_opposing_array_guards_reversed(
     r#"let xs = [[1, "a"]] | let m = first(xs) | if (is_array(m) && !is_array(m)): keys(m) else: 0"#
 )]
+#[case::guard_narrowing_of_a_read_in_an_arm_exclusive_with_the_assignment(
+    r#"let flag = is_none(self) | var m = {"a": 1} | if (!is_dict(m)): 0 else: if (flag): m = "x" else: keys(m)"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_the_condition_before_an_elif(
+    r#"let s = "A" | var m = 3 | false | if (m = downcase(s)): 0 elif (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_captured_variable_that_changes_before_its_only_call(
+    r#"let s = "A" | var m = 3 | m = len(s) | def f(): if (!is_none(m) && is_number(m)): keys(m) else: 0; | m = downcase(s) | f()"#
+)]
+#[case::pending_complement_of_a_captured_variable_assigned_before_its_only_call(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | def f(): if (!is_none(m) && is_number(m)): keys(m) else: 0; | f()"#
+)]
 fn test_narrowing_and_set_report_nothing_for_valid_programs(#[case] code: &str) {
     let result = check_types_with_builtins(code);
     assert!(result.is_empty(), "valid program must not report: {:?}", result);
@@ -1027,6 +1039,18 @@ fn test_strict_array_heterogeneous_is_an_error() {
 )]
 #[case::pending_complement_of_a_variable_reassigned_later_in_a_loop_in_the_branch(
     r#"let ds = [{"a": 1}] | let s = "A" | var m = 0 | m = first(ds) | if (!is_none(m)): do var i = 0 | while (i < 2): do i += 1 | let k = keys(m) | m = downcase(s) | k end end else: 0"#
+)]
+#[case::read_in_an_arm_exclusive_with_the_assignment_keeps_the_variable_type_in_a_loop(
+    r#"var m = {"a": 1} | if (!is_dict(m)): 0 else: do var i = 0 | while (i < 2): do i += 1 | if (i == 1): m = "x" else: keys(m) end end"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_a_short_circuit_condition_before_an_elif(
+    r#"let s = "A" | var m = downcase(s) | if (false && (m = 3)): 0 elif (!is_none(m) && is_string(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_captured_variable_of_a_function_called_twice(
+    r#"let s = "A" | var m = 3 | m = len(s) | def f(): if (!is_none(m) && is_number(m)): m - 1 else: 0; | f() | m = downcase(s) | def g(): if (!is_none(m) && is_string(m)): keys(m) else: 0; | g() | g()"#
+)]
+#[case::pending_complement_of_a_captured_variable_assigned_in_the_function_after_the_guard(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | def f(): do let r = if (!is_none(m) && is_string(m)): keys(m) else: 0 | m = 3 | r end; | f()"#
 )]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
