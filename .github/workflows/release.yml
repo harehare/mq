@@ -65,9 +65,16 @@ jobs:
           tool: cargo-cyclonedx
       - name: Generate SBOM
         shell: bash
+        # Cargo unifies features across workspace members, so generate the SBOM
+        # from a copy whose only member is mq-run to match the `mq` build.
         run: |
-          cargo cyclonedx --manifest-path crates/mq-run/Cargo.toml --target ${{ matrix.target }} --format json --spec-version 1.5 --override-filename mq-${{ matrix.asset_name }}
-          mv crates/mq-run/mq-${{ matrix.asset_name }}.json target/${{ matrix.target }}/release/mq-${{ matrix.asset_name }}.cdx.json
+          src="$RUNNER_TEMP/sbom-src"
+          mkdir -p "$src"
+          git archive HEAD | tar -x -C "$src"
+          perl -0pi -e 's/^members = \[.*?^\]/members = ["crates\/mq-run"]/ms' "$src/Cargo.toml"
+          grep -q '^members = \["crates/mq-run"\]$' "$src/Cargo.toml"
+          cargo cyclonedx --manifest-path "$src/crates/mq-run/Cargo.toml" --target ${{ matrix.target }} --format json --spec-version 1.5 --override-filename mq-${{ matrix.asset_name }}
+          mv "$src/crates/mq-run/mq-${{ matrix.asset_name }}.json" target/${{ matrix.target }}/release/mq-${{ matrix.asset_name }}.cdx.json
       - name: Rename artifact
         run: |
           mv target/${{ matrix.target }}/release/mq${{ matrix.ext }} target/${{ matrix.target }}/release/mq-${{ matrix.asset_name}}${{ matrix.ext }}
