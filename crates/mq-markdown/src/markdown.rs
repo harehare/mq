@@ -902,6 +902,40 @@ mod tests {
         assert_eq!(md.to_string(), expected);
     }
 
+    #[rstest]
+    #[case::after_a_paragraph("Intro\n# Install\n\nRun.\n", "Intro\n\nReplacement\n\nRun.\n")]
+    #[case::after_a_list_item("- a\n# Install\n\nRun.\n", "- a\n\nReplacement\n\nRun.\n")]
+    #[case::after_a_nested_list_item("- a\n  - b\n# Install\n", "- a\n  - b\n\nReplacement\n")]
+    #[case::before_a_paragraph("# Install\nIntro\n", "Replacement\n\nIntro\n")]
+    #[case::after_inline_html("a <b>x</b>\n# Install\n", "a <b>x</b>\n\nReplacement\n")]
+    #[case::before_inline_html("# Install\n<span>x</span> y\n", "Replacement\n\n<span>x</span> y\n")]
+    #[case::after_a_comment_block("<!-- c -->\n# Install\n", "<!-- c -->\nReplacement\n")]
+    #[case::before_an_html_block("# Install\n<div>\nx\n</div>\n", "Replacement\n<div>\nx\n</div>\n")]
+    fn test_paragraph_replacing_a_heading_stays_apart(#[case] input: &str, #[case] expected: &str) {
+        let mut md = Markdown::from_markdown_str(input).unwrap();
+        let heading = md
+            .nodes
+            .iter_mut()
+            .find(|node| matches!(node, Node::Heading(_)))
+            .unwrap();
+        *heading = Node::Text(crate::Text {
+            value: "Replacement".to_string(),
+            position: heading.position(),
+        });
+        assert_eq!(md.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::soft_breaks("a\n*b*\nc\n")]
+    #[case::hard_break("a\\\n*b*\n")]
+    #[case::html_after_a_paragraph("a\n<div>\nb\n</div>\n")]
+    #[case::html_after_a_list("- a\n<!-- c -->\n")]
+    #[case::links_on_their_own_lines("[a](u)\n[b](v)\n")]
+    #[case::inline_html_on_the_next_line("a\n<b>x</b>\n")]
+    fn test_adjacent_lines_stay_together(#[case] input: &str) {
+        assert_eq!(Markdown::from_markdown_str(input).unwrap().to_string(), input);
+    }
+
     #[test]
     fn test_markdown_to_html() {
         let md = "# Hello".parse::<Markdown>().unwrap();

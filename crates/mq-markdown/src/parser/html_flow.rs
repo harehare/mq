@@ -4,7 +4,7 @@ use super::scan::skip_blanks;
 
 /// The kind of an HTML block, which decides how it ends.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     /// `<script`, `<pre`, `<style` or `<textarea`: ends at a line with any of their closing tags.
     Raw,
     /// `<!--`: ends at a line with `-->`.
@@ -89,7 +89,7 @@ const BLOCK_NAMES: [&str; 62] = [
 ];
 
 /// Recognizes the start of an HTML block in `rest`, the line without its indentation.
-pub(super) fn start(rest: &str) -> Option<Kind> {
+pub(crate) fn start(rest: &str) -> Option<Kind> {
     let after = rest.strip_prefix('<')?;
     if after.starts_with("!--") {
         Some(Kind::Comment)

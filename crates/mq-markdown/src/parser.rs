@@ -13,7 +13,7 @@ mod code;
 mod definition;
 pub(crate) mod error;
 mod flavor;
-mod html_flow;
+pub(crate) mod html_flow;
 mod inline;
 mod line;
 mod mdx;

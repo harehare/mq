@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::markdown::last_line;
+use crate::parser::html_flow::{self, Kind as HtmlKind};
 use std::cell::Cell;
 
 thread_local! {
@@ -846,7 +847,23 @@ pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, r
         && previous.is_some_and(Node::is_paragraph_text);
     // A footnote ends where the next line starts, so a block after it needs a blank line.
     let footnote = matches!(previous, Some(Node::Footnote(_))) && !matches!(node, Node::Footnote(_));
-    if lazy || setext || footnote { 2 } else { count }
+    let opens_text = |node: &Node| match node {
+        Node::Html(Html { value, .. }) => matches!(html_flow::start(value), None | Some(HtmlKind::Complete)),
+        node => node.is_paragraph_text(),
+    };
+    let holds_text = |node: &Node| match node {
+        Node::List(_) => true,
+        Node::Text(Text { value, .. }) => !value.ends_with('\n'),
+        Node::Html(Html { value, .. }) => {
+            matches!(
+                html_flow::start(value),
+                None | Some(HtmlKind::Basic | HtmlKind::Complete)
+            )
+        }
+        node => node.is_paragraph_text(),
+    };
+    let joined = count == 1 && opens_text(node) && previous.is_some_and(holds_text);
+    if lazy || setext || footnote || joined { 2 } else { count }
 }
 
 /// Writes an item, or the rest of one that follows the items nested in it, inside a container.
