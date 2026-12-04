@@ -1221,10 +1221,10 @@ impl<'a> DefFacts<'a> {
     }
 
     /// Whether `assign`, which comes before a guard with `guard_ancestors`, runs whenever the
-    /// guard does: as a step of a sequence around it, or as the condition of a construct that
-    /// the guard is a later part of. As any other child of a conditional or loop it is one arm,
-    /// which may be skipped (`if (c): x = v elif (guard): ...`), and `&&`/`||` may skip their
-    /// right operand.
+    /// guard does: as a step of a sequence or `while`/`until` body around it, or as the condition
+    /// of a construct that the guard is a later part of. As any other child of a conditional or
+    /// loop it is one arm, which may be skipped (`if (c): x = v elif (guard): ...`), and `&&`/`||`
+    /// may skip their right operand.
     fn always_runs_before(&self, assign: SymbolId, guard_ancestors: &FxHashSet<SymbolId>) -> bool {
         let hir = self.hir;
         let Some(parent_id) = hir.symbol(assign).and_then(|sym| sym.parent) else {
@@ -1243,6 +1243,14 @@ impl<'a> DefFacts<'a> {
                     Some(parent_id)
                 };
                 construct.is_some_and(|id| guard_ancestors.contains(&id))
+            }
+            // A step of a `while` or `until` body runs before the later steps of the same turn,
+            // but not before the condition.
+            SymbolKind::While | SymbolKind::Until => {
+                guard_ancestors.contains(&parent_id)
+                    && hir
+                        .condition(parent_id)
+                        .is_none_or(|cond| !guard_ancestors.contains(&cond))
             }
             _ => false,
         }

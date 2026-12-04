@@ -1070,6 +1070,9 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::outer_narrowing_in_the_else_arm_of_an_env_condition_with_a_var_then_arm(
     r#"var m = {"a": 1} | if (!is_dict(m)): 0 else: if ($FLAG): var ignored = (m = "x") else: upcase(m)"#
 )]
+#[case::guard_after_a_while_loop_with_an_env_condition_that_assigns_in_its_body(
+    r#"let s = "A" | var m = 3 | let _ = while ($FLAG): m = downcase(s); | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),
@@ -1105,6 +1108,12 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 #[case::body_that_catches_the_failure(r#"def f(x): try: abs(x) catch: 0; | f("a")"#)]
 #[case::parameter_that_is_assigned(r#"def f(x): var y = x | y = 1 | abs(y); | f("a")"#)]
 #[case::pipe_into_a_call_that_takes_it(r#"def f(x): x | upcase(); | "a" | f()"#)]
+#[case::guard_after_an_assignment_in_a_while_body_with_an_env_condition(
+    r#"let s = "A" | var m = 3 | while ($FLAG): m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0;"#
+)]
+#[case::guard_after_an_assignment_in_an_until_body_with_an_env_condition(
+    r#"let s = "A" | var m = 3 | until ($FLAG): m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0;"#
+)]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);
     assert!(
