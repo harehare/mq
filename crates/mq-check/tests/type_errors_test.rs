@@ -1100,6 +1100,15 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::inner_until_exit_narrows_to_a_string_after_an_earlier_write(
     r#"let s = "A" | var m = 3 | while (true): m = 3 | until (is_string(m)): m = downcase(s); | let r = m - 1 | m = 3 | break: r;"#
 )]
+#[case::read_after_calling_a_later_closure_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let reset = fn(): m = downcase(s); | reset() | m - 1"#
+)]
+#[case::read_after_a_later_def_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = reset() | m - 1 | def reset(): m = downcase(s);"#
+)]
+#[case::read_after_a_closure_stored_on_an_earlier_turn(
+    r#"let s = "A" | var m = 3 | var g = fn(): 0; | var i = 0 | while (i < 2): until (is_number(m)): m = 3; | g() | let r = m - 1 | g = fn(): m = downcase(s); | i += 1;"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),
@@ -1203,6 +1212,9 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 )]
 #[case::break_in_an_inner_foreach_iterable_leaves_the_outer_until(
     r#"let s = "A" | var m = downcase(s) | until (is_number(m)): foreach (x, if (true): break else: [1]): x;; | upcase(m)"#
+)]
+#[case::read_before_creating_a_closure_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | reset() | r"#
 )]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);

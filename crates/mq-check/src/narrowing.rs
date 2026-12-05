@@ -833,7 +833,7 @@ pub(crate) fn resolve_type_narrowings(
 /// references in a `while`/`until` body step after an assignment in an earlier step, which ran
 /// after the loop condition, and references in a step after a loop that follow an assignment
 /// between the loop and that step, or that a function defined there reads, or for a variable
-/// that a function assigns.
+/// that a function existing at the read assigns.
 struct BranchRefs(FxHashMap<(SymbolId, Origin), Vec<(SymbolId, SymbolId)>>);
 
 /// `None` for a guard the branch runs under, or the loop whose exit it follows.
@@ -876,7 +876,8 @@ impl BranchRefs {
                                 // A function defined after a loop may run after any later write,
                                 // and a function that writes the variable may be called anywhere.
                                 if writes.reassigned(def_id)
-                                    && (in_function(hir, ref_id, branch_id) || writes.in_closure(def_id))
+                                    && (in_function(hir, ref_id, branch_id)
+                                        || writes.closure_may_exist(hir, def_id, branch_id))
                                 {
                                     Some(u32::MAX)
                                 } else {
@@ -910,8 +911,9 @@ struct Writes {
     /// Sorted insertion orders of the steps of each pipe chain, by parent, that assign a variable.
     steps: FxHashMap<(SymbolId, Option<SymbolId>, Option<SourceId>), Vec<u32>>,
     reassigned: FxHashSet<SymbolId>,
-    /// Variables assigned in a function nested in their scope, which runs where it is called.
-    in_closure: FxHashSet<SymbolId>,
+    /// The outermost functions nested in each variable's scope that assign it, which run where
+    /// they are called.
+    closures: FxHashMap<SymbolId, Vec<SymbolId>>,
 }
 
 impl Writes {
@@ -920,16 +922,19 @@ impl Writes {
             inside: FxHashMap::default(),
             steps: FxHashMap::default(),
             reassigned: FxHashSet::default(),
-            in_closure: FxHashSet::default(),
+            closures: FxHashMap::default(),
         };
         for (def_id, assigns) in assignments_by_def(hir) {
             writes.reassigned.insert(def_id);
             let def_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, def_id).map(|(id, _)| id).collect();
             for write in assigns {
-                if walk_ancestors(hir, write)
-                    .any(|(id, sym)| matches!(sym.kind, SymbolKind::Function(_)) && !def_ancestors.contains(&id))
+                if let Some(closure) = walk_ancestors(hir, write)
+                    .take_while(|(id, _)| !def_ancestors.contains(id))
+                    .filter(|(_, sym)| matches!(sym.kind, SymbolKind::Function(_)))
+                    .last()
+                    .map(|(id, _)| id)
                 {
-                    writes.in_closure.insert(def_id);
+                    writes.closures.entry(def_id).or_default().push(closure);
                 }
                 for id in std::iter::once(write).chain(walk_ancestors(hir, write).map(|(id, _)| id)) {
                     writes.inside.entry((def_id, id)).or_default().push(write);
@@ -954,8 +959,31 @@ impl Writes {
         self.reassigned.contains(&def_id)
     }
 
-    fn in_closure(&self, def_id: SymbolId) -> bool {
-        self.in_closure.contains(&def_id)
+    /// Whether a function assigning `def_id` may already exist when `step` runs. Only a lambda
+    /// created in a later step of the same pipe chain does not, unless an assignment stores it,
+    /// which can carry it into a later turn of an enclosing loop. A `def` is hoisted.
+    fn closure_may_exist(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> bool {
+        let Some(step_sym) = hir.symbol(step) else {
+            return true;
+        };
+        let step_order = hir.symbol_insertion_order(step);
+        self.closures.get(&def_id).into_iter().flatten().any(|&closure| {
+            if hir.symbol(closure).is_none_or(|sym| sym.value.is_some()) {
+                return true;
+            }
+            for (id, sym) in std::iter::once(closure)
+                .filter_map(|id| hir.symbol(id).map(|sym| (id, sym)))
+                .chain(walk_ancestors(hir, closure))
+            {
+                if sym.kind == SymbolKind::Assign {
+                    return true;
+                }
+                if sym.parent == step_sym.parent && sym.source.source_id == step_sym.source.source_id {
+                    return hir.symbol_insertion_order(id) <= step_order;
+                }
+            }
+            true
+        })
     }
 
     fn inside(&self, def_id: SymbolId, id: SymbolId) -> &[SymbolId] {
