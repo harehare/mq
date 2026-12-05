@@ -3544,6 +3544,11 @@ fn test_section_flag_on_update_keeps_the_source_outside_the_section() {
     r#"if (is_h1()): first(to_markdown("Replacement")) else: self"#,
     "> Outside\n\nReplacement\n\nRun.\n"
 )]
+#[case::removed_heading_after_a_quote(
+    "> Outside\n# Install\nRun.\n",
+    "if (is_h1()): [] else: self",
+    "> Outside\n\nRun.\n"
+)]
 #[case::paragraph_after_inline_html(
     "Outside <!-- c -->\n# Install\n\nRun.\n",
     r#"if (is_h1()): first(to_markdown("Replacement")) else: self"#,
