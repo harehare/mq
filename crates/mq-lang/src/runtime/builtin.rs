@@ -6971,16 +6971,15 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
 
             match node {
                 mq_markdown::Node::TableCell(mq_markdown::TableCell { column, row, .. }) => {
-                    let matches_pos = |spec: Option<&RuntimeValue>, actual: usize| -> bool {
+                    // Compare as f64: every u32 is exact there, and a cast to usize would saturate.
+                    let matches_pos = |spec: Option<&RuntimeValue>, actual: u32| -> bool {
                         match spec {
                             None | Some(RuntimeValue::None) => true,
-                            Some(RuntimeValue::Number(n)) => {
-                                n.is_int() && n.value() >= 0.0 && actual == n.value() as usize
-                            }
+                            Some(RuntimeValue::Number(n)) => n.value() == f64::from(actual),
                             _ => false,
                         }
                     };
-                    matches_pos(args.first(), *row as usize) && matches_pos(args.get(1), *column as usize)
+                    matches_pos(args.first(), *row) && matches_pos(args.get(1), *column)
                 }
                 _ => false,
             }

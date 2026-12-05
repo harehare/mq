@@ -3614,6 +3614,24 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(2.into())],
         false
     )]
+#[case::table_max_row_match(
+        Node::TableCell(mq_markdown::TableCell { column: 0, row: u32::MAX, values: vec![], position: None }),
+        Selector::Table(None, None),
+        vec![RuntimeValue::Number(f64::from(u32::MAX).into())],
+        true
+    )]
+#[case::table_beyond_max_row_no_match(
+        Node::TableCell(mq_markdown::TableCell { column: 0, row: u32::MAX, values: vec![], position: None }),
+        Selector::Table(None, None),
+        vec![RuntimeValue::Number((f64::from(u32::MAX) + 1.0).into())],
+        false
+    )]
+#[case::table_fractional_row_no_match(
+        Node::TableCell(mq_markdown::TableCell { column: 0, row: 1, values: vec![], position: None }),
+        Selector::Table(None, None),
+        vec![RuntimeValue::Number(1.5.into())],
+        false
+    )]
 #[case::table_no_args_fallback(
         Node::TableCell(mq_markdown::TableCell { column: 0, row: 0, values: vec![], position: None }),
         Selector::Table(None, None),
