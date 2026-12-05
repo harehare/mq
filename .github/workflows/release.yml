@@ -324,7 +324,7 @@ jobs:
         uses: actions/download-artifact@v8.0.2
         with:
           name: release-checksums
-          path: target
+          path: target/checksums
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4.2.2
         with:
@@ -348,7 +348,7 @@ jobs:
         uses: actions/download-artifact@v8.0.2
         with:
           name: release-checksums
-          path: target
+          path: target/checksums
       - name: Create Release
         run: |
           gh release create "$TAG_NAME" \
