@@ -983,16 +983,22 @@ impl Writes {
     }
 
     /// Whether a function assigning `def_id` may already exist when `step` runs. Only a lambda
-    /// created in a later step of the same pipe chain does not, unless an assignment stores it or
-    /// its binding is read, which can carry it into a later turn of an enclosing loop. A `def` is
-    /// hoisted.
+    /// created in a later step of the same pipe chain does not, unless an assignment stores it, or
+    /// its binding is read and a loop or function inside the variable's scope can run the chain
+    /// again, carrying it into a later turn. A `def` is hoisted.
     fn closure_may_exist(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> bool {
         let Some(step_sym) = hir.symbol(step) else {
             return true;
         };
         let step_order = hir.symbol_insertion_order(step);
+        let chain_repeats = || {
+            let def_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, def_id).map(|(id, _)| id).collect();
+            walk_ancestors(hir, step)
+                .take_while(|(id, _)| !def_ancestors.contains(id))
+                .any(|(_, sym)| is_loop(sym) || matches!(sym.kind, SymbolKind::Function(_)))
+        };
         self.closures.get(&def_id).into_iter().flatten().any(|&closure| {
-            if self.escaping.contains(&closure) || hir.symbol(closure).is_none_or(|sym| sym.value.is_some()) {
+            if hir.symbol(closure).is_none_or(|sym| sym.value.is_some()) {
                 return true;
             }
             for (id, sym) in std::iter::once(closure)
@@ -1003,7 +1009,8 @@ impl Writes {
                     return true;
                 }
                 if sym.parent == step_sym.parent && sym.source.source_id == step_sym.source.source_id {
-                    return hir.symbol_insertion_order(id) <= step_order;
+                    return hir.symbol_insertion_order(id) <= step_order
+                        || (self.escaping.contains(&closure) && chain_repeats());
                 }
             }
             true

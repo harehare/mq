@@ -1219,6 +1219,12 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 #[case::read_before_creating_a_closure_that_writes_the_variable(
     r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | reset() | r"#
 )]
+#[case::read_before_creating_a_closure_that_is_called_through_a_later_alias(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | let alias = reset | alias() | r"#
+)]
+#[case::read_in_a_loop_body_before_a_closure_aliased_in_a_loop_owning_the_variable(
+    r#"let s = "A" | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | let alias = reset | alias() | i += r;"#
+)]
 #[case::read_in_a_loop_before_creating_a_bound_closure_that_is_only_called(
     r#"let s = "A" | var m = 3 | var i = 0 | while (i < 2): until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | reset() | i += r;"#
 )]
