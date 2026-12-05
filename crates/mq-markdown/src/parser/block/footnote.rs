@@ -13,7 +13,7 @@ pub(super) struct FootnoteMarker<'a> {
 }
 
 pub(super) fn footnote_marker<'a>(line: &Line<'a>) -> Option<FootnoteMarker<'a>> {
-    if !line.flavor.has_gfm() {
+    if !line.flavor().has_gfm() {
         return None;
     }
     let Indent { columns, bytes: indent } = line.indent();

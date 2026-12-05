@@ -34,18 +34,18 @@ pub(super) fn html_block(lines: &[Line<'_>], start: usize, kind: HtmlKind, block
                     }
                 }
                 // A block that never ends runs to the end of the document, line ending included.
-                unterminated = !ended && lines[last].eof && !lines[last].eol.is_empty();
+                unterminated = !ended && lines[last].eof && !lines[last].eol().is_empty();
             }
         }
     }
 
     let parts = lines[start..=last]
         .iter()
-        .map(|line| (line.text, line.eol))
+        .map(|line| (line.text, line.eol()))
         .collect::<Vec<_>>();
     let mut value = join_lines(&parts);
     let end = if unterminated {
-        value.push_str(lines[last].eol);
+        value.push_str(lines[last].eol());
         Point {
             line: lines[last].number + 1,
             column: 1,
@@ -66,5 +66,5 @@ pub(super) fn html_block(lines: &[Line<'_>], start: usize, kind: HtmlKind, block
 
 /// The kind of HTML block that starts at `rest`, in a flavor that has HTML.
 pub(super) fn html_start(line: &Line<'_>, rest: &str) -> Option<HtmlKind> {
-    line.flavor.has_html().then(|| html_flow::start(rest)).flatten()
+    line.flavor().has_html().then(|| html_flow::start(rest)).flatten()
 }

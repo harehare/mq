@@ -90,10 +90,10 @@ pub(super) fn mdx_flow(lines: &[Line<'_>], start: usize, blocks: &mut Vec<Block>
         let mut source = InlineSource::new(
             lines[start..end]
                 .iter()
-                .map(|line| (line.text, line.eol, line.point(0))),
+                .map(|line| (line.text, line.eol(), line.point(0))),
         );
         // The last line has its line ending, unless the document ends without one.
-        source.text.push_str(lines[end - 1].eol);
+        source.text.push_str(lines[end - 1].eol());
         // The container ends but the document goes on after it.
         let container_end = end == lines.len() && lines.last().is_some_and(|line| !line.eof);
         match flow_items(&source) {
@@ -170,7 +170,7 @@ pub(super) fn blocks_lazy_continuation(lines: &[Line<'_>], index: usize) -> bool
 /// Whether `line` can start flow content: it is MDX and begins with a tag or an expression. The rule
 /// that parses flow content and the checks of what a paragraph can continue all start from this.
 pub(super) fn may_start_flow(line: &Line<'_>) -> bool {
-    line.flavor.has_jsx() && matches!(line.text.as_bytes().get(line.ws), Some(b'<' | b'{'))
+    line.flavor().has_jsx() && matches!(line.text.as_bytes().get(line.ws()), Some(b'<' | b'{'))
 }
 
 pub(super) fn probe_mdx_flow(lines: &[Line<'_>], index: usize) -> Option<FlowOutcome> {
@@ -193,7 +193,7 @@ pub(super) fn flow_start(line: &Line<'_>) -> Option<FlowStart> {
     }
     // The line ending counts, unless the document ends here.
     let mut source = InlineSource::new(std::iter::once((line.text, "", line.point(0))));
-    source.text.push_str(line.eol);
+    source.text.push_str(line.eol());
     match flow_items(&source) {
         Flow::Nok(_) => None,
         Flow::More(_) => Some(FlowStart::Pending),

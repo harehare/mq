@@ -276,7 +276,7 @@ pub(super) struct Esm;
 impl BlockRule for Esm {
     fn parse(cx: &Cx<'_, '_>, blocks: &mut Vec<Block>) -> Option<Step> {
         let line = cx.line;
-        if !(line.flavor.has_jsx()
+        if !(line.flavor().has_jsx()
             && cx.depth == 0
             && cx.indent.bytes == 0
             && (line.text.starts_with("import ") || line.text.starts_with("export ")))
@@ -296,7 +296,7 @@ impl BlockRule for Esm {
         }
         let parts = cx.lines[cx.index..end]
             .iter()
-            .map(|line| (line.text, line.eol))
+            .map(|line| (line.text, line.eol()))
             .collect::<Vec<_>>();
         blocks.push(Block::Node(Node::MdxJsEsm(MdxJsEsm {
             value: join_lines(&parts).into(),

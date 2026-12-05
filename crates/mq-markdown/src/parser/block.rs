@@ -9,7 +9,7 @@ use super::definition;
 use super::flavor::Flavor;
 use super::html_flow::{self, Kind as HtmlKind};
 use super::inline;
-use super::line::{BOM, Indent, Line, leading_ws, split_lines, tab_stops};
+use super::line::{BOM, Indent, Line, Source, leading_ws, split_lines, to_u32};
 use super::mdx_flow::{FlowOutcome, absorbed_until, blocks_lazy_continuation, probe_mdx_flow};
 use super::table;
 mod collect;
@@ -43,8 +43,8 @@ struct Interrupt {
 }
 
 pub(super) fn parse(src: &str, flavor: Flavor, read_frontmatter: bool) -> Vec<Block> {
-    let stops = tab_stops(src);
-    let mut lines = split_lines(src, flavor, &stops);
+    let source = Source::new(src, flavor);
+    let mut lines = split_lines(&source);
     // A byte order mark at the start of the document is not content.
     if let Some(first) = lines.first_mut().filter(|line| line.text.starts_with(BOM)) {
         let mark = BOM.len_utf8();
@@ -52,9 +52,8 @@ pub(super) fn parse(src: &str, flavor: Flavor, read_frontmatter: bool) -> Vec<Bl
         let text = &first.text[mark..];
         *first = Line {
             text,
-            whole: &first.whole[mark..],
             base: first.base + mark,
-            ws: leading_ws(text),
+            ws: to_u32(leading_ws(text)),
             ..*first
         };
     }
@@ -82,7 +81,7 @@ fn frontmatter(lines: &[Line<'_>]) -> Option<(Node, usize)> {
 
     let parts = lines[1..close]
         .iter()
-        .map(|line| (line.text, line.eol))
+        .map(|line| (line.text, line.eol()))
         .collect::<Vec<_>>();
     let value = join_lines(&parts);
     let position = Some(Position {
@@ -181,7 +180,7 @@ impl LineStart<'_> {
         }
         let rest = &line.text[indent.bytes..];
         match rest.as_bytes().first()? {
-            b'`' | b'~' | b'$' => Fence::open(rest, line.flavor).map(LineStart::Fence),
+            b'`' | b'~' | b'$' => Fence::open(rest, line.flavor()).map(LineStart::Fence),
             b'#' => atx_depth(rest).map(LineStart::Atx),
             b'>' => Some(LineStart::Blockquote),
             b'<' => html_start(line, rest).map(LineStart::Html),
@@ -389,7 +388,7 @@ fn is_thematic_break(line: &Line<'_>, indent: usize) -> bool {
         _ => return false,
     };
     // Anything else after this point rules it out without looking at the rest of the line.
-    if line.others[marker] > line.column + indent {
+    if line.others[marker] as usize > line.column() + indent {
         return false;
     }
     let marker = rest.as_bytes()[0];
@@ -544,6 +543,6 @@ fn paragraph_source(lines: &[Line<'_>]) -> InlineSource {
         } else {
             text
         };
-        (text, line.eol, line.point(offset_in(line.text, text)))
+        (text, line.eol(), line.point(offset_in(line.text, text)))
     }))
 }
