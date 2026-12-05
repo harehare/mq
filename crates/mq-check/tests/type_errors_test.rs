@@ -1127,6 +1127,9 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::read_after_a_wrapper_stored_as_a_block_result(
     r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | g = do let relay = fn(): h(); | relay end | i += 1;"#
 )]
+#[case::read_after_a_wrapper_stored_as_a_block_result_before_a_binding(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | g = do fn(): h(); | let unused = fn(): 0; end | i += 1;"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),

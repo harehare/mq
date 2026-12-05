@@ -1157,12 +1157,15 @@ impl Writes {
     }
 }
 
-/// The assignments `x = ...` and `x += ...` to each variable, in source order.
-/// The insertion order of the step that gives each block its value: its last non-keyword child.
+/// The insertion order of the step that gives each block its value: its last child that is not a
+/// keyword or a `let`/`var`, since a binding passes its input on unchanged.
 fn block_results(hir: &Hir) -> FxHashMap<SymbolId, u32> {
     let mut results: FxHashMap<SymbolId, u32> = FxHashMap::default();
     for (id, sym) in hir.symbols() {
-        if sym.kind == SymbolKind::Keyword {
+        if matches!(
+            sym.kind,
+            SymbolKind::Keyword | SymbolKind::Variable | SymbolKind::DestructuringBinding
+        ) {
             continue;
         }
         if let Some(parent) = sym
@@ -1215,6 +1218,7 @@ fn runs_before(hir: &Hir, binding: SymbolId, read: SymbolId, assign: SymbolId) -
     matches!((step(read), step(assign)), (Some(r), Some(a)) if r < a)
 }
 
+/// The assignments `x = ...` and `x += ...` to each variable, in source order.
 fn assignments_by_def(hir: &Hir) -> FxHashMap<SymbolId, Vec<SymbolId>> {
     let mut assignments: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
     let mut seen_parents: FxHashSet<SymbolId> = FxHashSet::default();
