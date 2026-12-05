@@ -1118,6 +1118,12 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::read_after_a_closure_stored_through_an_alias_into_an_outer_binding(
     r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | var h = fn(): 0; | h = reset | g = h | i += 1;"#
 )]
+#[case::read_after_a_closure_reached_through_a_call_in_an_escaping_wrapper(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | let relay = fn(): h(); | g = relay | i += 1;"#
+)]
+#[case::read_after_a_closure_stored_through_an_alias_that_holds_another_writer(
+    r#"let s = "A" | var n = 0 | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): n = 1 | 0; | h = reset | g = h | i += 1;"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),
@@ -1239,6 +1245,9 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 )]
 #[case::read_after_a_closure_stored_into_a_binding_declared_each_turn(
     r#"let s = "A" | var i = 0 | while (i < 2): var g = fn(): 0; | var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | i += r;"#
+)]
+#[case::read_before_a_closure_reached_through_a_wrapper_called_only_in_its_turn(
+    r#"let s = "A" | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | let relay = fn(): h(); | relay() | i += r;"#
 )]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);

@@ -914,8 +914,9 @@ struct Writes {
     /// The outermost functions nested in each variable's scope that assign it, which run where
     /// they are called.
     closures: FxHashMap<SymbolId, Vec<SymbolId>>,
-    /// Those of `closures` bound to a name that is read other than by a call, so that the value
-    /// may be stored and outlive the turn that created it.
+    /// Those of `closures` bound to a name, directly or through a function that calls it, that is
+    /// read other than by a call, so that the value may be stored and outlive the turn that created
+    /// it.
     escaping: FxHashSet<SymbolId>,
     /// Those of `escaping` stored beyond a plain `let`/`var` alias, with the variable each store
     /// assigns, or `None` where the destination is unknown.
@@ -974,38 +975,79 @@ impl Writes {
         }
         if !bound.is_empty() {
             let mut reads: FxHashMap<SymbolId, Vec<Option<SymbolId>>> = FxHashMap::default();
+            let mut calls: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
             for (id, sym) in hir.symbols() {
-                if sym.kind == SymbolKind::Ref
-                    && let Some(def) = hir.resolve_reference_symbol(id)
-                {
-                    reads.entry(def).or_default().push(sym.parent);
+                let Some(def) = hir.resolve_reference_symbol(id) else {
+                    continue;
+                };
+                match sym.kind {
+                    SymbolKind::Ref => reads.entry(def).or_default().push(sym.parent),
+                    SymbolKind::Call => calls.entry(def).or_default().push(id),
+                    _ => {}
                 }
             }
-            let mut seen: FxHashSet<SymbolId> = bound.keys().copied().collect();
-            let mut pending: Vec<(SymbolId, Vec<SymbolId>)> = bound.into_iter().collect();
-            while let Some((binding, closures)) = pending.pop() {
+            // Pairs, not bindings: an alias may hold several closures, each reaching its own stores.
+            let mut pending: Vec<(SymbolId, SymbolId)> = bound
+                .into_iter()
+                .flat_map(|(binding, closures)| closures.into_iter().map(move |closure| (binding, closure)))
+                .collect();
+            let mut seen: FxHashSet<(SymbolId, SymbolId)> = pending.iter().copied().collect();
+            let mut push = |pending: &mut Vec<(SymbolId, SymbolId)>, pair: (SymbolId, SymbolId)| {
+                if seen.insert(pair) {
+                    pending.push(pair);
+                }
+            };
+            while let Some((binding, closure)) = pending.pop() {
                 for &parent in reads.get(&binding).into_iter().flatten() {
-                    writes.escaping.extend(closures.iter().copied());
+                    writes.escaping.insert(closure);
                     let alias = match parent.and_then(|id| hir.symbol(id)).map(|sym| &sym.kind) {
                         Some(SymbolKind::Variable) => parent,
                         Some(SymbolKind::Assign) => {
                             let target = parent.and_then(|id| targets.get(&id).copied());
-                            for &closure in &closures {
-                                writes.stored.entry(closure).or_default().push(target);
-                            }
+                            writes.stored.entry(closure).or_default().push(target);
                             target
                         }
                         _ => {
-                            for &closure in &closures {
-                                writes.stored.entry(closure).or_default().push(None);
-                            }
+                            writes.stored.entry(closure).or_default().push(None);
                             None
                         }
                     };
-                    if let Some(alias) = alias
-                        && seen.insert(alias)
+                    if let Some(alias) = alias {
+                        push(&mut pending, (alias, closure));
+                    }
+                }
+                // A function that calls the binding reaches the closure while the function lives,
+                // so the closure goes wherever the function goes.
+                let binding_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, binding).map(|(id, _)| id).collect();
+                for &call in calls.get(&binding).into_iter().flatten() {
+                    let Some((wrapper, wrapper_sym)) = walk_ancestors(hir, call)
+                        .take_while(|(id, _)| !binding_ancestors.contains(id))
+                        .filter(|(_, sym)| matches!(sym.kind, SymbolKind::Function(_)))
+                        .last()
+                    else {
+                        continue;
+                    };
+                    if wrapper_sym.value.is_some() {
+                        push(&mut pending, (wrapper, closure));
+                    }
+                    for (id, sym) in walk_ancestors(hir, wrapper).take_while(|(id, _)| !binding_ancestors.contains(id))
                     {
-                        pending.push((alias, closures.clone()));
+                        match sym.kind {
+                            SymbolKind::Variable => push(&mut pending, (id, closure)),
+                            SymbolKind::Assign => {
+                                let target = targets.get(&id).copied();
+                                writes.escaping.insert(closure);
+                                writes.stored.entry(closure).or_default().push(target);
+                                if let Some(target) = target {
+                                    push(&mut pending, (target, closure));
+                                }
+                            }
+                            SymbolKind::DestructuringBinding => {
+                                writes.escaping.insert(closure);
+                                writes.stored.entry(closure).or_default().push(None);
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
