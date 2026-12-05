@@ -914,6 +914,9 @@ struct Writes {
     /// The outermost functions nested in each variable's scope that assign it, which run where
     /// they are called.
     closures: FxHashMap<SymbolId, Vec<SymbolId>>,
+    /// Those of `closures` bound to a name that is read other than by a call, so that the value
+    /// may be stored and outlive the turn that created it.
+    escaping: FxHashSet<SymbolId>,
 }
 
 impl Writes {
@@ -923,7 +926,9 @@ impl Writes {
             steps: FxHashMap::default(),
             reassigned: FxHashSet::default(),
             closures: FxHashMap::default(),
+            escaping: FxHashSet::default(),
         };
+        let mut bound: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
         for (def_id, assigns) in assignments_by_def(hir) {
             writes.reassigned.insert(def_id);
             let def_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, def_id).map(|(id, _)| id).collect();
@@ -935,6 +940,15 @@ impl Writes {
                     .map(|(id, _)| id)
                 {
                     writes.closures.entry(def_id).or_default().push(closure);
+                    for (id, sym) in walk_ancestors(hir, closure).take_while(|(id, _)| !def_ancestors.contains(id)) {
+                        match sym.kind {
+                            SymbolKind::Variable => bound.entry(id).or_default().push(closure),
+                            SymbolKind::DestructuringBinding => {
+                                writes.escaping.insert(closure);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 for id in std::iter::once(write).chain(walk_ancestors(hir, write).map(|(id, _)| id)) {
                     writes.inside.entry((def_id, id)).or_default().push(write);
@@ -945,6 +959,15 @@ impl Writes {
                             .or_default()
                             .push(hir.symbol_insertion_order(id));
                     }
+                }
+            }
+        }
+        if !bound.is_empty() {
+            for (id, sym) in hir.symbols() {
+                if sym.kind == SymbolKind::Ref
+                    && let Some(closures) = hir.resolve_reference_symbol(id).and_then(|def| bound.get(&def))
+                {
+                    writes.escaping.extend(closures.iter().copied());
                 }
             }
         }
@@ -960,15 +983,16 @@ impl Writes {
     }
 
     /// Whether a function assigning `def_id` may already exist when `step` runs. Only a lambda
-    /// created in a later step of the same pipe chain does not, unless an assignment stores it,
-    /// which can carry it into a later turn of an enclosing loop. A `def` is hoisted.
+    /// created in a later step of the same pipe chain does not, unless an assignment stores it or
+    /// its binding is read, which can carry it into a later turn of an enclosing loop. A `def` is
+    /// hoisted.
     fn closure_may_exist(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> bool {
         let Some(step_sym) = hir.symbol(step) else {
             return true;
         };
         let step_order = hir.symbol_insertion_order(step);
         self.closures.get(&def_id).into_iter().flatten().any(|&closure| {
-            if hir.symbol(closure).is_none_or(|sym| sym.value.is_some()) {
+            if self.escaping.contains(&closure) || hir.symbol(closure).is_none_or(|sym| sym.value.is_some()) {
                 return true;
             }
             for (id, sym) in std::iter::once(closure)
