@@ -87,7 +87,7 @@ fn same_paragraph(nodes: &[Node]) -> bool {
         && nodes
             .windows(2)
             .all(|pair| match (pair[0].position(), pair[1].position()) {
-                (Some(prev), Some(next)) => prev.end == next.start,
+                (Some(prev), Some(next)) => prev.end.line == next.start.line && prev.end.column <= next.start.column,
                 _ => false,
             })
 }
@@ -970,6 +970,14 @@ mod tests {
         "> Keep\n\n Next\n"
     )]
     #[case::multiline_before_a_paragraph("*Keep*\n[Remove\nme](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
+    #[case::before_a_soft_break_between_spans(
+        "*First*[Remove](https://example.com)\n*Second*\n",
+        "*First*\n*Second*\n"
+    )]
+    #[case::on_a_line_of_its_own_between_spans(
+        "*First*\n[Remove](https://example.com)\n*Second*\n",
+        "*First*\n*Second*\n"
+    )]
     #[case::before_an_html_block(
         "*Keep*\n[Remove](https://example.com)\n<div>\nx\n</div>\n",
         "*Keep*\n<div>\nx\n</div>\n"
@@ -982,6 +990,7 @@ mod tests {
 
     #[rstest]
     #[case::soft_breaks("a\n*b*\nc\n")]
+    #[case::soft_break_between_spans("*First*\n*Second*\n")]
     #[case::hard_break("a\\\n*b*\n")]
     #[case::html_after_a_paragraph("a\n<div>\nb\n</div>\n")]
     #[case::html_after_a_list("- a\n<!-- c -->\n")]
@@ -991,6 +1000,12 @@ mod tests {
     #[case::block_tag_split_after_its_name("a\n<div\nclass=\"x\">\nb\n</div>\n")]
     fn test_adjacent_lines_stay_together(#[case] input: &str) {
         assert_eq!(Markdown::from_markdown_str(input).unwrap().to_string(), input);
+    }
+
+    #[test]
+    fn test_trailing_space_before_a_soft_break_keeps_the_paragraph() {
+        let md = Markdown::from_markdown_str("*First* \n*Second*\n").unwrap();
+        assert_eq!(md.to_string(), "*First*\n*Second*\n");
     }
 
     #[test]
