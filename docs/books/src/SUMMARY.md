@@ -95,6 +95,7 @@
     - [Functions](reference/functions.md)
     - [Generators](reference/generators.md)
     - [Environment variables](reference/env.md)
+    - [Terminal I/O](reference/terminal_io.md)
     - [Modules and imports](reference/modules_and_imports.md)
     - [Variable Declarations](reference/variables.md)
     - [Self](reference/self.md)

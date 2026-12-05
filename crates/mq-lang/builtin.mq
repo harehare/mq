@@ -1926,6 +1926,25 @@ def http_lines(method, url, body = None, headers = {}):
     _stream_lines(open_http(method, url, body, headers))
 end
 
+# Parses a `confirm` answer: `default` when empty, `None` when unrecognized.
+def _confirm_answer(answer, default):
+  let a = downcase(trim(answer))
+  | if (a == ""): default
+    elif (a == "y" || a == "yes"): true
+    elif (a == "n" || a == "no"): false
+    else: None
+end
+
+# Asks a yes/no question on the terminal and returns a bool. Re-asks on an unrecognized
+# answer. Returns `default` for an empty answer or when there is no terminal.
+#
+# Returns: bool
+def confirm(message, default = false):
+  let suffix = if (default): " [Y/n] " else: " [y/N] "
+  | let answer = _confirm_answer(prompt(message + suffix, ""), default)
+  | if (is_none(answer)): confirm(message, default) else: answer
+end
+
 # Prints the debug information of the given value(s).
 #
 # Returns: dynamic

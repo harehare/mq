@@ -58,6 +58,17 @@ impl<T> IoSyncBound for T {}
 pub trait IoReader: std::io::BufRead + IoSyncBound {}
 impl<T: std::io::BufRead + IoSyncBound> IoReader for T {}
 
+/// A standard stream, for [`Io::is_terminal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StdStream {
+    /// Standard input.
+    Stdin,
+    /// Standard output.
+    Stdout,
+    /// Standard error.
+    Stderr,
+}
+
 /// One batched HTTP request specification for [`Io::http_request_all`].
 #[derive(Debug, Clone)]
 pub struct HttpRequestSpec {
@@ -244,19 +255,31 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
             .is_ok_and(|meta| !matches!(meta.kind, FileKind::Dir))
     }
 
-    /// Backs `print`. Defaults to the process stdout.
-    fn write_stdout_line(&self, line: &str) -> Result<(), IoError> {
-        process_stdout_line(line)
+    /// Backs `print`. Writes `text` as is and flushes. Defaults to the process stdout.
+    fn write_stdout(&self, text: &str) -> Result<(), IoError> {
+        process_stdout(text)
     }
 
-    /// Backs `stderr`. Defaults to the process stderr.
-    fn write_stderr_line(&self, line: &str) -> Result<(), IoError> {
-        process_stderr_line(line)
+    /// Backs `stderr`. Writes `text` as is and flushes. Defaults to the process stderr.
+    fn write_stderr(&self, text: &str) -> Result<(), IoError> {
+        process_stderr(text)
     }
 
     /// Backs `input`. Defaults to the process stdin, without the trailing newline.
     fn read_stdin_line(&self) -> Result<String, IoError> {
         process_stdin_line()
+    }
+
+    /// Backs `is_tty`. Defaults to the process streams.
+    fn is_terminal(&self, stream: StdStream) -> bool {
+        process_is_terminal(stream)
+    }
+
+    /// Backs `prompt`: writes `message` to stderr and reads one line from the controlling
+    /// terminal, not stdin, which usually holds the input document. `None` when there is no
+    /// terminal.
+    fn read_tty_line(&self, message: &str) -> Result<Option<String>, IoError> {
+        native::process_tty_line(message)
     }
 
     /// Seeds the response body a subsequent `fetch`/`http_request` call for `url` returns,
@@ -270,20 +293,49 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
     }
 }
 
-pub(crate) fn process_stdout_line(line: &str) -> Result<(), IoError> {
+pub(crate) fn process_stdout(text: &str) -> Result<(), IoError> {
     #[cfg(target_arch = "wasm32")]
-    web_sys::console::log_1(&line.into());
+    web_sys::console::log_1(&text.strip_suffix('\n').unwrap_or(text).into());
     #[cfg(not(target_arch = "wasm32"))]
-    println!("{line}");
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        out.write_all(text.as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|e| IoError::Other(Cow::Owned(format!("failed to write to stdout: {e}"))))?;
+    }
     Ok(())
 }
 
-pub(crate) fn process_stderr_line(line: &str) -> Result<(), IoError> {
+pub(crate) fn process_stderr(text: &str) -> Result<(), IoError> {
     #[cfg(target_arch = "wasm32")]
-    web_sys::console::error_1(&line.into());
+    web_sys::console::error_1(&text.strip_suffix('\n').unwrap_or(text).into());
     #[cfg(not(target_arch = "wasm32"))]
-    eprintln!("{line}");
+    {
+        use std::io::Write;
+        let mut err = std::io::stderr().lock();
+        err.write_all(text.as_bytes())
+            .and_then(|()| err.flush())
+            .map_err(|e| IoError::Other(Cow::Owned(format!("failed to write to stderr: {e}"))))?;
+    }
     Ok(())
+}
+
+pub(crate) fn process_is_terminal(stream: StdStream) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = stream;
+        false
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::IsTerminal;
+        match stream {
+            StdStream::Stdin => std::io::stdin().is_terminal(),
+            StdStream::Stdout => std::io::stdout().is_terminal(),
+            StdStream::Stderr => std::io::stderr().is_terminal(),
+        }
+    }
 }
 
 pub(crate) fn process_stdin_line() -> Result<String, IoError> {
