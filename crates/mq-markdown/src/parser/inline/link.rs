@@ -146,7 +146,7 @@ fn build(
 ) -> (Node, usize) {
     match kind {
         Kind::Footnote { label } => {
-            let node = Node::FootnoteRef(FootnoteRef {
+            let node = Node::from(FootnoteRef {
                 ident: normalize(&label),
                 label: Some(unescape(&remove_line_indent(&label))),
                 position: Some(position(after)),
@@ -156,7 +156,7 @@ fn build(
         Kind::Inline(tail) => {
             let position = Some(position(tail.end));
             let node = if image {
-                Node::Image(Image {
+                Node::from(Image {
                     alt: plain_text(&values),
                     url: tail.url,
                     title: tail.title,
@@ -176,14 +176,14 @@ fn build(
                 unescape(&remove_line_indent(&label))
             };
             let node = if image {
-                Node::ImageRef(ImageRef {
+                Node::from(ImageRef {
                     alt: plain_text(&values),
                     ident: normalize(&label),
                     label: Some(shown),
                     position,
                 })
             } else {
-                Node::LinkRef(LinkRef {
+                Node::from(LinkRef {
                     ident: normalize(&label),
                     label: Some(shown),
                     values: unwrap_links(values),
@@ -207,7 +207,8 @@ fn unwrap_links(values: Vec<Node>) -> Vec<Node> {
     values
         .into_iter()
         .flat_map(|child| match child {
-            Node::Link(Link { values, position, .. }) => values
+            Node::Link(link) => link
+                .values
                 .into_iter()
                 .map(|value| match value {
                     // An autolink literal spans exactly its text, which is not decoded as it was linked. In
@@ -215,7 +216,7 @@ fn unwrap_links(values: Vec<Node>) -> Vec<Node> {
                     Node::Text(Text {
                         value,
                         position: text_position,
-                    }) if text_position == position => Node::Text(Text {
+                    }) if text_position == link.position => Node::Text(Text {
                         value: unescape(&value),
                         position: text_position,
                     }),
@@ -236,7 +237,7 @@ fn unwrap_links(values: Vec<Node>) -> Vec<Node> {
 pub(super) fn make_link(url: String, title: Option<String>, values: Vec<Node>, position: Option<Position>) -> Node {
     let values = unwrap_links(values);
 
-    Node::Link(Link {
+    Node::from(Link {
         url: Url(url),
         title: title.map(Title),
         values,

@@ -109,7 +109,7 @@ impl Frames {
 }
 
 fn element(tag: JsxTag, children: Vec<Node>, end: Option<crate::node::Point>) -> Node {
-    Node::MdxJsxFlowElement(MdxJsxFlowElement {
+    Node::from(MdxJsxFlowElement {
         children,
         position: Some(Position {
             start: tag.position.start,
@@ -153,7 +153,7 @@ fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Resu
             Block::Footnote(footnote) => {
                 let mut values = Vec::new();
                 flatten(footnote.children, doc, &mut values)?;
-                frames.push(Node::Footnote(Footnote {
+                frames.push(Node::from(Footnote {
                     ident: footnote.ident,
                     values,
                     position: Some(footnote.position),
@@ -172,8 +172,8 @@ fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Resu
                                 Some(source) => inline::parse(&source, doc)?,
                                 None => Vec::new(),
                             },
-                            column,
-                            row,
+                            column: saturating_u32(column),
+                            row: saturating_u32(row),
                             position: Some(position),
                         }),
                         TableItem::Align { align, position } => Node::TableAlign(TableAlign {
@@ -225,7 +225,7 @@ fn quote_node(quote: QuoteBlock, doc: Document<'_>) -> Result<Node, MdxError> {
 
     #[cfg(feature = "callout")]
     if let Some(header) = header {
-        return Ok(Node::Callout(crate::node::Callout {
+        return Ok(Node::from(crate::node::Callout {
             kind: header.kind,
             fold: header.fold,
             title: header.title,
@@ -271,7 +271,7 @@ fn list_nodes(list: ListBlock, level: Level, doc: Document<'_>, nodes: &mut Vec<
 
         nodes.push(Node::List(List {
             values,
-            index,
+            index: saturating_u32(index),
             level,
             ordered: list.ordered,
             checked: item.checked,
@@ -288,4 +288,9 @@ fn list_nodes(list: ListBlock, level: Level, doc: Document<'_>, nodes: &mut Vec<
         }
     }
     Ok(())
+}
+
+/// Narrows a count to the `u32` that nodes store. Counts are bounded by lines and columns, which are `u32`.
+fn saturating_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }

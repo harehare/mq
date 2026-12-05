@@ -171,7 +171,7 @@ fn similarity(a: &str, b: &str) -> f64 {
 fn units(nodes: &[Node]) -> Vec<Unit> {
     let mut out = Vec::new();
     let mut headings: Vec<(u8, String)> = Vec::new();
-    let mut row: Option<(usize, Vec<String>, String)> = None;
+    let mut row: Option<(u32, Vec<String>, String)> = None;
     let mut paragraph: Option<(u32, Vec<String>, String, String)> = None;
     walk(nodes, &mut |node| {
         if let Node::TableCell(cell) = node {

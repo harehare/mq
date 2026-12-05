@@ -279,10 +279,8 @@ fn collapse_code(nodes: Vec<Node>) -> Vec<Node> {
     nodes
         .into_iter()
         .map(|node| {
-            if let Node::Code(Code {
-                ref value, ref lang, ..
-            }) = node
-            {
+            if let Node::Code(code) = &node {
+                let Code { value, lang, .. } = &**code;
                 let lines = value.lines().count();
                 let lang_label = lang.as_deref().unwrap_or("code");
                 let placeholder = format!("... ({lines} lines of {lang_label} omitted)");
@@ -379,7 +377,7 @@ mod tests {
         })
     }
 
-    fn list_item(value: &str, index: usize) -> Node {
+    fn list_item(value: &str, index: u32) -> Node {
         Node::List(List {
             marker: None,
             values: vec![text(value)],
@@ -394,7 +392,7 @@ mod tests {
     }
 
     fn code(value: &str, lang: &str) -> Node {
-        Node::Code(Code {
+        Node::from(Code {
             value: value.to_string(),
             lang: Some(lang.to_string()),
             position: None,

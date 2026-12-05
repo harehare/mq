@@ -3379,7 +3379,7 @@ fn set_children_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Shared
 #[mq_macros::mq_fn(name = "to_code", params = Fixed(2))]
 fn to_code_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_slice() {
-        [a, RuntimeValue::String(lang)] if !a.is_none() => Ok(mq_markdown::Node::Code(mq_markdown::Code {
+        [a, RuntimeValue::String(lang)] if !a.is_none() => Ok(mq_markdown::Node::from(mq_markdown::Code {
             value: a.to_string(),
             lang: Some(lang.to_string()),
             position: None,
@@ -3387,7 +3387,7 @@ fn to_code_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resul
             fence: true,
         })
         .into()),
-        [a, RuntimeValue::None] if !a.is_none() => Ok(mq_markdown::Node::Code(mq_markdown::Code {
+        [a, RuntimeValue::None] if !a.is_none() => Ok(mq_markdown::Node::from(mq_markdown::Code {
             value: a.to_string(),
             lang: None,
             position: None,
@@ -3448,7 +3448,7 @@ fn to_link_impl(_: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
             RuntimeValue::String(url),
             RuntimeValue::String(value),
             RuntimeValue::String(title),
-        ] => Ok(mq_markdown::Node::Link(mq_markdown::Link {
+        ] => Ok(mq_markdown::Node::from(mq_markdown::Link {
             url: mq_markdown::Url::new(url.to_string()),
             values: vec![value.to_string().into()],
             title: if title.is_empty() {
@@ -3470,7 +3470,7 @@ fn to_image_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resu
             RuntimeValue::String(url),
             RuntimeValue::String(alt),
             RuntimeValue::String(title),
-        ] => Ok(mq_markdown::Node::Image(mq_markdown::Image {
+        ] => Ok(mq_markdown::Node::from(mq_markdown::Image {
             alt: alt.to_string(),
             url: url.to_string(),
             title: Some(title.to_string()),
@@ -3623,7 +3623,7 @@ fn to_callout_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Re
             RuntimeValue::Markdown(node, _),
             RuntimeValue::String(kind),
             RuntimeValue::String(title),
-        ] => Ok(mq_markdown::Node::Callout(mq_markdown::Callout {
+        ] => Ok(mq_markdown::Node::from(mq_markdown::Callout {
             fold: None,
             kind: kind.to_uppercase(),
             title: if title.is_empty() {
@@ -3636,7 +3636,7 @@ fn to_callout_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Re
         })
         .into()),
         [a, RuntimeValue::String(kind), RuntimeValue::String(title)] if !a.is_none() => {
-            Ok(mq_markdown::Node::Callout(mq_markdown::Callout {
+            Ok(mq_markdown::Node::from(mq_markdown::Callout {
                 fold: None,
                 kind: kind.to_uppercase(),
                 title: if title.is_empty() {
@@ -3657,14 +3657,14 @@ fn to_callout_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Re
 fn to_footnote_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_slice() {
         [RuntimeValue::Markdown(node, _), RuntimeValue::String(ident)] => {
-            Ok(mq_markdown::Node::Footnote(mq_markdown::Footnote {
+            Ok(mq_markdown::Node::from(mq_markdown::Footnote {
                 ident: ident.to_string(),
                 values: node.node_values(),
                 position: None,
             })
             .into())
         }
-        [a, RuntimeValue::String(ident)] if !a.is_none() => Ok(mq_markdown::Node::Footnote(mq_markdown::Footnote {
+        [a, RuntimeValue::String(ident)] if !a.is_none() => Ok(mq_markdown::Node::from(mq_markdown::Footnote {
             ident: ident.to_string(),
             values: vec![a.to_string().into()],
             position: None,
@@ -3677,7 +3677,7 @@ fn to_footnote_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> R
 #[mq_macros::mq_fn(name = "to_footnote_ref", params = Fixed(1))]
 fn to_footnote_ref_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_slice() {
-        [RuntimeValue::String(ident)] => Ok(mq_markdown::Node::FootnoteRef(mq_markdown::FootnoteRef {
+        [RuntimeValue::String(ident)] => Ok(mq_markdown::Node::from(mq_markdown::FootnoteRef {
             ident: ident.to_string(),
             label: Some(ident.to_string()),
             position: None,
@@ -3694,7 +3694,7 @@ fn to_definition_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) ->
             RuntimeValue::String(url),
             RuntimeValue::String(ident),
             RuntimeValue::String(title),
-        ] => Ok(mq_markdown::Node::Definition(mq_markdown::Definition {
+        ] => Ok(mq_markdown::Node::from(mq_markdown::Definition {
             url: mq_markdown::Url::new(url.to_string()),
             title: if title.is_empty() {
                 None
@@ -3815,13 +3815,13 @@ fn to_md_table_row_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) 
 const MAX_TABLE_COLUMN: usize = 65_535;
 
 /// Validates the `row` argument of `to_md_table_cell`. Rows allocate nothing, so only
-/// finiteness, integrality and `usize` range are checked.
-fn table_row_index(value: &number::Number) -> Result<usize, Error> {
+/// finiteness, integrality and `u32` range are checked.
+fn table_row_index(value: &number::Number) -> Result<u32, Error> {
     let raw = value.value();
-    if !raw.is_finite() || !value.is_int() || raw < 0.0 || raw >= usize::MAX as f64 {
+    if !raw.is_finite() || !value.is_int() || raw < 0.0 || raw > u32::MAX as f64 {
         return Err(Error::Runtime("row must be a finite, non-negative integer".to_string()));
     }
-    Ok(raw as usize)
+    Ok(raw as u32)
 }
 
 #[mq_macros::mq_fn(name = "to_md_table_cell", params = Fixed(3))]
@@ -3834,7 +3834,7 @@ fn to_md_table_cell_impl(
     match args.as_mut_slice() {
         [value, RuntimeValue::Number(row), RuntimeValue::Number(column)] => {
             let row = table_row_index(row)?;
-            let column = bounded_size(column, MAX_TABLE_COLUMN, "column")?;
+            let column = bounded_size(column, MAX_TABLE_COLUMN, "column")? as u32;
             Ok(RuntimeValue::Markdown(
                 Shared::new(mq_markdown::Node::TableCell(mq_markdown::TableCell {
                     row,
@@ -3905,15 +3905,16 @@ fn get_title_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
             if matches!(**node, mq_markdown::Node::Definition(_) | mq_markdown::Node::Link(_)) =>
         {
             match runtime_value::markdown_mut(node) {
-                mq_markdown::Node::Definition(mq_markdown::Definition { title, .. })
-                | mq_markdown::Node::Link(mq_markdown::Link { title, .. }) => std::mem::take(title)
-                    .map(|t| Ok(RuntimeValue::String(Shared::new(t.to_value()))))
-                    .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
+                mq_markdown::Node::Definition(d) => std::mem::take(&mut d.title),
+                mq_markdown::Node::Link(l) => std::mem::take(&mut l.title),
                 _ => unreachable!(),
             }
+            .map(|t| Ok(RuntimeValue::String(Shared::new(t.to_value()))))
+            .unwrap_or_else(|| Ok(RuntimeValue::NONE))
         }
         [RuntimeValue::Markdown(node, _)] if matches!(**node, mq_markdown::Node::Image(_)) => {
-            if let mq_markdown::Node::Image(mq_markdown::Image { title, .. }) = runtime_value::markdown_mut(node) {
+            if let mq_markdown::Node::Image(inner) = runtime_value::markdown_mut(node) {
+                let title = &mut inner.title;
                 std::mem::take(title)
                     .map(|t| Ok(RuntimeValue::String(t.into())))
                     .unwrap_or_else(|| Ok(RuntimeValue::NONE))
@@ -3967,14 +3968,14 @@ fn set_ref_impl(_: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
         [RuntimeValue::Markdown(node, selector), RuntimeValue::String(s)] => {
             match runtime_value::markdown_mut(node) {
                 mq_markdown::Node::Definition(def) => {
-                    return Ok(mq_markdown::Node::Definition(mq_markdown::Definition {
+                    return Ok(mq_markdown::Node::from(mq_markdown::Definition {
                         label: Some(s.to_owned().to_string()),
                         ..std::mem::take(def)
                     })
                     .into());
                 }
                 mq_markdown::Node::ImageRef(image_ref) => {
-                    return Ok(mq_markdown::Node::ImageRef(mq_markdown::ImageRef {
+                    return Ok(mq_markdown::Node::from(mq_markdown::ImageRef {
                         label: if **s == image_ref.ident {
                             None
                         } else {
@@ -3985,7 +3986,7 @@ fn set_ref_impl(_: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
                     .into());
                 }
                 mq_markdown::Node::LinkRef(link_ref) => {
-                    return Ok(mq_markdown::Node::LinkRef(mq_markdown::LinkRef {
+                    return Ok(mq_markdown::Node::from(mq_markdown::LinkRef {
                         label: if **s == link_ref.ident {
                             None
                         } else {
@@ -3996,14 +3997,14 @@ fn set_ref_impl(_: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
                     .into());
                 }
                 mq_markdown::Node::Footnote(footnote) => {
-                    return Ok(mq_markdown::Node::Footnote(mq_markdown::Footnote {
+                    return Ok(mq_markdown::Node::from(mq_markdown::Footnote {
                         ident: s.to_owned().to_string(),
                         ..std::mem::take(footnote)
                     })
                     .into());
                 }
                 mq_markdown::Node::FootnoteRef(footnote_ref) => {
-                    return Ok(mq_markdown::Node::FootnoteRef(mq_markdown::FootnoteRef {
+                    return Ok(mq_markdown::Node::from(mq_markdown::FootnoteRef {
                         label: Some(s.to_owned().to_string()),
                         ..std::mem::take(footnote_ref)
                     })
@@ -6769,7 +6770,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::Code(mq_markdown::Code { lang, .. }) = node {
+            if let mq_markdown::Node::Code(inner) = node {
+                let mq_markdown::Code { lang, .. } = &**inner;
                 let node_lang = lang.as_deref().unwrap_or("");
                 langs.iter().any(|l| l == node_lang)
             } else {
@@ -6783,7 +6785,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::Link(mq_markdown::Link { url, .. }) = node {
+            if let mq_markdown::Node::Link(inner) = node {
+                let mq_markdown::Link { url, .. } = &**inner;
                 urls.iter().any(|u| u == url.as_str())
             } else {
                 false
@@ -6796,7 +6799,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::Image(mq_markdown::Image { url, .. }) = node {
+            if let mq_markdown::Node::Image(inner) = node {
+                let mq_markdown::Image { url, .. } = &**inner;
                 urls.iter().any(|u| u == url)
             } else {
                 false
@@ -6809,7 +6813,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::Callout(mq_markdown::Callout { kind, .. }) = node {
+            if let mq_markdown::Node::Callout(inner) = node {
+                let mq_markdown::Callout { kind, .. } = &**inner;
                 kinds.iter().any(|k| k == kind)
             } else {
                 false
@@ -6822,7 +6827,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::WikiLink(mq_markdown::WikiLink { target, .. }) = node {
+            if let mq_markdown::Node::WikiLink(inner) = node {
+                let mq_markdown::WikiLink { target, .. } = &**inner;
                 targets.iter().any(|t| t == target)
             } else {
                 false
@@ -6835,7 +6841,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::Embed(mq_markdown::Embed { target, .. }) = node {
+            if let mq_markdown::Node::Embed(inner) = node {
+                let mq_markdown::Embed { target, .. } = &**inner;
                 targets.iter().any(|t| t == target)
             } else {
                 false
@@ -6848,7 +6855,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::LinkRef(mq_markdown::LinkRef { ident, .. }) = node {
+            if let mq_markdown::Node::LinkRef(inner) = node {
+                let mq_markdown::LinkRef { ident, .. } = &**inner;
                 idents.iter().any(|i| i == ident)
             } else {
                 false
@@ -6861,7 +6869,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::ImageRef(mq_markdown::ImageRef { ident, .. }) = node {
+            if let mq_markdown::Node::ImageRef(inner) = node {
+                let mq_markdown::ImageRef { ident, .. } = &**inner;
                 idents.iter().any(|i| i == ident)
             } else {
                 false
@@ -6874,7 +6883,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::FootnoteRef(mq_markdown::FootnoteRef { ident, .. }) = node {
+            if let mq_markdown::Node::FootnoteRef(inner) = node {
+                let mq_markdown::FootnoteRef { ident, .. } = &**inner;
                 idents.iter().any(|i| i == ident)
             } else {
                 false
@@ -6887,7 +6897,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::Footnote(mq_markdown::Footnote { ident, .. }) = node {
+            if let mq_markdown::Node::Footnote(inner) = node {
+                let mq_markdown::Footnote { ident, .. } = &**inner;
                 idents.iter().any(|i| i == ident)
             } else {
                 false
@@ -6900,7 +6911,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::Definition(mq_markdown::Definition { ident, .. }) = node {
+            if let mq_markdown::Node::Definition(inner) = node {
+                let mq_markdown::Definition { ident, .. } = &**inner;
                 idents.iter().any(|i| i == ident)
             } else {
                 false
@@ -6913,7 +6925,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::MdxJsxFlowElement(mq_markdown::MdxJsxFlowElement { name, .. }) = node {
+            if let mq_markdown::Node::MdxJsxFlowElement(inner) = node {
+                let mq_markdown::MdxJsxFlowElement { name, .. } = &**inner;
                 let node_name = name.as_deref().unwrap_or("");
                 names.iter().any(|n| n == node_name)
             } else {
@@ -6927,7 +6940,8 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 return eval_selector(node, selector);
             }
 
-            if let mq_markdown::Node::MdxJsxTextElement(mq_markdown::MdxJsxTextElement { name, .. }) = node {
+            if let mq_markdown::Node::MdxJsxTextElement(inner) = node {
+                let mq_markdown::MdxJsxTextElement { name, .. } = &**inner;
                 let node_name = name.as_deref().unwrap_or("");
                 names.iter().any(|n| n == node_name)
             } else {
@@ -6943,7 +6957,7 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
 
             if let mq_markdown::Node::List(mq_markdown::List { index: list_index, .. }) = node {
                 indices.iter().any(|i| match i {
-                    RuntimeValue::Number(n) => n.is_int() && n.value() >= 0.0 && *list_index == n.value() as usize,
+                    RuntimeValue::Number(n) => n.is_int() && n.value() >= 0.0 && *list_index as f64 == n.value(),
                     _ => false,
                 })
             } else {
@@ -6957,12 +6971,11 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
 
             match node {
                 mq_markdown::Node::TableCell(mq_markdown::TableCell { column, row, .. }) => {
-                    let matches_pos = |spec: Option<&RuntimeValue>, actual: usize| -> bool {
+                    // Compare as f64: every u32 is exact there, and a cast to usize would saturate.
+                    let matches_pos = |spec: Option<&RuntimeValue>, actual: u32| -> bool {
                         match spec {
                             None | Some(RuntimeValue::None) => true,
-                            Some(RuntimeValue::Number(n)) => {
-                                n.is_int() && n.value() >= 0.0 && actual == n.value() as usize
-                            }
+                            Some(RuntimeValue::Number(n)) => n.value() == f64::from(actual),
                             _ => false,
                         }
                     };
@@ -7004,9 +7017,9 @@ pub fn eval_selector(node: &mq_markdown::Node, selector: &Selector) -> RuntimeVa
                 row: row2,
                 ..
             }) => match (row, column) {
-                (Some(r), Some(c)) => r == row2 && c == column2,
-                (Some(r), None) => r == row2,
-                (None, Some(c)) => c == column2,
+                (Some(r), Some(c)) => *r == *row2 as usize && *c == *column2 as usize,
+                (Some(r), None) => *r == *row2 as usize,
+                (None, Some(c)) => *c == *column2 as usize,
                 (None, None) => true,
             },
             mq_markdown::Node::TableAlign(_) if row.is_none() && column.is_none() => true,
@@ -7022,7 +7035,7 @@ pub fn eval_selector(node: &mq_markdown::Node, selector: &Selector) -> RuntimeVa
                 checked: list_checked,
                 ..
             }) => match index {
-                Some(i) => i == list_index && checked == list_checked,
+                Some(i) => *i == *list_index as usize && checked == list_checked,
                 None => true,
             },
             _ => false,

@@ -228,7 +228,7 @@ pub(super) fn list_item(
         extend_last_items(
             &mut children,
             &blank.end(),
-            last_blank_has_whitespace && reaches_end && blanks.len() == 1 && blank.eol.is_empty(),
+            last_blank_has_whitespace && reaches_end && blanks.len() == 1 && blank.eol().is_empty(),
         );
     }
     let item = Item {
@@ -245,7 +245,7 @@ pub(super) fn list_item(
 /// the checked state and the bytes to skip.
 fn task_checkbox(lines: &[Line<'_>]) -> Option<bool> {
     let line = &lines[0];
-    if !line.flavor.has_gfm() {
+    if !line.flavor().has_gfm() {
         return None;
     }
     let bytes = line.text.as_bytes();

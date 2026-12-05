@@ -87,7 +87,7 @@ fn node_tokens(node: &Node) -> Vec<Token> {
         Node::Blockquote(quote) => container("blockquote".into(), children(&quote.values, false)),
         Node::List(list) => {
             let number = if list.ordered {
-                format!("o{}", list.start.unwrap_or(1) as usize + list.index)
+                format!("o{}", list.start.unwrap_or(1) as usize + list.index as usize)
             } else {
                 "u".into()
             };

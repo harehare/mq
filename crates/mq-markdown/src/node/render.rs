@@ -48,14 +48,14 @@ impl Node {
             }) => {
                 let marker = if *ordered {
                     let delimiter = if *marker == Some(ListMarker::Paren) { ')' } else { '.' };
-                    format!("{}{}", start.unwrap_or(1) as usize + *index, delimiter)
+                    format!("{}{}", start.unwrap_or(1) as usize + *index as usize, delimiter)
                 } else if let Some(style) = &options.list_style {
                     style.to_string()
                 } else {
                     marker.and_then(ListMarker::style).unwrap_or_default().to_string()
                 };
                 let checkbox = (*checked).map(|it| if it { "[x] " } else { "[ ] " }).unwrap_or("");
-                let prefix_width = *level as usize * 2 + list_own_prefix_width(*ordered, *index, *start);
+                let prefix_width = *level as usize * 2 + list_own_prefix_width(*ordered, *index as usize, *start);
                 // Lines after the first are indented to the content of the item, whatever column they
                 // had in the source, which is not reliable after an escape.
                 let content = render_values_block(values, options, theme);
@@ -93,13 +93,14 @@ impl Node {
                     .join("\n")
             }
             #[cfg(feature = "callout")]
-            Self::Callout(Callout {
-                kind,
-                fold,
-                title,
-                values,
-                ..
-            }) => {
+            Self::Callout(inner) => {
+                let Callout {
+                    kind,
+                    fold,
+                    title,
+                    values,
+                    ..
+                } = &**inner;
                 let (bs, be) = &theme.blockquote_marker;
                 let fold = fold.map(String::from).unwrap_or_default();
                 let header = match title.as_deref() {
@@ -122,17 +123,21 @@ impl Node {
                 }
             }
             #[cfg(feature = "embed")]
-            Self::Embed(Embed { target, display, .. }) => match display.as_deref() {
-                Some(d) if !d.is_empty() => format!("![[{}|{}]]", target, d),
-                _ => format!("![[{}]]", target),
-            },
-            Self::Code(Code {
-                value,
-                lang,
-                fence,
-                meta,
-                position,
-            }) => {
+            Self::Embed(inner) => {
+                let Embed { target, display, .. } = &**inner;
+                match display.as_deref() {
+                    Some(d) if !d.is_empty() => format!("![[{}|{}]]", target, d),
+                    _ => format!("![[{}]]", target),
+                }
+            }
+            Self::Code(inner) => {
+                let Code {
+                    value,
+                    lang,
+                    fence,
+                    meta,
+                    position,
+                } = &**inner;
                 let (cs, ce) = &theme.code;
                 if lang.is_some() || *fence {
                     let meta = meta.as_deref().map(|meta| format!(" {}", meta)).unwrap_or_default();
@@ -160,13 +165,14 @@ impl Node {
                     value.lines().map(|line| format!("{}    {}{}", cs, line, ce)).join("\n")
                 }
             }
-            Self::Definition(Definition {
-                ident,
-                label,
-                url,
-                title,
-                ..
-            }) => {
+            Self::Definition(inner) => {
+                let Definition {
+                    ident,
+                    label,
+                    url,
+                    title,
+                    ..
+                } = &**inner;
                 let (us, ue) = &theme.link_url;
                 format!(
                     "[{}]: {}{}{}{}",
@@ -187,14 +193,16 @@ impl Node {
             Self::Emphasis(Emphasis { values, .. }) => {
                 render_emphasis(values, emphasis_delimiter(values), options, theme)
             }
-            Self::Footnote(Footnote { values, ident, .. }) => {
+            Self::Footnote(inner) => {
+                let Footnote { values, ident, .. } = &**inner;
                 format!(
                     "[^{}]: {}",
                     escape_brackets(ident),
                     render_values(values, options, theme)
                 )
             }
-            Self::FootnoteRef(FootnoteRef { label, ident, .. }) => {
+            Self::FootnoteRef(inner) => {
+                let FootnoteRef { label, ident, .. } = &**inner;
                 format!("[^{}]", reference_label(label.as_deref(), ident))
             }
             Self::Heading(Heading { depth, values, .. }) => {
@@ -231,7 +239,8 @@ impl Node {
                 let (hs, he) = &theme.html;
                 format!("{}{}{}", hs, value, he)
             }
-            Self::Image(Image { alt, url, title, .. }) => {
+            Self::Image(inner) => {
+                let Image { alt, url, title, .. } = &**inner;
                 let (is, ie) = &theme.image;
                 format!(
                     "{}![{}]({}{}){}",
@@ -247,7 +256,8 @@ impl Node {
             }
             // Shortcut is safe only if `alt` normalizes back to `ident`; `ident` is raw
             // (already correctly escaped), so escape_label would double it up.
-            Self::ImageRef(ImageRef { alt, ident, label, .. }) => {
+            Self::ImageRef(inner) => {
+                let ImageRef { alt, ident, label, .. } = &**inner;
                 let (is, ie) = &theme.image;
                 let mismatched = crate::parser::normalize(alt) != ident.as_str();
                 if mismatched || needs_broad_escaping(alt) {
@@ -292,7 +302,8 @@ impl Node {
                     format!("{}{}{}{}{}", ms, fence, value, fence, me)
                 }
             }
-            Self::Link(Link { url, title, values, .. }) => {
+            Self::Link(inner) => {
+                let Link { url, title, values, .. } = &**inner;
                 let (ls, le) = &theme.link;
                 if title.is_none()
                     && let Some(target) = autolink_target(url.as_str(), values)
@@ -312,7 +323,8 @@ impl Node {
                 )
             }
             #[cfg(feature = "wikilink")]
-            Self::WikiLink(WikiLink { target, text, .. }) => {
+            Self::WikiLink(inner) => {
+                let WikiLink { target, text, .. } = &**inner;
                 let (ls, le) = &theme.link;
                 match text.as_deref() {
                     Some(t) if t != target.as_str() => format!("{}[[{}|{}]]{}", ls, target, t, le),
@@ -320,9 +332,10 @@ impl Node {
                 }
             }
             // Same reasoning as ImageRef, plus the same broad-escaping fallback.
-            Self::LinkRef(LinkRef {
-                values, ident, label, ..
-            }) => {
+            Self::LinkRef(inner) => {
+                let LinkRef {
+                    values, ident, label, ..
+                } = &**inner;
                 let (ls, le) = &theme.link;
                 let rendered = render_values(values, options, theme);
                 let plain = values_to_value(values);
@@ -490,21 +503,21 @@ fn has_multiline_expression(node: &Node) -> bool {
     match node {
         Node::MdxFlowExpression(expression) => expression.value.contains('\n'),
         Node::MdxTextExpression(expression) => expression.value.contains('\n'),
-        Node::MdxJsxTextElement(MdxJsxTextElement { attributes, .. })
-        | Node::MdxJsxFlowElement(MdxJsxFlowElement { attributes, .. })
-            if attributes.iter().any(|attribute| match attribute {
-                MdxAttributeContent::Expression(value) => value.contains('\n'),
-                MdxAttributeContent::Property(MdxJsxAttribute {
-                    value: Some(MdxAttributeValue::Expression(value)),
-                    ..
-                }) => value.contains('\n'),
-                _ => false,
-            }) =>
-        {
-            true
-        }
+        Node::MdxJsxTextElement(e) if has_multiline_attribute(&e.attributes) => true,
+        Node::MdxJsxFlowElement(e) if has_multiline_attribute(&e.attributes) => true,
         other => other.children().iter().any(has_multiline_expression),
     }
+}
+
+fn has_multiline_attribute(attributes: &[MdxAttributeContent]) -> bool {
+    attributes.iter().any(|attribute| match attribute {
+        MdxAttributeContent::Expression(value) => value.contains('\n'),
+        MdxAttributeContent::Property(MdxJsxAttribute {
+            value: Some(MdxAttributeValue::Expression(value)),
+            ..
+        }) => value.contains('\n'),
+        _ => false,
+    })
 }
 
 /// Quotes the value of a JSX attribute with the quote it does not contain. Character references that the
@@ -695,9 +708,9 @@ fn flatten_inline_code_lines(node: &Node) -> Node {
             values: flat_all(&n.values),
             ..n.clone()
         }),
-        Node::Link(n) => Node::Link(Link {
+        Node::Link(n) => Node::from(Link {
             values: flat_all(&n.values),
-            ..n.clone()
+            ..(**n).clone()
         }),
         _ => node.clone(),
     }
@@ -840,7 +853,7 @@ pub fn separated_from(count: u32, previous: Option<&Node>, previous_inline: bool
     }
     // A single line ending after a block quote reads back as lazy continuation, unless the node
     // opens with a fence, which ends the quote.
-    let fenced = matches!(node, Node::Code(Code { lang, fence, .. }) if lang.is_some() || *fence);
+    let fenced = matches!(node, Node::Code(code) if code.lang.is_some() || code.fence);
     let lazy = previous.is_some_and(Node::is_blockquote_like) && !fenced;
     // A line of dashes right under paragraph text reads back as a setext heading.
     let setext = matches!(node, Node::HorizontalRule(_))
@@ -905,7 +918,7 @@ fn render_list_item(
     indents.truncate(item.level as usize);
     let own_indent = indents.last().copied().unwrap_or(0);
     let delta = own_indent as isize - item.level as isize * 2;
-    indents.push(own_indent + list_own_prefix_width(item.ordered, item.index, item.start));
+    indents.push(own_indent + list_own_prefix_width(item.ordered, item.index as usize, item.start));
     reindent_all_lines(&node.render_with_theme(options, theme), delta)
 }
 

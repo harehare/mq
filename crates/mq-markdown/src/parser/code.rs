@@ -68,8 +68,8 @@ pub(super) fn fenced_code(
         }
         // Remove up to the opening fence's indentation from each content line. What is left of a tab
         // that is only consumed in part stays as spaces.
-        let content = line.skip_columns(lines[start].pad + indent);
-        body.push((content.pad, content.text, line.eol));
+        let content = line.skip_columns(lines[start].pad() + indent);
+        body.push((content.pad(), content.text, line.eol()));
         index += 1;
     }
 
@@ -78,7 +78,7 @@ pub(super) fn fenced_code(
     // Right after a container, a fence without content ends with its own line instead.
     let closed = end.is_some();
     let end = end.unwrap_or_else(|| match lines.last() {
-        Some(last) if !last.eol.is_empty() && reaches_line_end(last, body.is_empty(), own_end) => Point {
+        Some(last) if !last.eol().is_empty() && reaches_line_end(last, body.is_empty(), own_end) => Point {
             line: last.number + 1,
             column: 1,
         },
@@ -101,7 +101,7 @@ pub(super) fn fenced_code(
     let node = if fence.marker == b'$' {
         Node::Math(Math { value, position })
     } else {
-        Node::Code(Code {
+        Node::from(Code {
             value,
             lang: lang.map(inline::unescape),
             meta: meta.filter(|m| !m.is_empty()).map(inline::unescape),
@@ -145,7 +145,7 @@ pub(super) fn indented_code(lines: &[Line<'_>], start: usize, blocks: &mut Vec<B
         .iter()
         .map(|line| {
             let content = line.skip_columns(CODE_INDENT);
-            (content.pad, content.text, line.eol)
+            (content.pad(), content.text, line.eol())
         })
         .collect::<Vec<_>>();
     // Trailing lines of whitespace only extend the position, not the value.
@@ -171,7 +171,7 @@ pub(super) fn indented_code(lines: &[Line<'_>], start: usize, blocks: &mut Vec<B
         end: lines[last_code].end(),
     };
 
-    blocks.push(Block::Node(Node::Code(Code {
+    blocks.push(Block::Node(Node::from(Code {
         value,
         lang: None,
         meta: None,

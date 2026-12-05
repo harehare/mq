@@ -34,11 +34,12 @@ impl TableLayout {
                 Node::TableCell(TableCell {
                     row, column, values, ..
                 }) => {
+                    let (row, column) = (*row as usize, *column as usize);
                     // row 0 after an align row means an adjacent next table, not a continuation.
-                    if *row == 0 && *column == 0 && !align.is_empty() {
+                    if row == 0 && column == 0 && !align.is_empty() {
                         break;
                     }
-                    if *row == 0 {
+                    if row == 0 {
                         header_columns = header_columns.max(column.saturating_add(1));
                     }
                     let width = if options.table_padding {
@@ -46,12 +47,12 @@ impl TableLayout {
                     } else {
                         0
                     };
-                    cell_widths.insert((*row, *column), width);
-                    if *column < MAX_LAYOUT_COLUMNS {
-                        if *column >= widths.len() {
-                            widths.resize(*column + 1, 0);
+                    cell_widths.insert((row, column), width);
+                    if column < MAX_LAYOUT_COLUMNS {
+                        if column >= widths.len() {
+                            widths.resize(column + 1, 0);
                         }
-                        widths[*column] = widths[*column].max(width);
+                        widths[column] = widths[column].max(width);
                     }
                     i += 1;
                 }
@@ -197,7 +198,7 @@ mod tests {
     fn test_compute_huge_column_index_does_not_overflow_or_allocate() {
         let nodes = vec![Node::TableCell(TableCell {
             row: 0,
-            column: usize::MAX,
+            column: u32::MAX,
             values: vec![],
             position: None,
         })];

@@ -184,7 +184,7 @@ impl<'a> LeafState<'a> {
             if let Some(pending) = &mut self.flow {
                 pending.text.push_str(pending.eol);
                 pending.text.push_str(line.text);
-                pending.eol = line.eol;
+                pending.eol = line.eol();
                 pending.lines += 1;
                 let end = if pending.lines < MAX_FLOW_LINES {
                     flow_end(&pending.text)
@@ -296,7 +296,7 @@ impl<'a> LeafState<'a> {
                 if matches!(start, FlowStart::Pending) {
                     self.flow = Some(Pending {
                         text: line.text.to_string(),
-                        eol: line.eol,
+                        eol: line.eol(),
                         lines: 1,
                     });
                 }

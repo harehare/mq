@@ -15,45 +15,103 @@ pub(super) struct Indent {
     pub(super) bytes: usize,
 }
 
+/// What the lines of a document share.
+pub(super) struct Source<'a> {
+    src: &'a str,
+    /// Every tab in `src`, in order.
+    stops: Vec<TabStop>,
+    flavor: Flavor,
+}
+
+impl<'a> Source<'a> {
+    pub(super) fn new(src: &'a str, flavor: Flavor) -> Self {
+        Self {
+            src,
+            stops: tab_stops(src),
+            flavor,
+        }
+    }
+}
+
+/// A line terminator.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Eol {
+    None,
+    Lf,
+    Cr,
+    CrLf,
+}
+
+impl Eol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Eol::None => "",
+            Eol::Lf => "\n",
+            Eol::Cr => "\r",
+            Eol::CrLf => "\r\n",
+        }
+    }
+}
+
+/// A line, or what a container left of it. Kept small: the parser holds every line of the document at once.
 #[derive(Clone, Copy)]
 pub(super) struct Line<'a> {
-    pub(super) number: u32,
-    /// Byte offset of `text` within the original line, non-zero inside containers.
-    pub(super) column: usize,
+    pub(super) source: &'a Source<'a>,
     pub(super) text: &'a str,
-    /// Line terminator that follows `text`; empty on the last line without one.
-    pub(super) eol: &'a str,
+    /// Byte offset of the line in the document.
+    pub(super) base: usize,
+    /// The tabs of the line, to compute columns without scanning the line again.
+    pub(super) stops: &'a [TabStop],
+    pub(super) number: u32,
+    /// Columns left over from a tab that a container consumed only in part. They count as leading
+    /// whitespace of `text`.
+    pub(super) pad: u32,
+    /// How many bytes of `text` are leading spaces and tabs, so that deeply indented lines in nested
+    /// containers are not scanned again by every container.
+    pub(super) ws: u32,
+    /// For `*`, `-` and `_`: one past the offset in the line of the last byte that is neither that
+    /// character, nor a space or tab, or 0 if there is none. A thematic break is a run of one of them
+    /// and whitespace to the end of the line, so this tells at once, from any offset, that it is not.
+    pub(super) others: [u32; 3],
+    /// Line terminator that follows `text`.
+    pub(super) eol: Eol,
     /// Whether this is the last line of the document.
     pub(super) eof: bool,
     /// Whether this is the last line of a list item.
     pub(super) item_end: bool,
     /// Whether the line continues a paragraph without its container prefix.
     pub(super) lazy: bool,
-    /// The tabs of the line, to compute columns without scanning the line again.
-    pub(super) stops: &'a [TabStop],
-    /// The whole line without its terminator, whatever a container removed from `text`, to turn byte
-    /// offsets into columns.
-    pub(super) whole: &'a str,
-    /// Byte offset of the line in the document, to compare with `stops`.
-    pub(super) base: usize,
-    /// Columns left over from a tab that a container consumed only in part. They count as leading
-    /// whitespace of `text`.
-    pub(super) pad: usize,
-    /// How many bytes of `text` are leading spaces and tabs, so that deeply indented lines in nested
-    /// containers are not scanned again by every container.
-    pub(super) ws: usize,
-    /// The dialect of the document.
-    pub(super) flavor: Flavor,
-    /// For `*`, `-` and `_`: one past the offset in the line of the last byte that is neither that
-    /// character, nor a space or tab, or 0 if there is none. A thematic break is a run of one of them
-    /// and whitespace to the end of the line, so this tells at once, from any offset, that it is not.
-    pub(super) others: [usize; 3],
 }
 
 impl<'a> Line<'a> {
+    /// The dialect of the document.
+    pub(super) fn flavor(&self) -> Flavor {
+        self.source.flavor
+    }
+
+    /// Line terminator that follows `text`; empty on the last line without one.
+    pub(super) fn eol(&self) -> &'static str {
+        self.eol.as_str()
+    }
+
+    /// Byte offset of `text` within the line, non-zero inside containers.
+    pub(super) fn column(&self) -> usize {
+        self.text.as_ptr() as usize - self.source.src.as_ptr() as usize - self.base
+    }
+
+    /// The bytes of leading whitespace of `text`.
+    pub(super) fn ws(&self) -> usize {
+        self.ws as usize
+    }
+
+    /// Columns left over from a tab that a container consumed only in part.
+    pub(super) fn pad(&self) -> usize {
+        self.pad as usize
+    }
+
     /// The indentation from which a line is code. Without indented code, indentation never matters.
     pub(super) fn code_indent(&self) -> usize {
-        if self.flavor.has_indented_code() {
+        if self.flavor().has_indented_code() {
             CODE_INDENT
         } else {
             usize::MAX
@@ -62,7 +120,7 @@ impl<'a> Line<'a> {
 
     /// The zero-based visual column where `text` starts in the document.
     fn start_column(&self) -> usize {
-        self.visual_column(self.column)
+        self.visual_column(self.column())
     }
 
     /// The zero-based visual column of the byte at `offset` in the line.
@@ -73,23 +131,25 @@ impl<'a> Line<'a> {
     /// The leading whitespace.
     pub(super) fn indent(&self) -> Indent {
         let start = self.start_column();
-        let end = self.visual_column(self.column + self.ws);
+        let end = self.visual_column(self.column() + self.ws());
         Indent {
-            columns: self.pad + end - start,
-            bytes: self.ws,
+            columns: self.pad() + end - start,
+            bytes: self.ws(),
         }
     }
 
     pub(super) fn is_blank(&self) -> bool {
-        self.ws == self.text.len()
+        self.ws() == self.text.len()
     }
 
     /// The position of the byte at `byte` in `text`. Columns are in UTF-16 code units, and a tab is one.
     pub(super) fn point(&self, byte: usize) -> Point {
-        let offset = self.column + byte;
+        let column = self.column();
+        let offset = column + byte;
+        let before = &self.source.src.as_bytes()[self.base..self.base + offset.min(column + self.text.len())];
         Point {
             line: self.number,
-            column: to_u32(offset - extra_bytes(&self.whole.as_bytes()[..offset.min(self.whole.len())]) + 1),
+            column: to_u32(offset - extra_bytes(before) + 1),
         }
     }
 
@@ -97,10 +157,12 @@ impl<'a> Line<'a> {
     pub(super) fn skip(self, bytes: usize) -> Line<'a> {
         let text = &self.text[bytes..];
         Line {
-            column: self.column + bytes,
             text,
             pad: 0,
-            ws: self.ws.checked_sub(bytes).unwrap_or_else(|| leading_ws(text)),
+            ws: self
+                .ws
+                .checked_sub(to_u32(bytes))
+                .unwrap_or_else(|| to_u32(leading_ws(text))),
             ..self
         }
     }
@@ -108,12 +170,11 @@ impl<'a> Line<'a> {
     /// The same line with `columns` columns of leading whitespace removed. What is left of a tab that
     /// is only consumed in part stays as padding.
     pub(super) fn skip_columns(self, columns: usize) -> Line<'a> {
-        let (bytes, pad) = consume_columns(self.text.as_bytes(), self.start_column(), columns, self.pad);
+        let (bytes, pad) = consume_columns(self.text.as_bytes(), self.start_column(), columns, self.pad());
         Line {
-            column: self.column + bytes,
             text: &self.text[bytes..],
-            pad,
-            ws: self.ws - bytes,
+            pad: to_u32(pad),
+            ws: self.ws - to_u32(bytes),
             ..self
         }
     }
@@ -141,7 +202,7 @@ fn tab_adjusted_column(stops: &[TabStop], at: usize, offset: usize) -> usize {
 }
 
 /// Every tab in `src` in order. A byte order mark at the start has no width.
-pub(super) fn tab_stops(src: &str) -> Vec<TabStop> {
+fn tab_stops(src: &str) -> Vec<TabStop> {
     let mut stops = Vec::new();
     // The byte offset and the column right after the last tab or line start.
     let (mut anchor, mut anchor_column) = (if src.starts_with(BOM) { BOM.len_utf8() } else { 0 }, 0);
@@ -218,7 +279,7 @@ pub(super) fn leading_ws(text: &str) -> usize {
 }
 
 /// The `Line::others` of `text`. Scans from the end, where the first ordinary byte settles all three.
-fn last_others(text: &str) -> [usize; 3] {
+fn last_others(text: &str) -> [u32; 3] {
     let mut last = [0; 3];
     let mut settled = [false; 3];
     for (index, byte) in text.bytes().enumerate().rev() {
@@ -231,7 +292,7 @@ fn last_others(text: &str) -> [usize; 3] {
         };
         for marker in 0..3 {
             if others[marker] && !settled[marker] {
-                (last[marker], settled[marker]) = (index + 1, true);
+                (last[marker], settled[marker]) = (to_u32(index + 1), true);
             }
         }
         if settled == [true; 3] {
@@ -242,65 +303,53 @@ fn last_others(text: &str) -> [usize; 3] {
 }
 
 /// Splits `src` into lines on `\n`, `\r\n` and `\r`. A trailing terminator does not add a line.
-pub(super) fn split_lines<'a>(src: &'a str, flavor: Flavor, stops: &'a [TabStop]) -> Vec<Line<'a>> {
+pub(super) fn split_lines<'a>(source: &'a Source<'a>) -> Vec<Line<'a>> {
+    let src = source.src;
     let bytes = src.as_bytes();
     // A `\r\n` counts twice, which only reserves a little more.
     let mut lines = Vec::with_capacity(memchr::memchr2_iter(b'\n', b'\r', bytes).count() + 1);
-    let (mut start, mut index) = (0, 0);
+    let stops = source.stops.as_slice();
     let mut next_stop = 0;
-    // The tabs between `start` and `end`.
-    let mut take_stops = |end: usize| {
+    let mut line = |number: usize, start: usize, end: usize, eol: Eol| {
+        let text = &src[start..end];
+        // The tabs between `start` and `end`.
         let first = next_stop;
         while stops.get(next_stop).is_some_and(|stop| stop.at < end) {
             next_stop += 1;
         }
-        &stops[first..next_stop]
+        Line {
+            source,
+            text,
+            stops: &stops[first..next_stop],
+            base: start,
+            number: to_u32(number),
+            pad: 0,
+            ws: to_u32(leading_ws(text)),
+            others: last_others(text),
+            eol,
+            eof: end + eol.as_str().len() == bytes.len(),
+            item_end: false,
+            lazy: false,
+        }
     };
+    let (mut start, mut index) = (0, 0);
 
     while let Some(found) = memchr::memchr2(b'\n', b'\r', &bytes[index..]) {
         let end = index + found;
-        index = end
-            + if bytes[end] == b'\r' && bytes.get(end + 1) == Some(&b'\n') {
-                2
-            } else {
-                1
-            };
-        lines.push(Line {
-            number: to_u32(lines.len() + 1),
-            column: 0,
-            text: &src[start..end],
-            eol: &src[end..index],
-            eof: index == bytes.len(),
-            item_end: false,
-            lazy: false,
-            stops: take_stops(end),
-            whole: &src[start..end],
-            base: start,
-            pad: 0,
-            ws: leading_ws(&src[start..end]),
-            flavor,
-            others: last_others(&src[start..end]),
-        });
+        let eol = if bytes[end] == b'\n' {
+            Eol::Lf
+        } else if bytes.get(end + 1) == Some(&b'\n') {
+            Eol::CrLf
+        } else {
+            Eol::Cr
+        };
+        index = end + eol.as_str().len();
+        lines.push(line(lines.len() + 1, start, end, eol));
         start = index;
     }
 
     if start < src.len() {
-        lines.push(Line {
-            number: to_u32(lines.len() + 1),
-            column: 0,
-            text: &src[start..],
-            eol: "",
-            eof: true,
-            item_end: false,
-            lazy: false,
-            stops: take_stops(src.len()),
-            whole: &src[start..],
-            base: start,
-            pad: 0,
-            ws: leading_ws(&src[start..]),
-            flavor,
-            others: last_others(&src[start..]),
-        });
+        lines.push(line(lines.len() + 1, start, src.len(), Eol::None));
     }
 
     lines
@@ -321,6 +370,15 @@ mod tests {
         boundaries[n % boundaries.len()]
     }
 
+    #[test]
+    fn line_is_80_bytes() {
+        assert!(
+            std::mem::size_of::<Line<'_>>() <= 80,
+            "Line grew to {} bytes; the parser holds every line at once",
+            std::mem::size_of::<Line<'_>>()
+        );
+    }
+
     proptest! {
         /// `Tree::extra_before` moves a cursor by `extra_bytes` of the text between two offsets.
         #[test]
@@ -337,7 +395,7 @@ mod tests {
             let expected = (*b"*-_").map(|marker| {
                 text.bytes()
                     .rposition(|byte| !matches!(byte, b' ' | b'\t') && byte != marker)
-                    .map_or(0, |index| index + 1)
+                    .map_or(0, |index| to_u32(index + 1))
             });
             prop_assert_eq!(last_others(&text), expected);
         }
@@ -345,14 +403,14 @@ mod tests {
         /// Lines and their tabs cover the source exactly, whatever the terminators.
         #[test]
         fn split_lines_covers_the_source(src in "[a\t\r\n]{0,24}") {
-            let stops = tab_stops(&src);
-            let lines = split_lines(&src, Flavor::Markdown, &stops);
-            let joined: String = lines.iter().flat_map(|line| [line.text, line.eol]).collect();
+            let source = Source::new(&src, Flavor::Markdown);
+            let lines = split_lines(&source);
+            let joined: String = lines.iter().flat_map(|line| [line.text, line.eol()]).collect();
             prop_assert_eq!(&joined, &src);
             prop_assert!(lines.iter().all(|line| !line.text.contains(['\r', '\n'])));
-            prop_assert!(lines.iter().all(|line| matches!(line.eol, "" | "\n" | "\r" | "\r\n")));
+            prop_assert!(lines.iter().all(|line| src[line.base..].starts_with(line.text)));
             prop_assert_eq!(lines.iter().map(|line| line.stops.len()).sum::<usize>(), src.matches('\t').count());
-            let columns: Vec<usize> = stops.iter().map(|stop| stop.after).collect();
+            let columns: Vec<usize> = source.stops.iter().map(|stop| stop.after).collect();
             let mut expected = Vec::new();
             let mut column = 0;
             for byte in src.bytes() {

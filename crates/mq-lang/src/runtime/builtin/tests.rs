@@ -939,7 +939,7 @@ fn test_implicit_first_arg() {
 
 #[rstest]
 #[case::code(
-        Node::Code(mq_markdown::Code { value: "test".into(), lang: Some("rust".into()), fence: true, meta: None, position: None }),
+        Node::from(mq_markdown::Code { value: "test".into(), lang: Some("rust".into()), fence: true, meta: None, position: None }),
         Selector::Code,
         true
     )]
@@ -969,7 +969,7 @@ fn test_implicit_first_arg() {
         true
     )]
 #[case::link(
-        Node::Link(mq_markdown::Link { url: mq_markdown::Url::new("https://example.com".into()), values: Vec::new(), title: None, position: None }),
+        Node::from(mq_markdown::Link { url: mq_markdown::Url::new("https://example.com".into()), values: Vec::new(), title: None, position: None }),
         Selector::Link,
         true
     )]
@@ -1104,22 +1104,22 @@ fn test_implicit_first_arg() {
         true
     )]
 #[case::image(
-        Node::Image(mq_markdown::Image { alt: "".to_string(), url: "".to_string(), title: None, position: None }),
+        Node::from(mq_markdown::Image { alt: "".to_string(), url: "".to_string(), title: None, position: None }),
         Selector::Image,
         true
     )]
 #[case::image_ref(
-        Node::ImageRef(mq_markdown::ImageRef{ alt: "".to_string(), ident: "".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::ImageRef { alt: "".to_string(), ident: "".to_string(), label: None, position: None }),
         Selector::ImageRef,
         true
     )]
 #[case::footnote(
-        Node::Footnote(mq_markdown::Footnote{ident: "".to_string(), values: vec!["test".to_string().into()], position: None}),
+        Node::from(mq_markdown::Footnote {ident: "".to_string(), values: vec!["test".to_string().into()], position: None}),
         Selector::Footnote,
         true
     )]
 #[case::footnote_ref(
-        Node::FootnoteRef(mq_markdown::FootnoteRef{ident: "".to_string(), label: None, position: None}),
+        Node::from(mq_markdown::FootnoteRef {ident: "".to_string(), label: None, position: None}),
         Selector::FootnoteRef,
         true
     )]
@@ -1139,12 +1139,12 @@ fn test_implicit_first_arg() {
         true
     )]
 #[case::definition(
-        Node::Definition(mq_markdown::Definition { ident: "id".to_string(), url: mq_markdown::Url::new("url".into()), label: None, title: None, position: None }),
+        Node::from(mq_markdown::Definition { ident: "id".to_string(), url: mq_markdown::Url::new("url".into()), label: None, title: None, position: None }),
         Selector::Definition,
         true
     )]
 #[case::mdx_jsx_flow_element(
-        Node::MdxJsxFlowElement(mq_markdown::MdxJsxFlowElement { name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxFlowElement { name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxFlowElement,
         true
     )]
@@ -1175,7 +1175,7 @@ fn test_eval_recursive_selector_with_children() {
                 value: "hello".into(),
                 position: None,
             }),
-            Node::Link(mq_markdown::Link {
+            Node::from(mq_markdown::Link {
                 url: mq_markdown::Url::new("url".into()),
                 title: None,
                 values: Vec::new(),
@@ -1197,7 +1197,7 @@ fn test_eval_recursive_selector_with_children() {
                 None
             ),
             RuntimeValue::Markdown(
-                Shared::new(Node::Link(mq_markdown::Link {
+                Shared::new(Node::from(mq_markdown::Link {
                     url: mq_markdown::Url::new("url".into()),
                     title: None,
                     values: Vec::new(),
@@ -3219,43 +3219,43 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         true
     )]
 #[case::code_lang_match(
-        Node::Code(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, value: "fn main() {}".to_string(), fence: true, position: None }),
+        Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, value: "fn main() {}".to_string(), fence: true, position: None }),
         Selector::Code,
         vec![RuntimeValue::String(Shared::new("rust".into()))],
         true
     )]
 #[case::code_lang_no_match(
-        Node::Code(mq_markdown::Code { lang: Some("python".to_string()), meta: None, value: "pass".to_string(), fence: true, position: None }),
+        Node::from(mq_markdown::Code { lang: Some("python".to_string()), meta: None, value: "pass".to_string(), fence: true, position: None }),
         Selector::Code,
         vec![RuntimeValue::String(Shared::new("rust".into()))],
         false
     )]
 #[case::code_no_args_fallback(
-        Node::Code(mq_markdown::Code { lang: None, meta: None, value: "".to_string(), fence: true, position: None }),
+        Node::from(mq_markdown::Code { lang: None, meta: None, value: "".to_string(), fence: true, position: None }),
         Selector::Code,
         vec![],
         true
     )]
 #[case::callout_kind_match(
-        Node::Callout(mq_markdown::Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
+        Node::from(mq_markdown::Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
         Selector::Callout,
         vec![RuntimeValue::String(Shared::new("NOTE".into()))],
         true
     )]
 #[case::callout_kind_no_match(
-        Node::Callout(mq_markdown::Callout { fold: None, kind: "WARNING".to_string(), title: None, values: vec![], position: None }),
+        Node::from(mq_markdown::Callout { fold: None, kind: "WARNING".to_string(), title: None, values: vec![], position: None }),
         Selector::Callout,
         vec![RuntimeValue::String(Shared::new("NOTE".into()))],
         false
     )]
 #[case::callout_multi_kind_match(
-        Node::Callout(mq_markdown::Callout { fold: None, kind: "TIP".to_string(), title: None, values: vec![], position: None }),
+        Node::from(mq_markdown::Callout { fold: None, kind: "TIP".to_string(), title: None, values: vec![], position: None }),
         Selector::Callout,
         vec![RuntimeValue::String(Shared::new("NOTE".into())), RuntimeValue::String(Shared::new("TIP".into()))],
         true
     )]
 #[case::callout_no_args_fallback(
-        Node::Callout(mq_markdown::Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
+        Node::from(mq_markdown::Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
         Selector::Callout,
         vec![],
         true
@@ -3267,25 +3267,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::wikilink_target_match(
-        Node::WikiLink(mq_markdown::WikiLink { target: "Some Page".to_string(), text: None, position: None }),
+        Node::from(mq_markdown::WikiLink { target: "Some Page".to_string(), text: None, position: None }),
         Selector::WikiLink,
         vec![RuntimeValue::String(Shared::new("Some Page".into()))],
         true
     )]
 #[case::wikilink_target_no_match(
-        Node::WikiLink(mq_markdown::WikiLink { target: "Other Page".to_string(), text: None, position: None }),
+        Node::from(mq_markdown::WikiLink { target: "Other Page".to_string(), text: None, position: None }),
         Selector::WikiLink,
         vec![RuntimeValue::String(Shared::new("Some Page".into()))],
         false
     )]
 #[case::wikilink_multi_target_match(
-        Node::WikiLink(mq_markdown::WikiLink { target: "Other Page".to_string(), text: None, position: None }),
+        Node::from(mq_markdown::WikiLink { target: "Other Page".to_string(), text: None, position: None }),
         Selector::WikiLink,
         vec![RuntimeValue::String(Shared::new("Some Page".into())), RuntimeValue::String(Shared::new("Other Page".into()))],
         true
     )]
 #[case::wikilink_no_args_fallback(
-        Node::WikiLink(mq_markdown::WikiLink { target: "Some Page".to_string(), text: None, position: None }),
+        Node::from(mq_markdown::WikiLink { target: "Some Page".to_string(), text: None, position: None }),
         Selector::WikiLink,
         vec![],
         true
@@ -3297,25 +3297,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::embed_target_match(
-        Node::Embed(mq_markdown::Embed { target: "image.png".to_string(), display: None, position: None }),
+        Node::from(mq_markdown::Embed { target: "image.png".to_string(), display: None, position: None }),
         Selector::Embed,
         vec![RuntimeValue::String(Shared::new("image.png".into()))],
         true
     )]
 #[case::embed_target_no_match(
-        Node::Embed(mq_markdown::Embed { target: "note.md".to_string(), display: None, position: None }),
+        Node::from(mq_markdown::Embed { target: "note.md".to_string(), display: None, position: None }),
         Selector::Embed,
         vec![RuntimeValue::String(Shared::new("image.png".into()))],
         false
     )]
 #[case::embed_multi_target_match(
-        Node::Embed(mq_markdown::Embed { target: "note.md".to_string(), display: None, position: None }),
+        Node::from(mq_markdown::Embed { target: "note.md".to_string(), display: None, position: None }),
         Selector::Embed,
         vec![RuntimeValue::String(Shared::new("image.png".into())), RuntimeValue::String(Shared::new("note.md".into()))],
         true
     )]
 #[case::embed_no_args_fallback(
-        Node::Embed(mq_markdown::Embed { target: "image.png".to_string(), display: None, position: None }),
+        Node::from(mq_markdown::Embed { target: "image.png".to_string(), display: None, position: None }),
         Selector::Embed,
         vec![],
         true
@@ -3327,25 +3327,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::link_ref_ident_match(
-        Node::LinkRef(mq_markdown::LinkRef { ident: "ref".to_string(), label: None, values: vec![], position: None }),
+        Node::from(mq_markdown::LinkRef { ident: "ref".to_string(), label: None, values: vec![], position: None }),
         Selector::LinkRef,
         vec![RuntimeValue::String(Shared::new("ref".into()))],
         true
     )]
 #[case::link_ref_ident_no_match(
-        Node::LinkRef(mq_markdown::LinkRef { ident: "other".to_string(), label: None, values: vec![], position: None }),
+        Node::from(mq_markdown::LinkRef { ident: "other".to_string(), label: None, values: vec![], position: None }),
         Selector::LinkRef,
         vec![RuntimeValue::String(Shared::new("ref".into()))],
         false
     )]
 #[case::link_ref_multi_ident_match(
-        Node::LinkRef(mq_markdown::LinkRef { ident: "other".to_string(), label: None, values: vec![], position: None }),
+        Node::from(mq_markdown::LinkRef { ident: "other".to_string(), label: None, values: vec![], position: None }),
         Selector::LinkRef,
         vec![RuntimeValue::String(Shared::new("ref".into())), RuntimeValue::String(Shared::new("other".into()))],
         true
     )]
 #[case::link_ref_no_args_fallback(
-        Node::LinkRef(mq_markdown::LinkRef { ident: "ref".to_string(), label: None, values: vec![], position: None }),
+        Node::from(mq_markdown::LinkRef { ident: "ref".to_string(), label: None, values: vec![], position: None }),
         Selector::LinkRef,
         vec![],
         true
@@ -3357,25 +3357,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::image_ref_ident_match(
-        Node::ImageRef(mq_markdown::ImageRef { alt: "".to_string(), ident: "ref".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::ImageRef { alt: "".to_string(), ident: "ref".to_string(), label: None, position: None }),
         Selector::ImageRef,
         vec![RuntimeValue::String(Shared::new("ref".into()))],
         true
     )]
 #[case::image_ref_ident_no_match(
-        Node::ImageRef(mq_markdown::ImageRef { alt: "".to_string(), ident: "other".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::ImageRef { alt: "".to_string(), ident: "other".to_string(), label: None, position: None }),
         Selector::ImageRef,
         vec![RuntimeValue::String(Shared::new("ref".into()))],
         false
     )]
 #[case::image_ref_multi_ident_match(
-        Node::ImageRef(mq_markdown::ImageRef { alt: "".to_string(), ident: "other".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::ImageRef { alt: "".to_string(), ident: "other".to_string(), label: None, position: None }),
         Selector::ImageRef,
         vec![RuntimeValue::String(Shared::new("ref".into())), RuntimeValue::String(Shared::new("other".into()))],
         true
     )]
 #[case::image_ref_no_args_fallback(
-        Node::ImageRef(mq_markdown::ImageRef { alt: "".to_string(), ident: "ref".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::ImageRef { alt: "".to_string(), ident: "ref".to_string(), label: None, position: None }),
         Selector::ImageRef,
         vec![],
         true
@@ -3387,25 +3387,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::footnote_ref_ident_match(
-        Node::FootnoteRef(mq_markdown::FootnoteRef { ident: "1".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::FootnoteRef { ident: "1".to_string(), label: None, position: None }),
         Selector::FootnoteRef,
         vec![RuntimeValue::String(Shared::new("1".into()))],
         true
     )]
 #[case::footnote_ref_ident_no_match(
-        Node::FootnoteRef(mq_markdown::FootnoteRef { ident: "2".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::FootnoteRef { ident: "2".to_string(), label: None, position: None }),
         Selector::FootnoteRef,
         vec![RuntimeValue::String(Shared::new("1".into()))],
         false
     )]
 #[case::footnote_ref_multi_ident_match(
-        Node::FootnoteRef(mq_markdown::FootnoteRef { ident: "2".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::FootnoteRef { ident: "2".to_string(), label: None, position: None }),
         Selector::FootnoteRef,
         vec![RuntimeValue::String(Shared::new("1".into())), RuntimeValue::String(Shared::new("2".into()))],
         true
     )]
 #[case::footnote_ref_no_args_fallback(
-        Node::FootnoteRef(mq_markdown::FootnoteRef { ident: "1".to_string(), label: None, position: None }),
+        Node::from(mq_markdown::FootnoteRef { ident: "1".to_string(), label: None, position: None }),
         Selector::FootnoteRef,
         vec![],
         true
@@ -3417,25 +3417,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::footnote_ident_match(
-        Node::Footnote(mq_markdown::Footnote { ident: "1".to_string(), values: vec![], position: None }),
+        Node::from(mq_markdown::Footnote { ident: "1".to_string(), values: vec![], position: None }),
         Selector::Footnote,
         vec![RuntimeValue::String(Shared::new("1".into()))],
         true
     )]
 #[case::footnote_ident_no_match(
-        Node::Footnote(mq_markdown::Footnote { ident: "2".to_string(), values: vec![], position: None }),
+        Node::from(mq_markdown::Footnote { ident: "2".to_string(), values: vec![], position: None }),
         Selector::Footnote,
         vec![RuntimeValue::String(Shared::new("1".into()))],
         false
     )]
 #[case::footnote_multi_ident_match(
-        Node::Footnote(mq_markdown::Footnote { ident: "2".to_string(), values: vec![], position: None }),
+        Node::from(mq_markdown::Footnote { ident: "2".to_string(), values: vec![], position: None }),
         Selector::Footnote,
         vec![RuntimeValue::String(Shared::new("1".into())), RuntimeValue::String(Shared::new("2".into()))],
         true
     )]
 #[case::footnote_no_args_fallback(
-        Node::Footnote(mq_markdown::Footnote { ident: "1".to_string(), values: vec![], position: None }),
+        Node::from(mq_markdown::Footnote { ident: "1".to_string(), values: vec![], position: None }),
         Selector::Footnote,
         vec![],
         true
@@ -3447,25 +3447,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::definition_ident_match(
-        Node::Definition(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "ref".to_string(), label: None }),
+        Node::from(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "ref".to_string(), label: None }),
         Selector::Definition,
         vec![RuntimeValue::String(Shared::new("ref".into()))],
         true
     )]
 #[case::definition_ident_no_match(
-        Node::Definition(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "other".to_string(), label: None }),
+        Node::from(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "other".to_string(), label: None }),
         Selector::Definition,
         vec![RuntimeValue::String(Shared::new("ref".into()))],
         false
     )]
 #[case::definition_multi_ident_match(
-        Node::Definition(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "other".to_string(), label: None }),
+        Node::from(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "other".to_string(), label: None }),
         Selector::Definition,
         vec![RuntimeValue::String(Shared::new("ref".into())), RuntimeValue::String(Shared::new("other".into()))],
         true
     )]
 #[case::definition_no_args_fallback(
-        Node::Definition(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "ref".to_string(), label: None }),
+        Node::from(mq_markdown::Definition { position: None, url: mq_markdown::Url::new("https://example.com".to_string()), title: None, ident: "ref".to_string(), label: None }),
         Selector::Definition,
         vec![],
         true
@@ -3477,25 +3477,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::mdx_jsx_flow_element_name_match(
-        Node::MdxJsxFlowElement(mq_markdown::MdxJsxFlowElement { name: Some("Alert".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxFlowElement { name: Some("Alert".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxFlowElement,
         vec![RuntimeValue::String(Shared::new("Alert".into()))],
         true
     )]
 #[case::mdx_jsx_flow_element_name_no_match(
-        Node::MdxJsxFlowElement(mq_markdown::MdxJsxFlowElement { name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxFlowElement { name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxFlowElement,
         vec![RuntimeValue::String(Shared::new("Alert".into()))],
         false
     )]
 #[case::mdx_jsx_flow_element_multi_name_match(
-        Node::MdxJsxFlowElement(mq_markdown::MdxJsxFlowElement { name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxFlowElement { name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxFlowElement,
         vec![RuntimeValue::String(Shared::new("Alert".into())), RuntimeValue::String(Shared::new("div".into()))],
         true
     )]
 #[case::mdx_jsx_flow_element_no_args_fallback(
-        Node::MdxJsxFlowElement(mq_markdown::MdxJsxFlowElement { name: Some("Alert".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxFlowElement { name: Some("Alert".to_string()), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxFlowElement,
         vec![],
         true
@@ -3507,25 +3507,25 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         false
     )]
 #[case::mdx_jsx_text_element_name_match(
-        Node::MdxJsxTextElement(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("Alert")), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("Alert")), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxTextElement,
         vec![RuntimeValue::String(Shared::new("Alert".into()))],
         true
     )]
 #[case::mdx_jsx_text_element_name_no_match(
-        Node::MdxJsxTextElement(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("span")), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("span")), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxTextElement,
         vec![RuntimeValue::String(Shared::new("Alert".into()))],
         false
     )]
 #[case::mdx_jsx_text_element_multi_name_match(
-        Node::MdxJsxTextElement(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("span")), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("span")), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxTextElement,
         vec![RuntimeValue::String(Shared::new("Alert".into())), RuntimeValue::String(Shared::new("span".into()))],
         true
     )]
 #[case::mdx_jsx_text_element_no_args_fallback(
-        Node::MdxJsxTextElement(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("Alert")), attributes: Vec::new(), children: Vec::new(), position: None }),
+        Node::from(mq_markdown::MdxJsxTextElement { name: Some(SmolStr::new("Alert")), attributes: Vec::new(), children: Vec::new(), position: None }),
         Selector::MdxJsxTextElement,
         vec![],
         true
@@ -3612,6 +3612,24 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         Node::TableCell(mq_markdown::TableCell { column: 0, row: 1, values: vec![], position: None }),
         Selector::Table(None, None),
         vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(2.into())],
+        false
+    )]
+#[case::table_max_row_match(
+        Node::TableCell(mq_markdown::TableCell { column: 0, row: u32::MAX, values: vec![], position: None }),
+        Selector::Table(None, None),
+        vec![RuntimeValue::Number(f64::from(u32::MAX).into())],
+        true
+    )]
+#[case::table_beyond_max_row_no_match(
+        Node::TableCell(mq_markdown::TableCell { column: 0, row: u32::MAX, values: vec![], position: None }),
+        Selector::Table(None, None),
+        vec![RuntimeValue::Number((f64::from(u32::MAX) + 1.0).into())],
+        false
+    )]
+#[case::table_fractional_row_no_match(
+        Node::TableCell(mq_markdown::TableCell { column: 0, row: 1, values: vec![], position: None }),
+        Selector::Table(None, None),
+        vec![RuntimeValue::Number(1.5.into())],
         false
     )]
 #[case::table_no_args_fallback(
@@ -5376,7 +5394,7 @@ fn test_system_rejects_bad_options() {
 #[cfg(feature = "file-io")]
 fn image_value(url: &str) -> RuntimeValue {
     RuntimeValue::Markdown(
-        Shared::new(mq_markdown::Node::Image(mq_markdown::Image {
+        Shared::new(mq_markdown::Node::from(mq_markdown::Image {
             alt: "alt".to_string(),
             url: url.to_string(),
             title: None,
