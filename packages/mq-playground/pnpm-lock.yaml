@@ -26,8 +26,8 @@ importers:
         specifier: ^0.4.4
         version: 0.4.4(monaco-editor@0.58.0)
       mq-web:
-        specifier: 0.10.2
-        version: 0.10.2
+        specifier: 0.11.1
+        version: 0.11.1
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -941,8 +941,8 @@ packages:
     peerDependencies:
       monaco-editor: '*'
 
-  mq-web@0.10.2:
-    resolution: {integrity: sha512-2gXG7+j2SdxCD3X6zBu9w9YKCmrXYnyPBcnuZPwYa6B/F9tTq1esfB5frNG6tKmzJTK9Xi/N8CEk1jOpN7W1WQ==}
+  mq-web@0.11.1:
+    resolution: {integrity: sha512-+MlpZdDq/skT4IPdzSHMuA1rHa3OrsZfQfxBq6kYCL/14NSVvQXdaqY1RIcHBtj7upXmdPSaOPNl+QVsCBkxpA==}
 
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
@@ -1839,7 +1839,7 @@ snapshots:
     dependencies:
       monaco-editor: 0.58.0
 
-  mq-web@0.10.2: {}
+  mq-web@0.11.1: {}
 
   ms@2.1.3: {}
 
