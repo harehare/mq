@@ -11,6 +11,7 @@ Commands:
   commands    List built-in and external subcommands
   completion  Generate a shell completion script and print it to stdout
   help        Show documentation for a builtin function, selector, standard module, standard-module function, or the `examples` topic
+  module      Manage HTTP modules saved to disk, pinned in `mq.lock`
   compile     Compile a query to experimental `.mqc` bytecode
 
 Arguments:
@@ -74,8 +75,8 @@ Options:
           Sets a named argument from a JSON file. NAME is bound to an array of every JSON value found in FILE (jq --slurpfile compatible), so a file containing a single JSON value becomes a one-element array
       --stream
           Enable streaming mode for processing large files line by line
-      --watch
-          Watch the input file(s) for changes and automatically re-run the query whenever they change. Requires at least one input file (stdin cannot be watched). With --from-file, the query file is watched too. Runs until interrupted (Ctrl-C); a query error is printed to stderr and watching continues rather than exiting
+      --section <TITLE>
+          Runs the query only on the sections whose heading contains TITLE, subsections included, like `section::section(self, TITLE, true)`. Prefix `#`s (e.g. "## Install") to match one level. With -U it must match exactly one section, and the rest of the document is written unchanged
       --eval-all
           Merge all input files into one input and run the query once (like yq's `eval-all`), instead of once per file
   -F, --output-format <OUTPUT_FORMAT>
@@ -84,8 +85,8 @@ Options:
           Prefix for variable names in `-F shell` output (must be non-empty) [default: MQ_]
   -U, --update
           Update matching Markdown nodes and write the result to stdout
-      --diff
-          With --update, print a unified diff instead of the transformed content; nothing is written. Multiple files are diffed one at a time with their path in the headers; stdin is labeled `<stdin>`. Exits 1 if anything would change
+      --diff[=<FORMAT>]
+          With --update, print a diff instead of the transformed content; nothing is written. `--diff` is a unified (line) diff; `--diff=structural` lists the inserted, deleted, updated and moved headings, paragraphs, list items and table rows, with the heading path. Multiple files are diffed one at a time with their path in the headers; stdin is labeled `<stdin>`. Exits 1 if anything would change [possible values: unified, structural]
   -i, --in-place
           With --update, rewrite each input file with the result instead of printing it. Writes atomically and keeps the file mode; symlinks are followed and files whose content would not change are left untouched. Combined with --diff, only previews
       --backup <SUFFIX>
@@ -142,6 +143,8 @@ Options:
           Positional string arguments, available as ARGS."positional" in queries
       --timeout <SECONDS>
           Maximum time in seconds allowed for query evaluation before aborting (e.g. 0.5, 5). Must be a finite positive number. No timeout by default
+      --max-decompressed-size <BYTES>
+          Maximum decompressed size in bytes of a `.gz` input [default: 1073741824]
       --stack-trace
           Include VM frames in uncaught runtime errors
       --error-format <ERROR_FORMAT>
