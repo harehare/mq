@@ -166,7 +166,9 @@ struct Compiler<R: ModuleResolver> {
     /// `try` body inherits this from its enclosing scope; a default-parameter expression does
     /// not (see the two call sites that toggle it). Gates `yield`.
     in_fn_body: bool,
-    step_position: bool,
+    /// Set just before `compile_expr` when `self` is overwritten or the frame returns right
+    /// after the expression, so a block or loop inside it need not restore `self`.
+    self_dead: bool,
     /// Engine evaluation resolves unknown names at runtime. This preserves lazy control-flow
     /// and function-body semantics for names that are never read.
     defer_undefined_identifiers: bool,
@@ -1303,7 +1305,7 @@ fn compile_program_impl<R: ModuleResolver>(
         try_depth: 0,
         path_chain_count: 0,
         in_fn_body: false,
-        step_position: false,
+        self_dead: false,
         defer_undefined_identifiers: options.defer_undefined_identifiers,
         patterns: PatternState::default(),
         module_barriers: Vec::new(),
@@ -1516,7 +1518,7 @@ impl<R: ModuleResolver> Compiler<R> {
                     if let Expr::Let(pattern, _) | Expr::Var(pattern, _) = &node.expr {
                         self.take_pending_pattern_override(pattern);
                     }
-                    self.step_position = true;
+                    self.self_dead = true;
                     self.compile_expr(node)?;
                     if Self::is_auto_call_candidate(node) {
                         self.emit(OpCode::MaybeAutoCall);
@@ -1624,7 +1626,8 @@ impl<R: ModuleResolver> Compiler<R> {
         }
     }
 
-    fn compile_body(&mut self, body: &[Shared<Node>]) -> CompileResult<()> {
+    /// `last_self_dead` says whether the final expression is in `self_dead` position.
+    fn compile_body(&mut self, body: &[Shared<Node>], last_self_dead: bool) -> CompileResult<()> {
         Self::check_module_extensions(body)?;
         for node in body {
             if let Expr::Def(ident, _, _) = &node.expr {
@@ -1644,13 +1647,14 @@ impl<R: ModuleResolver> Compiler<R> {
                 self.compile_let_or_var_binding(pattern, value, matches!(&node.expr, Expr::Var(..)))?;
                 continue;
             }
-            self.step_position = true;
+            self.self_dead = true;
             self.compile_expr(node)?;
             if Self::is_auto_call_candidate(node) {
                 self.emit(OpCode::MaybeAutoCall);
             }
             self.emit(OpCode::SetLocal(SELF_SLOT));
         }
+        self.self_dead = last_self_dead;
         self.compile_expr(last)?;
         if Self::is_auto_call_candidate(last) {
             self.emit(OpCode::MaybeAutoCall);
@@ -1751,7 +1755,7 @@ impl<R: ModuleResolver> Compiler<R> {
             }
         }
 
-        self.compile_body(body)?;
+        self.compile_body(body, true)?;
         self.emit(OpCode::Return);
 
         let finished = self.scopes.pop().expect("scope pushed above");
@@ -1916,7 +1920,7 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(())
     }
 
-    fn compile_match(&mut self, subject: &Shared<Node>, arms: &ast::MatchArms) -> CompileResult<()> {
+    fn compile_match(&mut self, subject: &Shared<Node>, arms: &ast::MatchArms, self_dead: bool) -> CompileResult<()> {
         let subject_slot = self.scope_mut().declare_synthetic();
         self.compile_expr(subject)?;
         self.emit(OpCode::SetLocal(subject_slot));
@@ -1926,7 +1930,7 @@ impl<R: ModuleResolver> Compiler<R> {
             // Pattern bindings stay local to this arm.
             self.scope_mut().push_scope();
             let mut fail_jumps = Vec::new();
-            let result = self.compile_match_arm(arm, subject_slot, &mut fail_jumps);
+            let result = self.compile_match_arm(arm, subject_slot, &mut fail_jumps, self_dead);
             self.scope_mut().pop_scope();
             result?;
             end_jumps.push(self.emit(OpCode::Jump(0)));
@@ -1946,12 +1950,14 @@ impl<R: ModuleResolver> Compiler<R> {
         arm: &ast::MatchArm,
         subject_slot: u16,
         fail_jumps: &mut Vec<usize>,
+        self_dead: bool,
     ) -> CompileResult<()> {
         self.compile_pattern_test(&arm.pattern, subject_slot, fail_jumps)?;
         if let Some(guard) = &arm.guard {
             self.compile_expr(guard)?;
             fail_jumps.push(self.emit(OpCode::JumpIfFalse(0)));
         }
+        self.self_dead = self_dead;
         self.compile_expr(&arm.body)
     }
 
@@ -2956,11 +2962,12 @@ impl<R: ModuleResolver> Compiler<R> {
 
     #[inline(never)]
     fn compile_expr(&mut self, node: &Shared<Node>) -> CompileResult<()> {
-        if !std::mem::take(&mut self.step_position) && Self::writes_self(node) {
+        let self_dead = std::mem::take(&mut self.self_dead);
+        if !self_dead && Self::writes_self(node) {
             let saved = self.scope_mut().declare_synthetic();
             self.emit(OpCode::GetLocal(SELF_SLOT));
             self.emit(OpCode::SetLocal(saved));
-            self.step_position = true;
+            self.self_dead = true;
             self.compile_expr(node)?;
             self.emit(OpCode::GetLocal(saved));
             self.emit(OpCode::SetLocal(SELF_SLOT));
@@ -3055,9 +3062,9 @@ impl<R: ModuleResolver> Compiler<R> {
                 self.emit(OpCode::CallValue(argc));
                 Ok(())
             }
-            Expr::Block(body) => self.compile_body(body),
-            Expr::If(branches) => self.compile_if(branches),
-            Expr::Unless(branches) => self.compile_unless(branches),
+            Expr::Block(body) => self.compile_body(body, self_dead),
+            Expr::If(branches) => self.compile_if(branches, self_dead),
+            Expr::Unless(branches) => self.compile_unless(branches, self_dead),
             Expr::While(cond, body) => self.compile_while(cond, body),
             Expr::Until(cond, body) => self.compile_until(cond, body),
             Expr::Loop(body) => self.compile_loop(body),
@@ -3117,7 +3124,7 @@ impl<R: ModuleResolver> Compiler<R> {
             }
             Expr::Foreach(ident, iterable, body) => self.compile_foreach(ident.name, iterable, body),
             Expr::Try(body, binder, catch) => self.compile_try(body, binder, catch),
-            Expr::Match(subject, arms) => self.compile_match(subject, arms),
+            Expr::Match(subject, arms) => self.compile_match(subject, arms, self_dead),
             Expr::InterpolatedString(segments) => self.compile_interpolated_string(segments),
             Expr::Include(literal) => self.compile_include(literal),
             Expr::Import(literal, alias) => self.compile_import(literal, alias.as_ref()),
@@ -4124,7 +4131,7 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(jumps)
     }
 
-    fn compile_if(&mut self, branches: &ast::Branches) -> CompileResult<()> {
+    fn compile_if(&mut self, branches: &ast::Branches, self_dead: bool) -> CompileResult<()> {
         let mut end_jumps = Vec::with_capacity(branches.len());
         let mut has_else = false;
 
@@ -4137,6 +4144,7 @@ impl<R: ModuleResolver> Compiler<R> {
                     continue;
                 }
                 // The first always-true branch ends the chain, so later branches are dead.
+                self.self_dead = self_dead;
                 self.compile_expr(body)?;
                 has_else = true;
                 break;
@@ -4148,6 +4156,7 @@ impl<R: ModuleResolver> Compiler<R> {
                 Vec::new()
             };
 
+            self.self_dead = self_dead;
             self.compile_expr(body)?;
             if cond.is_some() {
                 end_jumps.push(self.emit(OpCode::Jump(0)));
@@ -4170,13 +4179,14 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(())
     }
 
-    fn compile_unless(&mut self, branches: &ast::Branches) -> CompileResult<()> {
+    fn compile_unless(&mut self, branches: &ast::Branches, self_dead: bool) -> CompileResult<()> {
         let Some((condition, body)) = branches.first() else {
             self.emit(OpCode::PushNone);
             return Ok(());
         };
         if let Some(condition) = condition {
             let skips = self.compile_branch(condition, true)?;
+            self.self_dead = self_dead;
             self.compile_expr(body)?;
             let end = self.emit(OpCode::Jump(0));
             for skip in skips {
@@ -4185,6 +4195,7 @@ impl<R: ModuleResolver> Compiler<R> {
             self.emit(OpCode::PushNone);
             self.chunk_mut().patch_jump(end);
         } else {
+            self.self_dead = self_dead;
             self.compile_expr(body)?;
         }
         Ok(())
@@ -4209,7 +4220,7 @@ impl<R: ModuleResolver> Compiler<R> {
         self.emit(OpCode::GetLocal(acc_slot));
         self.emit(OpCode::SetLocal(SELF_SLOT));
         self.scope_mut().push_scope();
-        let body_result = self.compile_body(body);
+        let body_result = self.compile_body(body, false);
         self.scope_mut().pop_scope();
         body_result?;
         if let Some(slot) = completed_iteration_slot {
@@ -4266,7 +4277,7 @@ impl<R: ModuleResolver> Compiler<R> {
             chunk_index: self.current,
         });
 
-        let body_result = self.compile_body(body);
+        let body_result = self.compile_body(body, false);
         self.scope_mut().pop_scope();
         body_result?;
         self.emit(OpCode::ForeachCollect(acc_slot));
@@ -4310,7 +4321,7 @@ impl<R: ModuleResolver> Compiler<R> {
         let skip_jumps = self.compile_branch(cond, invert)?;
         let body_start = self.chunk_mut().code.len();
         self.scope_mut().push_scope();
-        let body_result = self.compile_body(body);
+        let body_result = self.compile_body(body, false);
         self.scope_mut().pop_scope();
         body_result?;
         self.emit(OpCode::SetLocal(SELF_SLOT));

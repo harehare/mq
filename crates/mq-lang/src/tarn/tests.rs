@@ -1943,6 +1943,26 @@ fn fixed_arity_recursive_def_uses_call_self_without_capturing_itself() {
     );
 }
 
+#[rstest]
+#[case::else_block("def f(n, acc): if (n == 0): acc else: do acc + [n] | f(n - 1, self) end; | f(3, [])")]
+#[case::unless_block("def f(n, acc): unless (n == 0): do acc + [n] | f(n - 1, self) end; | f(3, [])")]
+#[case::body_block("def f(n, acc): do acc + [n] | f(n - 1, self) end; | f(0, [])")]
+#[case::nested_block("def f(n, acc): do do acc + [n] | f(n - 1, self) end end; | f(0, [])")]
+fn tail_recursive_call_in_final_block_precedes_return(#[case] query: &str) {
+    use super::bytecode::OpCode;
+
+    let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
+    let program = crate::parse(query, Shared::clone(&token_arena)).unwrap();
+    let compiled = compiler::compile_program(&program, token_arena, ModuleLoader::new(StdModuleResolver)).unwrap();
+    let code = &compiled.chunks[1].code;
+    let call = code
+        .iter()
+        .position(|op| matches!(op, OpCode::CallSelfExact2))
+        .expect("recursive body should use CallSelfExact2");
+
+    assert!(matches!(code.get(call + 1), Some(OpCode::Return)), "{code:?}");
+}
+
 #[test]
 fn fixed_arity_recursive_def_specializes_implicit_self_calls() {
     use super::bytecode::OpCode;
