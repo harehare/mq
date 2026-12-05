@@ -63,7 +63,7 @@ pub use engine::{CompiledProgram, DefineValueError, Engine, Session};
 pub use error::Error;
 #[cfg(feature = "mock-io")]
 pub use io::MemIo;
-pub use io::{EnvAccess, Io, IoError, IoReader, NativeIo, NetAccess, PathAccess, SandboxedIo};
+pub use io::{EnvAccess, Io, IoError, IoReader, NativeIo, NetAccess, PathAccess, SandboxedIo, StdStream};
 pub use lexer::Options as LexerOptions;
 pub use lexer::token::{StringSegment, Token, TokenKind};
 pub use lexer::{BOOLEAN_LITERALS, KEYWORDS};

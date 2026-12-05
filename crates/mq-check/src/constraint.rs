@@ -2525,14 +2525,14 @@ mod tests {
 
         let y_ref = hir
             .symbols()
-            .find(|(_, s)| s.value.as_deref() == Some("y"))
+            .find(|(_, s)| s.value.as_deref() == Some("y") && !hir.is_builtin_symbol(s))
             .map(|(id, _)| id)
             .unwrap();
         assert!(is_foreach_iterable_ref(&hir, y_ref));
 
         let x_var = hir
             .symbols()
-            .find(|(_, s)| s.value.as_deref() == Some("x"))
+            .find(|(_, s)| s.value.as_deref() == Some("x") && !hir.is_builtin_symbol(s))
             .map(|(id, _)| id)
             .unwrap();
         assert!(!is_foreach_iterable_ref(&hir, x_var));

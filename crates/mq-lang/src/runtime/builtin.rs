@@ -26,9 +26,9 @@ use crate::error::runtime::RuntimeError;
 use crate::ident::all_symbols;
 #[cfg(feature = "http")]
 use crate::io::HttpRequestSpec;
-use crate::io::IoError;
 #[cfg(feature = "file-io")]
 use crate::io::{FileKind, Io};
+use crate::io::{IoError, StdStream};
 use crate::number::{self};
 use crate::runtime::builtin::convert::Convert;
 #[cfg(feature = "file-io")]
@@ -244,30 +244,27 @@ fn error_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
     }
 }
 
-#[mq_macros::mq_fn(name = "print", params = Fixed(1))]
-fn print_impl(ident: &Ident, current_value: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
-    match args.as_slice() {
-        [a] => {
-            io_context::current()
-                .write_stdout_line(&a.to_string())
-                .map_err(|e| Error::Runtime(e.to_string()))?;
-            Ok(current_value.clone())
-        }
-        _ => Err(invalid_arity(ident, 1, args.len())),
-    }
+/// Writes `value` followed by `end` (a newline by default) to `write`.
+fn write_with_end(ident: &Ident, args: &Args, write: impl FnOnce(&str) -> Result<(), IoError>) -> Result<(), Error> {
+    let text = match args.as_slice() {
+        [a] => format!("{a}\n"),
+        [a, RuntimeValue::String(end)] => format!("{a}{end}"),
+        [a, b] => return Err(Error::InvalidTypes(ident.to_string(), vec![a.clone(), b.clone()])),
+        _ => return Err(invalid_arity(ident, 1, args.len())),
+    };
+    write(&text).map_err(|e| Error::Runtime(e.to_string()))
 }
 
-#[mq_macros::mq_fn(name = "stderr", params = Fixed(1))]
+#[mq_macros::mq_fn(name = "print", params = Range(1, 2))]
+fn print_impl(ident: &Ident, current_value: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    write_with_end(ident, &args, |text| io_context::current().write_stdout(text))?;
+    Ok(current_value.clone())
+}
+
+#[mq_macros::mq_fn(name = "stderr", params = Range(1, 2))]
 fn stderr_impl(ident: &Ident, current_value: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
-    match args.as_slice() {
-        [a] => {
-            io_context::current()
-                .write_stderr_line(&a.to_string())
-                .map_err(|e| Error::Runtime(e.to_string()))?;
-            Ok(current_value.clone())
-        }
-        _ => Err(invalid_arity(ident, 1, args.len())),
-    }
+    write_with_end(ident, &args, |text| io_context::current().write_stderr(text))?;
+    Ok(current_value.clone())
 }
 
 #[mq_macros::mq_fn(name = "type", params = Fixed(1))]
@@ -4503,6 +4500,52 @@ fn input_impl(_: &Ident, _: &RuntimeValue, _: Args, _: &SharedEnv) -> Result<Run
     Ok(RuntimeValue::String(line.into()))
 }
 
+#[mq_macros::mq_fn(name = "is_tty", params = Fixed(1))]
+fn is_tty_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    let stream = match args.as_mut_slice() {
+        [RuntimeValue::String(name)] => match name.as_str() {
+            "stdin" => StdStream::Stdin,
+            "stdout" => StdStream::Stdout,
+            "stderr" => StdStream::Stderr,
+            other => {
+                return Err(Error::Runtime(format!(
+                    "{ident}: unknown stream `{other}` (expected stdin, stdout or stderr)"
+                )));
+            }
+        },
+        [a] => return Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
+        _ => return Err(invalid_arity(ident, 1, args.len())),
+    };
+    Ok(io_context::current().is_terminal(stream).into())
+}
+
+/// Reads from the controlling terminal so it works while stdin carries the input document.
+/// An empty answer or a missing terminal yields `default`; without one, a missing terminal is an error.
+#[mq_macros::mq_fn(name = "prompt", params = Range(1, 2))]
+fn prompt_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    let (message, default) = match args.as_mut_slice() {
+        [RuntimeValue::String(m)] => (m.clone(), None),
+        [RuntimeValue::String(m), d] => (m.clone(), Some(std::mem::take(d)).filter(|d| !d.is_none())),
+        [a] => return Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
+        [a, b] => {
+            return Err(Error::InvalidTypes(
+                ident.to_string(),
+                vec![std::mem::take(a), std::mem::take(b)],
+            ));
+        }
+        _ => return Err(invalid_arity(ident, 1, args.len())),
+    };
+    let answer = io_context::current()
+        .read_tty_line(&message)
+        .map_err(|e| Error::Runtime(e.to_string()))?;
+    match (answer, default) {
+        (Some(line), Some(default)) if line.is_empty() => Ok(default),
+        (Some(line), _) => Ok(RuntimeValue::String(line.into())),
+        (None, Some(default)) => Ok(default),
+        (None, None) => Err(Error::Runtime(format!("{ident}: no terminal to read from"))),
+    }
+}
+
 #[mq_macros::mq_fn(name = "all_symbols", params = None)]
 fn all_symbols_impl(_: &Ident, _: &RuntimeValue, _: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     Ok(RuntimeValue::Array(Shared::new(
@@ -6467,6 +6510,8 @@ mq_macros::builtin_dispatch! {
     INFINITE,
     COALESCE,
     INPUT,
+    IS_TTY,
+    PROMPT,
     ALL_SYMBOLS,
     TO_MARKDOWN,
     TO_MDX,

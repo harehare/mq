@@ -435,6 +435,38 @@ impl Io for NativeIo {
     }
 }
 
+/// Prompts on stderr and reads a line from the controlling terminal. `None` when there is no
+/// terminal or it hits end of file.
+pub(crate) fn process_tty_line(message: &str) -> Result<Option<String>, IoError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = message;
+        Ok(None)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::BufRead;
+        #[cfg(windows)]
+        const TTY: &str = "CONIN$";
+        #[cfg(not(windows))]
+        const TTY: &str = "/dev/tty";
+
+        let Ok(tty) = std::fs::File::open(TTY) else {
+            return Ok(None);
+        };
+        super::process_stderr(message)?;
+        let mut line = String::new();
+        let read = std::io::BufReader::new(tty)
+            .read_line(&mut line)
+            .map_err(|e| IoError::Other(Cow::Owned(format!("failed to read from terminal: {e}"))))?;
+        if read == 0 {
+            return Ok(None);
+        }
+        line.truncate(line.trim_end_matches(['\n', '\r']).len());
+        Ok(Some(line))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
