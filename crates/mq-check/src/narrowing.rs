@@ -917,7 +917,9 @@ struct Writes {
     /// Those of `closures` bound to a name that is read other than by a call, so that the value
     /// may be stored and outlive the turn that created it.
     escaping: FxHashSet<SymbolId>,
-    stored: FxHashSet<SymbolId>,
+    /// Those of `escaping` stored beyond a plain `let`/`var` alias, with the variable each store
+    /// assigns, or `None` where the destination is unknown.
+    stored: FxHashMap<SymbolId, Vec<Option<SymbolId>>>,
 }
 
 impl Writes {
@@ -928,10 +930,15 @@ impl Writes {
             reassigned: FxHashSet::default(),
             closures: FxHashMap::default(),
             escaping: FxHashSet::default(),
-            stored: FxHashSet::default(),
+            stored: FxHashMap::default(),
         };
         let mut bound: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
-        for (def_id, assigns) in assignments_by_def(hir) {
+        let assignments = assignments_by_def(hir);
+        let targets: FxHashMap<SymbolId, SymbolId> = assignments
+            .iter()
+            .flat_map(|(&def_id, assigns)| assigns.iter().map(move |&assign| (assign, def_id)))
+            .collect();
+        for (def_id, assigns) in assignments {
             writes.reassigned.insert(def_id);
             let def_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, def_id).map(|(id, _)| id).collect();
             for write in assigns {
@@ -947,7 +954,7 @@ impl Writes {
                             SymbolKind::Variable => bound.entry(id).or_default().push(closure),
                             SymbolKind::DestructuringBinding => {
                                 writes.escaping.insert(closure);
-                                writes.stored.insert(closure);
+                                writes.stored.entry(closure).or_default().push(None);
                             }
                             _ => {}
                         }
@@ -979,13 +986,26 @@ impl Writes {
             while let Some((binding, closures)) = pending.pop() {
                 for &parent in reads.get(&binding).into_iter().flatten() {
                     writes.escaping.extend(closures.iter().copied());
-                    match parent.filter(|&id| hir.symbol(id).is_some_and(|sym| sym.kind == SymbolKind::Variable)) {
-                        Some(alias) => {
-                            if seen.insert(alias) {
-                                pending.push((alias, closures.clone()));
+                    let alias = match parent.and_then(|id| hir.symbol(id)).map(|sym| &sym.kind) {
+                        Some(SymbolKind::Variable) => parent,
+                        Some(SymbolKind::Assign) => {
+                            let target = parent.and_then(|id| targets.get(&id).copied());
+                            for &closure in &closures {
+                                writes.stored.entry(closure).or_default().push(target);
                             }
+                            target
                         }
-                        None => writes.stored.extend(closures.iter().copied()),
+                        _ => {
+                            for &closure in &closures {
+                                writes.stored.entry(closure).or_default().push(None);
+                            }
+                            None
+                        }
+                    };
+                    if let Some(alias) = alias
+                        && seen.insert(alias)
+                    {
+                        pending.push((alias, closures.clone()));
                     }
                 }
             }
@@ -1004,7 +1024,8 @@ impl Writes {
     /// Whether a function assigning `def_id` may already exist when `step` runs. Only a lambda
     /// created in a later step of the same pipe chain does not, unless an assignment stores it, or
     /// its binding is read and a loop or function can run the chain again, carrying it into a
-    /// later turn. A `def` is hoisted.
+    /// later turn. A store into a variable declared inside a loop shared with `def_id` does not
+    /// cross that loop's turns, since each turn declares the variable afresh. A `def` is hoisted.
     fn closure_may_exist(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> bool {
         let Some(step_sym) = hir.symbol(step) else {
             return true;
@@ -1012,12 +1033,17 @@ impl Writes {
         let step_order = hir.symbol_insertion_order(step);
         let chain_repeats = |closure: SymbolId| {
             let def_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, def_id).map(|(id, _)| id).collect();
-            let stored = self.stored.contains(&closure);
+            let stored = self.stored.get(&closure).map_or(&[][..], Vec::as_slice);
+            let outlives_turn = |loop_id: SymbolId| {
+                stored
+                    .iter()
+                    .any(|dest| dest.is_none_or(|dest| !walk_ancestors(hir, dest).any(|(id, _)| id == loop_id)))
+            };
             walk_ancestors(hir, step)
                 .take_while(|(id, sym)| !(def_ancestors.contains(id) && matches!(sym.kind, SymbolKind::Function(_))))
                 .any(|(id, sym)| {
                     (is_loop(sym) || matches!(sym.kind, SymbolKind::Function(_)))
-                        && (stored || !def_ancestors.contains(&id))
+                        && (!def_ancestors.contains(&id) || outlives_turn(id))
                 })
         };
         self.closures.get(&def_id).into_iter().flatten().any(|&closure| {
