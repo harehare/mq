@@ -198,9 +198,6 @@ pub(super) fn apply_mask(input: Vec<RuntimeValue>, mask: Option<&[bool]>) -> Vec
     }
 }
 
-/// Spreads `-U` results for the section back over the whole input. Nodes outside it get `None`,
-/// which `apply_update` keeps unchanged. An update pairs each node of the section with one
-/// result, so any other count is an error rather than being padded or cut to fit.
 pub(super) fn spread_results(results: mq_lang::RuntimeValues, mask: &[bool]) -> miette::Result<mq_lang::RuntimeValues> {
     let selected = mask.iter().filter(|&&inside| inside).count();
 
@@ -226,10 +223,6 @@ pub(super) fn spread_results(results: mq_lang::RuntimeValues, mask: &[bool]) -> 
         .into())
 }
 
-/// The bytes of `source` the nodes `mask` marks span, from the first one's start to the last
-/// one's end without the line ending after it. A table's delimiter row has a zero-width position
-/// at its line start, so it spans its whole line. `None` when a position is missing or does not
-/// fall in `source`, so the caller renders the whole document instead.
 pub(super) fn source_range(source: &str, input: &[RuntimeValue], mask: &[bool]) -> Option<Range<usize>> {
     // Positions count lines by `\n` (with `\r\n` as one); a lone `\r` would shift them.
     if source
@@ -273,9 +266,6 @@ pub(super) fn source_range(source: &str, input: &[RuntimeValue], mask: &[bool]) 
     (start <= end).then_some(start..end)
 }
 
-/// The line endings to add before and after the section spliced over `range`, so it does not read
-/// back as part of the unselected node next to it, as Markdown rendering separates blocks.
-/// `values` is the whole updated input and `rendered` the section rendered alone.
 pub(super) fn boundary_breaks(
     source: &str,
     range: &Range<usize>,
@@ -287,15 +277,21 @@ pub(super) fn boundary_breaks(
         Some(RuntimeValue::Markdown(node, _)) => Some(&**node),
         _ => None,
     };
-    let breaks = |gap: &str, previous: Option<&mq_markdown::Node>, next: Option<&mq_markdown::Node>, text: &str| {
-        // An ATX heading ends any block before it, so the source's own line endings suffice.
-        let Some(next) = next.filter(|next| previous.is_some() && !matches!(next, mq_markdown::Node::Heading(_)))
-        else {
+    let breaks = |gap: &str,
+                  previous: Option<&mq_markdown::Node>,
+                  written_inline: &dyn Fn(&mq_markdown::Node) -> bool,
+                  next: Option<&mq_markdown::Node>,
+                  text: &str| {
+        let (Some(previous), Some(next)) = (
+            previous,
+            next.filter(|next| !matches!(next, mq_markdown::Node::Heading(_))),
+        ) else {
             return 0;
         };
         let count = gap.matches('\n').count() as u32;
+        let inline = matches!(previous, mq_markdown::Node::Html(_)) && written_inline(previous);
 
-        mq_markdown::separated_from(count, previous, false, next, text).saturating_sub(count) as usize
+        mq_markdown::separated_from(count, Some(previous), inline, next, text).saturating_sub(count) as usize
     };
     let (Some(first), Some(last)) = (mask.iter().position(|&m| m), mask.iter().rposition(|&m| m)) else {
         return (0, 0);
@@ -304,18 +300,32 @@ pub(super) fn boundary_breaks(
     let after = &source[range.end..];
     let gap_before = &before[before.trim_end().len()..];
     let gap_after = &after[..after.len() - after.trim_start().len()];
+    // The node before the section is unchanged, so its position still points into `source`.
+    let in_source = |node: &mq_markdown::Node| {
+        node.position()
+            .and_then(|pos| byte_offset(source, (pos.start.line, pos.start.column)))
+            .is_some_and(|offset| ends_inline(&source[..offset]))
+    };
+    let in_rendered = |node: &mq_markdown::Node| {
+        let own = node.to_string();
+        rendered
+            .trim_end_matches(['\n', '\r'])
+            .strip_suffix(own.trim_end_matches(['\n', '\r']))
+            .is_some_and(ends_inline)
+    };
 
     (
         first
             .checked_sub(1)
-            .map_or(0, |i| breaks(gap_before, node(i), node(first), rendered)),
-        breaks(gap_after, node(last), node(last + 1), after.trim_start()),
+            .map_or(0, |i| breaks(gap_before, node(i), &in_source, node(first), rendered)),
+        breaks(gap_after, node(last), &in_rendered, node(last + 1), after.trim_start()),
     )
 }
 
-/// Replaces `range` of `source` with `rendered` and `breaks` extra line endings before and after
-/// it, keeping every byte outside it. `rendered` takes the `\r\n` line endings of a source that
-/// uses them, so the file does not mix the two.
+fn ends_inline(text: &str) -> bool {
+    !text[text.rfind('\n').map_or(0, |i| i + 1)..].trim().is_empty()
+}
+
 pub(super) fn splice(source: &str, range: Range<usize>, rendered: &str, (before, after): (usize, usize)) -> String {
     let rendered = rendered.trim_end_matches(['\n', '\r']);
     let line_ending = if source.contains("\r\n") { "\r\n" } else { "\n" };
@@ -358,8 +368,6 @@ fn byte_offset(source: &str, (line, column): (u32, u32)) -> Option<usize> {
     (units == column).then_some(source.len())
 }
 
-/// Splits a `--section` value into an optional heading level and the title. The level is read
-/// only from 1 to 6 `#`s followed by a space, so `#hashtag` and `C# tips` stay titles.
 fn parse_spec(spec: &str) -> (Option<usize>, &str) {
     let spec = spec.trim();
     let hashes = spec.bytes().take_while(|b| *b == b'#').count();
@@ -426,6 +434,24 @@ mod tests {
         assert_eq!(
             super::splice(source, range, "## Setup\n\nRun.\n", (0, 0)),
             source.replace("## Install", "## Setup")
+        );
+    }
+
+    #[rstest]
+    #[case::after_text_on_its_line("Run <!-- c -->\n", (0, 1))]
+    #[case::on_a_line_of_its_own("<!-- c -->\n", (0, 0))]
+    fn boundary_breaks_reads_inline_html_in_the_rendered_section(
+        #[case] rendered: &str,
+        #[case] expected: (usize, usize),
+    ) {
+        let source = "Run <!-- c -->\nmore\n";
+        let input = mq_lang::parse_markdown_input(source).unwrap();
+        let mask = vec![true, true, false];
+        let range = super::source_range(source, &input, &mask).unwrap();
+
+        assert_eq!(
+            super::boundary_breaks(source, &range, &input, &mask, rendered),
+            expected
         );
     }
 
