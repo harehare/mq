@@ -14,8 +14,8 @@ use call::{BuiltinCall, CallKind, Resolution, resolve_builtin};
 use categories::categorize_symbols;
 use helpers::{
     chain_bracket_accesses, collect_break_value_types, collect_pattern_variable_descendants, find_enclosing_function,
-    find_lambda_function_child, get_post_loop_siblings, get_symbol_range, is_foreach_iterable_ref, merge_loop_types,
-    might_receive_piped_input, records_have_conflicting_fields, resolve_builtin_call,
+    find_lambda_function_child, get_post_loop_siblings, get_symbol_range, has_own_break, is_foreach_iterable_ref,
+    merge_loop_types, might_receive_piped_input, records_have_conflicting_fields, resolve_builtin_call,
     resolve_builtin_call_with_brackets, resolve_pattern_type, resolve_whole_type_pattern, spread_element_type,
 };
 use pipe::{
@@ -117,6 +117,7 @@ pub fn generate_constraints(hir: &Hir, ctx: &mut InferenceContext) -> ChildrenIn
 
     // Categorize symbols in a single pass (replaces 5 separate iterations)
     let cats = categorize_symbols(hir, &children_index);
+    ctx.set_root_pipelines(cats.root_pipelines.clone());
 
     // Pass 1: Assign types to literals, variables, and simple constructs.
     //
@@ -279,11 +280,13 @@ fn infer_while_or_until(
                         report_dead: true,
                         else_branch_ids: Vec::new(),
                         carried_narrowings: Vec::new(),
+                        post_loop: false,
                     });
                 }
 
-                if !post_loop_narrowings.is_empty() {
-                    let post_loop_siblings = get_post_loop_siblings(hir, symbol_id, children_index);
+                // A `break` leaves the loop without the condition's exit facts.
+                if !post_loop_narrowings.is_empty() && !has_own_break(hir, symbol_id, children_index) {
+                    let post_loop_siblings = get_post_loop_siblings(hir, symbol_id, children_index, ctx);
                     if !post_loop_siblings.is_empty() {
                         ctx.add_type_narrowing(TypeNarrowing {
                             then_narrowings: Vec::new(),
@@ -292,6 +295,7 @@ fn infer_while_or_until(
                             report_dead: true,
                             else_branch_ids: post_loop_siblings,
                             carried_narrowings: Vec::new(),
+                            post_loop: true,
                         });
                     }
                 }
@@ -1176,6 +1180,7 @@ pub(super) fn generate_symbol_constraints(
                             report_dead: true,
                             else_branch_ids: next_arm.into_iter().collect(),
                             carried_narrowings: carried.clone(),
+                            post_loop: false,
                         });
                     }
                     for entry in narrowings.else_narrowings {
@@ -1320,6 +1325,7 @@ pub(super) fn generate_symbol_constraints(
                         report_dead: true,
                         else_branch_ids: Vec::new(),
                         carried_narrowings: Vec::new(),
+                        post_loop: false,
                     });
                 }
 
@@ -1560,6 +1566,7 @@ pub(super) fn generate_symbol_constraints(
                                 report_dead: true,
                                 else_branch_ids: Vec::new(),
                                 carried_narrowings: Vec::new(),
+                                post_loop: false,
                             });
                         }
 

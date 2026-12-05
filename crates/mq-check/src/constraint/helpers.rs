@@ -617,14 +617,38 @@ pub(super) fn merge_loop_types(base_ty: Type, break_tys: Vec<Type>, ctx: &Infere
     all_tys.into_iter().next().unwrap()
 }
 
-/// Returns the sibling symbol IDs that come after `while_id` in its parent's child list.
+pub(super) fn has_own_break(hir: &Hir, loop_id: SymbolId, children_index: &ChildrenIndex) -> bool {
+    let mut stack: Vec<SymbolId> = get_children(children_index, loop_id).to_vec();
+    while let Some(id) = stack.pop() {
+        let Some(symbol) = hir.symbol(id) else {
+            continue;
+        };
+        match symbol.kind {
+            SymbolKind::While
+            | SymbolKind::Until
+            | SymbolKind::Loop
+            | SymbolKind::Foreach
+            | SymbolKind::Function(_) => {}
+            SymbolKind::Keyword if symbol.value.as_deref() == Some("break") => return true,
+            _ => stack.extend_from_slice(get_children(children_index, id)),
+        }
+    }
+    false
+}
+
+/// Returns the sibling symbol IDs that come after `while_id` in its parent's child list, or in
+/// its root pipe chain for a loop at the top level.
 ///
 /// These are the symbols that execute after the while loop exits (i.e., when the loop
 /// condition becomes false), allowing post-loop type narrowing.
-pub(super) fn get_post_loop_siblings(hir: &Hir, while_id: SymbolId, children_index: &ChildrenIndex) -> Vec<SymbolId> {
-    let parent_id = match hir.symbol(while_id).and_then(|s| s.parent) {
-        Some(p) => p,
-        None => return Vec::new(),
+pub(super) fn get_post_loop_siblings(
+    hir: &Hir,
+    while_id: SymbolId,
+    children_index: &ChildrenIndex,
+    ctx: &InferenceContext,
+) -> Vec<SymbolId> {
+    let Some(parent_id) = hir.symbol(while_id).and_then(|s| s.parent) else {
+        return ctx.root_stages_after(while_id).to_vec();
     };
     let siblings = get_children(children_index, parent_id);
     let pos = match siblings.iter().position(|&id| id == while_id) {

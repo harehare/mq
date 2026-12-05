@@ -30,7 +30,7 @@ use crate::infer::{CrossArmNarrowing, InferenceContext, NarrowingEntry, PendingN
 use crate::kind_set::KindSet;
 use crate::types::Type;
 use crate::walk_ancestors;
-use mq_hir::{Hir, SymbolId, SymbolKind};
+use mq_hir::{Hir, SourceId, SymbolId, SymbolKind};
 use mq_markdown::NodeKind;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -631,6 +631,7 @@ pub(crate) fn analyze_condition(
                     report_dead: false,
                     else_branch_ids: Vec::new(),
                     carried_narrowings: Vec::new(),
+                    post_loop: false,
                 });
             }
 
@@ -724,12 +725,30 @@ pub(crate) fn resolve_type_narrowings(
         return Vec::new();
     }
 
-    let mut tracked_branches: FxHashSet<SymbolId> = FxHashSet::default();
+    let mut tracked_branches: FxHashMap<SymbolId, Vec<Origin>> = FxHashMap::default();
+    let mut seen: FxHashSet<(SymbolId, Origin)> = FxHashSet::default();
+    let mut track = |branch_id: SymbolId, origin: Origin| {
+        if seen.insert((branch_id, origin)) {
+            tracked_branches.entry(branch_id).or_default().push(origin);
+        }
+    };
+    let mut narrowed_defs: FxHashSet<SymbolId> = FxHashSet::default();
     for narrowing in &narrowings {
-        tracked_branches.insert(narrowing.then_branch_id);
-        tracked_branches.extend(narrowing.else_branch_ids.iter().copied());
+        narrowed_defs.extend(
+            narrowing
+                .then_narrowings
+                .iter()
+                .chain(&narrowing.else_narrowings)
+                .chain(&narrowing.carried_narrowings)
+                .map(|entry| entry.def_id),
+        );
+        track(narrowing.then_branch_id, None);
+        let else_origin = narrowing.post_loop.then_some(narrowing.then_branch_id);
+        for &else_branch_id in &narrowing.else_branch_ids {
+            track(else_branch_id, else_origin);
+        }
     }
-    let branch_refs = BranchRefs::build(hir, &tracked_branches);
+    let branch_refs = BranchRefs::build(hir, &tracked_branches, &narrowed_defs);
     let facts = DefFacts::build(hir);
 
     let mut dead_branches: Vec<(String, Option<mq_syntax::Range>)> = Vec::new();
@@ -751,25 +770,9 @@ pub(crate) fn resolve_type_narrowings(
                 } else {
                     effective_ty
                 };
-                apply_entry(
-                    ctx,
-                    narrowing.then_branch_id,
-                    entry,
-                    &effective_ty,
-                    &[narrowing.then_branch_id],
-                    &branch_refs,
-                    &facts,
-                );
+                apply_entry(ctx, narrowing, false, entry, &effective_ty, &branch_refs, &facts);
             } else if awaits_source(ctx, hir, entry) {
-                apply_entry(
-                    ctx,
-                    narrowing.then_branch_id,
-                    entry,
-                    &Type::Never,
-                    &[narrowing.then_branch_id],
-                    &branch_refs,
-                    &facts,
-                );
+                apply_entry(ctx, narrowing, false, entry, &Type::Never, &branch_refs, &facts);
             }
         }
 
@@ -795,26 +798,10 @@ pub(crate) fn resolve_type_narrowings(
                         ));
                     }
                 } else {
-                    apply_entry(
-                        ctx,
-                        narrowing.then_branch_id,
-                        entry,
-                        &effective_ty,
-                        &narrowing.else_branch_ids,
-                        &branch_refs,
-                        &facts,
-                    );
+                    apply_entry(ctx, narrowing, true, entry, &effective_ty, &branch_refs, &facts);
                 }
             } else if awaits_source(ctx, hir, entry) {
-                apply_entry(
-                    ctx,
-                    narrowing.then_branch_id,
-                    entry,
-                    &Type::Never,
-                    &narrowing.else_branch_ids,
-                    &branch_refs,
-                    &facts,
-                );
+                apply_entry(ctx, narrowing, true, entry, &Type::Never, &branch_refs, &facts);
             }
         }
 
@@ -825,26 +812,10 @@ pub(crate) fn resolve_type_narrowings(
             }
             match compute_narrowed_type(ctx, entry) {
                 Some(effective_ty) if !effective_ty.is_never() => {
-                    apply_entry(
-                        ctx,
-                        narrowing.then_branch_id,
-                        entry,
-                        &effective_ty,
-                        &narrowing.else_branch_ids,
-                        &branch_refs,
-                        &facts,
-                    );
+                    apply_entry(ctx, narrowing, true, entry, &effective_ty, &branch_refs, &facts);
                 }
                 None if awaits_source(ctx, hir, entry) => {
-                    apply_entry(
-                        ctx,
-                        narrowing.then_branch_id,
-                        entry,
-                        &Type::Never,
-                        &narrowing.else_branch_ids,
-                        &branch_refs,
-                        &facts,
-                    );
+                    apply_entry(ctx, narrowing, true, entry, &Type::Never, &branch_refs, &facts);
                 }
                 _ => {}
             }
@@ -859,49 +830,154 @@ pub(crate) fn resolve_type_narrowings(
 /// References with a selector child (`node.row`) are left out: their type is the selector's
 /// output, not the variable's, so narrowing them would corrupt it. So are references that an
 /// assignment in the branch may reach, which read the assigned value rather than the tested one,
-/// and references in a `while`/`until` body step after an assignment in an earlier step, which ran
-/// after the loop condition.
-struct BranchRefs(FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>>);
+/// references in a `while`/`until` body step after an assignment in an earlier step, which ran
+/// after the loop condition, and references in a step after a loop that follow an assignment
+/// between the loop and that step, or that a function defined there reads.
+struct BranchRefs(FxHashMap<(SymbolId, Origin), Vec<(SymbolId, SymbolId)>>);
+
+/// `None` for a guard the branch runs under, or the loop whose exit it follows.
+type Origin = Option<SymbolId>;
 
 impl BranchRefs {
-    fn build(hir: &Hir, branches: &FxHashSet<SymbolId>) -> Self {
+    fn build(hir: &Hir, branches: &FxHashMap<SymbolId, Vec<Origin>>, defs: &FxHashSet<SymbolId>) -> Self {
         let refs_with_selector_child: FxHashSet<SymbolId> = hir
             .symbols()
             .filter(|(_, sym)| matches!(sym.kind, SymbolKind::Selector(_)))
             .filter_map(|(_, sym)| sym.parent)
             .collect();
-        let assignments = assignments_by_def(hir);
-        let mut index: FxHashMap<SymbolId, Vec<(SymbolId, SymbolId)>> = FxHashMap::default();
+        let writes = Writes::build(hir);
+        let mut index: FxHashMap<(SymbolId, Origin), Vec<(SymbolId, SymbolId)>> = FxHashMap::default();
         for (ref_id, ref_sym) in hir.symbols() {
             if !matches!(ref_sym.kind, SymbolKind::Ref) || refs_with_selector_child.contains(&ref_id) {
                 continue;
             }
-            let Some(def_id) = hir.resolve_reference_symbol(ref_id) else {
+            let Some(def_id) = hir.resolve_reference_symbol(ref_id).filter(|def| defs.contains(def)) else {
                 continue;
             };
-            let writes = assignments.get(&def_id).map_or(&[][..], Vec::as_slice);
             // A branch that is itself a reference (`if (is_h(x)): x`) belongs to its own branch.
             for branch_id in std::iter::once(ref_id).chain(walk_ancestors(hir, ref_id).map(|(id, _)| id)) {
-                if branches.contains(&branch_id)
-                    && !writes
-                        .iter()
-                        .any(|&w| may_reach(hir, w, ref_id, branch_id) || in_earlier_loop_step(hir, w, branch_id))
+                let Some(origins) = branches.get(&branch_id) else {
+                    continue;
+                };
+                if writes
+                    .inside(def_id, branch_id)
+                    .iter()
+                    .any(|&w| may_reach(hir, w, ref_id, branch_id))
                 {
-                    index.entry(branch_id).or_default().push((ref_id, def_id));
+                    continue;
+                }
+                let mut last_write = None;
+                for &origin in origins {
+                    let overwritten = match origin {
+                        None => writes.in_earlier_loop_step(hir, def_id, branch_id),
+                        Some(loop_id) => {
+                            let last = *last_write.get_or_insert_with(|| {
+                                // A function defined after a loop may run after any later write.
+                                if writes.reassigned(def_id) && in_function(hir, ref_id, branch_id) {
+                                    Some(u32::MAX)
+                                } else {
+                                    writes.last_step_before(hir, def_id, branch_id)
+                                }
+                            });
+                            last.is_some_and(|order| order > hir.symbol_insertion_order(loop_id))
+                        }
+                    };
+                    if !overwritten {
+                        index.entry((branch_id, origin)).or_default().push((ref_id, def_id));
+                    }
                 }
             }
         }
         Self(index)
     }
 
-    /// The references to `def_id` in `branch_id`.
-    fn refs(&self, branch_id: SymbolId, def_id: SymbolId) -> impl Iterator<Item = SymbolId> + '_ {
+    fn refs(&self, branch_id: SymbolId, origin: Origin, def_id: SymbolId) -> impl Iterator<Item = SymbolId> + '_ {
         self.0
-            .get(&branch_id)
+            .get(&(branch_id, origin))
             .into_iter()
             .flatten()
             .filter(move |(_, def)| *def == def_id)
             .map(|(ref_id, _)| *ref_id)
+    }
+}
+
+struct Writes {
+    inside: FxHashMap<(SymbolId, SymbolId), Vec<SymbolId>>,
+    /// Sorted insertion orders of the steps of each pipe chain, by parent, that assign a variable.
+    steps: FxHashMap<(SymbolId, Option<SymbolId>, Option<SourceId>), Vec<u32>>,
+    reassigned: FxHashSet<SymbolId>,
+}
+
+impl Writes {
+    fn build(hir: &Hir) -> Self {
+        let mut writes = Self {
+            inside: FxHashMap::default(),
+            steps: FxHashMap::default(),
+            reassigned: FxHashSet::default(),
+        };
+        for (def_id, assigns) in assignments_by_def(hir) {
+            writes.reassigned.insert(def_id);
+            for write in assigns {
+                for id in std::iter::once(write).chain(walk_ancestors(hir, write).map(|(id, _)| id)) {
+                    writes.inside.entry((def_id, id)).or_default().push(write);
+                    if let Some(sym) = hir.symbol(id) {
+                        writes
+                            .steps
+                            .entry((def_id, sym.parent, sym.source.source_id))
+                            .or_default()
+                            .push(hir.symbol_insertion_order(id));
+                    }
+                }
+            }
+        }
+        for orders in writes.steps.values_mut() {
+            orders.sort_unstable();
+            orders.dedup();
+        }
+        writes
+    }
+
+    fn reassigned(&self, def_id: SymbolId) -> bool {
+        self.reassigned.contains(&def_id)
+    }
+
+    fn inside(&self, def_id: SymbolId, id: SymbolId) -> &[SymbolId] {
+        self.inside.get(&(def_id, id)).map_or(&[], Vec::as_slice)
+    }
+
+    fn steps_before(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> &[u32] {
+        let Some(sym) = hir.symbol(step) else {
+            return &[];
+        };
+        let orders = self
+            .steps
+            .get(&(def_id, sym.parent, sym.source.source_id))
+            .map_or(&[][..], Vec::as_slice);
+        let order = hir.symbol_insertion_order(step);
+        &orders[..orders.partition_point(|&o| o < order)]
+    }
+
+    fn last_step_before(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> Option<u32> {
+        self.steps_before(hir, def_id, step).last().copied()
+    }
+
+    /// Whether an earlier step of the `while`/`until` body that `step` is in assigns `def_id`, so
+    /// that it runs between the loop condition and `step` in the same turn.
+    fn in_earlier_loop_step(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> bool {
+        let Some(loop_id) = hir.symbol(step).and_then(|sym| sym.parent).filter(|&id| {
+            hir.symbol(id)
+                .is_some_and(|sym| matches!(sym.kind, SymbolKind::While | SymbolKind::Until))
+        }) else {
+            return false;
+        };
+        let condition = hir.condition(loop_id);
+        if condition == Some(step) {
+            return false;
+        }
+        let condition_order = condition.map(|id| hir.symbol_insertion_order(id));
+        self.steps_before(hir, def_id, step)
+            .iter()
+            .any(|&order| Some(order) != condition_order)
     }
 }
 
@@ -951,25 +1027,14 @@ fn may_reach(hir: &Hir, write: SymbolId, ref_id: SymbolId, branch_id: SymbolId) 
         .any(|(id, _)| ref_loops.contains(&id))
 }
 
-/// Whether `write` is in a step of the `while`/`until` body that `step` is a later step of, so that
-/// it runs between the loop condition and `step` in the same turn.
-fn in_earlier_loop_step(hir: &Hir, write: SymbolId, step: SymbolId) -> bool {
-    let Some(loop_id) = hir.symbol(step).and_then(|sym| sym.parent).filter(|&id| {
-        hir.symbol(id)
-            .is_some_and(|sym| matches!(sym.kind, SymbolKind::While | SymbolKind::Until))
-    }) else {
-        return false;
-    };
-    let condition = hir.condition(loop_id);
-    let step_order = hir.symbol_insertion_order(step);
-    let mut child = write;
-    for (id, _) in walk_ancestors(hir, write) {
-        if id == loop_id {
-            return condition != Some(step)
-                && condition != Some(child)
-                && hir.symbol_insertion_order(child) < step_order;
+fn in_function(hir: &Hir, ref_id: SymbolId, branch_id: SymbolId) -> bool {
+    for (id, sym) in walk_ancestors(hir, ref_id) {
+        if matches!(sym.kind, SymbolKind::Function(_)) {
+            return true;
         }
-        child = id;
+        if id == branch_id {
+            return false;
+        }
     }
     false
 }
@@ -1366,12 +1431,11 @@ pub(crate) fn resolve_cross_arm_narrowings(
         return Vec::new();
     }
 
-    let mut tracked_branches: rustc_hash::FxHashSet<SymbolId> = rustc_hash::FxHashSet::default();
-    for n in &narrowings {
-        tracked_branches.insert(n.branch_id);
-    }
+    let tracked_branches: FxHashMap<SymbolId, Vec<Origin>> =
+        narrowings.iter().map(|n| (n.branch_id, vec![None])).collect();
+    let narrowed_defs: FxHashSet<SymbolId> = narrowings.iter().map(|n| n.def_id).collect();
 
-    let branch_refs = BranchRefs::build(hir, &tracked_branches);
+    let branch_refs = BranchRefs::build(hir, &tracked_branches, &narrowed_defs);
 
     let mut dead_branches: Vec<(String, Option<mq_syntax::Range>)> = Vec::new();
 
@@ -1423,7 +1487,7 @@ pub(crate) fn resolve_cross_arm_narrowings(
                 range,
             ));
         } else {
-            apply_narrowing_to_branch(ctx, *def_id, Some(&remaining), *branch_id, &branch_refs);
+            apply_narrowing_to_branch(ctx, *def_id, Some(&remaining), *branch_id, None, &branch_refs);
         }
     }
 
@@ -1436,10 +1500,11 @@ fn apply_narrowing_to_branch(
     def_id: SymbolId,
     narrowed_type: Option<&Type>,
     branch_id: SymbolId,
+    origin: Origin,
     branch_refs: &BranchRefs,
 ) -> Vec<(SymbolId, Type)> {
     let mut applied = Vec::new();
-    for ref_id in branch_refs.refs(branch_id, def_id) {
+    for ref_id in branch_refs.refs(branch_id, origin, def_id) {
         let previous = ctx
             .get_symbol_type(ref_id)
             .map(|ty| ctx.resolve_type(ty))
@@ -1620,22 +1685,36 @@ fn refine_narrowing(current: &Type, narrowed: &Type) -> Option<Type> {
     (!kept.is_empty()).then(|| Type::union(kept))
 }
 
-/// Applies a narrowing to a branch. A complement narrowing that has to wait leaves the references
-/// with a fresh variable, which `refresh_pending_narrowings` binds once the source is resolved.
+/// Applies a narrowing to the then-branch of `narrowing`, or to its else-branches if `in_else`.
+/// A complement narrowing that has to wait leaves the references with a fresh variable, which
+/// `refresh_pending_narrowings` binds once the source is resolved.
 fn apply_entry(
     ctx: &mut InferenceContext,
-    guard: SymbolId,
+    narrowing: &TypeNarrowing,
+    in_else: bool,
     entry: &NarrowingEntry,
     narrowed_type: &Type,
-    branch_ids: &[SymbolId],
     branch_refs: &BranchRefs,
     facts: &DefFacts,
 ) {
+    let guard = narrowing.then_branch_id;
+    let (branch_ids, origin) = if in_else {
+        (&narrowing.else_branch_ids[..], narrowing.post_loop.then_some(guard))
+    } else {
+        (std::slice::from_ref(&narrowing.then_branch_id), None)
+    };
     let wait = is_pending_complement(ctx, entry);
     let mut applied: Vec<(SymbolId, Type)> = Vec::new();
     for &branch_id in branch_ids {
         let ty = (!wait).then_some(narrowed_type);
-        applied.extend(apply_narrowing_to_branch(ctx, entry.def_id, ty, branch_id, branch_refs));
+        applied.extend(apply_narrowing_to_branch(
+            ctx,
+            entry.def_id,
+            ty,
+            branch_id,
+            origin,
+            branch_refs,
+        ));
     }
     if wait && !applied.is_empty() {
         let (ref_ids, previous) = applied.into_iter().unzip();

@@ -146,6 +146,12 @@ pub(super) fn categorize_symbols(hir: &Hir, children_index: &ChildrenIndex) -> S
         }
     }
 
-    cats.root_pipelines = roots_by_source.into_iter().map(|(_, stages)| stages).collect();
+    cats.root_pipelines = roots_by_source
+        .into_iter()
+        .map(|(_, mut stages)| {
+            stages.sort_by_key(|&id| hir.symbol_insertion_order(id));
+            stages
+        })
+        .collect();
     cats
 }

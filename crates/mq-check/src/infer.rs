@@ -274,6 +274,9 @@ pub struct TypeNarrowing {
     /// Else-branch facts of the earlier conditions of an `if` chain, which also hold in the
     /// else-branches of this one, without dead code checks
     pub carried_narrowings: Vec<NarrowingEntry>,
+    /// Whether the else-branches are the steps after the loop `then_branch_id`, which hold its
+    /// exit facts. A write before or inside that loop happens before its last test.
+    pub post_loop: bool,
 }
 
 /// Cross-arm narrowing for match: subtract preceding arms' whole-type patterns from subsequent arms.
@@ -319,6 +322,8 @@ pub struct InferenceContext {
     input_type: Type,
     /// The `yield` symbols of each function, which make it return a generator.
     function_yields: FxHashMap<SymbolId, Vec<SymbolId>>,
+    root_pipelines: Vec<Vec<SymbolId>>,
+    root_stage_positions: FxHashMap<SymbolId, (usize, usize)>,
     deferred_generator_yields: Vec<DeferredGeneratorYield>,
     deferred_attr_calls: Vec<DeferredAttrCall>,
     /// The user-defined predicates being analysed, to stop recursive ones.
@@ -396,6 +401,8 @@ impl InferenceContext {
             piped_inputs: FxHashMap::default(),
             input_type: Type::Dynamic,
             function_yields: FxHashMap::default(),
+            root_pipelines: Vec::new(),
+            root_stage_positions: FxHashMap::default(),
             deferred_generator_yields: Vec::new(),
             deferred_attr_calls: Vec::new(),
             predicate_stack: Vec::new(),
@@ -503,6 +510,21 @@ impl InferenceContext {
     /// Records the `yield` symbols of every function.
     pub fn set_function_yields(&mut self, yields: FxHashMap<SymbolId, Vec<SymbolId>>) {
         self.function_yields = yields;
+    }
+
+    pub(crate) fn set_root_pipelines(&mut self, pipelines: Vec<Vec<SymbolId>>) {
+        self.root_stage_positions = pipelines
+            .iter()
+            .enumerate()
+            .flat_map(|(p, stages)| stages.iter().enumerate().map(move |(i, &id)| (id, (p, i))))
+            .collect();
+        self.root_pipelines = pipelines;
+    }
+
+    pub(crate) fn root_stages_after(&self, stage: SymbolId) -> &[SymbolId] {
+        self.root_stage_positions
+            .get(&stage)
+            .map_or(&[], |&(p, i)| &self.root_pipelines[p][i + 1..])
     }
 
     /// The `yield` symbols directly in `function` (not in a nested function), if any.

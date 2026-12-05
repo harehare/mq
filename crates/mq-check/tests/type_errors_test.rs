@@ -1079,6 +1079,27 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::loop_condition_narrowing_after_an_assignment_in_an_earlier_until_step(
     r#"let s = "A" | var m = 3 | until (is_none(m) || !is_number(m)): m = downcase(s) | keys(m);"#
 )]
+#[case::assignment_between_an_inner_until_and_a_read_in_a_while_body(
+    r#"let s = "A" | var m = 3 | while (true): until (is_number(m)): m = 3; | m = downcase(s) | let r = m - 1 | break: r;"#
+)]
+#[case::assignment_between_an_inner_while_and_a_read_in_a_while_body(
+    r#"let s = "A" | var m = 3 | while (true): while (!is_number(m)): m = 3; | m = downcase(s) | let r = m - 1 | break: r;"#
+)]
+#[case::assignment_between_a_top_level_until_and_a_read(
+    r#"let s = "A" | var m = 3 | until (is_number(m)): m = 3; | m = downcase(s) | m - 1"#
+)]
+#[case::assignment_in_the_read_step_after_a_top_level_until(
+    r#"let s = "A" | var m = 3 | until (is_number(m)): m = 3; | let r = do m = downcase(s) | m - 1 end | r"#
+)]
+#[case::top_level_until_exit_narrows_to_a_string(
+    r#"let s = "A" | var m = downcase(s) | m = 3 | until (is_string(m)): m = downcase(s); | m - 1"#
+)]
+#[case::top_level_while_exit_narrows_to_a_string(
+    r#"let s = "A" | var m = downcase(s) | m = 3 | while (!is_string(m)): m = downcase(s); | m - 1"#
+)]
+#[case::inner_until_exit_narrows_to_a_string_after_an_earlier_write(
+    r#"let s = "A" | var m = 3 | while (true): m = 3 | until (is_string(m)): m = downcase(s); | let r = m - 1 | m = 3 | break: r;"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),
@@ -1125,6 +1146,51 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 )]
 #[case::loop_condition_narrowing_before_an_assignment_in_a_later_while_step(
     r#"let s = "A" | var m = 3 | while (!is_none(m) && is_number(m)): let k = m - 1 | m = downcase(s) | k;"#
+)]
+#[case::inner_until_exit_narrowing_after_a_write_before_the_inner_loop(
+    r#"let s = "A" | var m = 3 | while (true): m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::inner_until_exit_narrowing_after_a_write_in_its_body(
+    r#"let s = "A" | var m = 3 | while (true): until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::inner_while_exit_narrowing_after_a_write_before_the_inner_loop(
+    r#"let s = "A" | var m = 3 | while (true): m = downcase(s) | while (!is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::inner_until_exit_narrowing_in_an_outer_until_body(
+    r#"let s = "A" | var m = 3 | var i = 0 | until (i > 2): m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | i = i + r;"#
+)]
+#[case::inner_until_exit_narrowing_under_an_outer_loop_guard(
+    r#"let s = "A" | var m = 3 | while (!is_none(m)): m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::top_level_until_exit_narrowing_with_a_later_write(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::top_level_until_exit_narrowing_after_a_write_before_the_loop(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::top_level_while_exit_narrowing_with_a_later_write(
+    r#"let s = "A" | var m = downcase(s) | while (!is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::top_level_until_exit_narrowing_after_an_unrelated_write(
+    r#"let s = "A" | var m = downcase(s) | var n = 0 | until (is_number(m)): m = 3; | n = 1 | let r = m - 1 | m = downcase(s) | r + n"#
+)]
+#[case::top_level_until_exit_narrowing_skips_a_later_function(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | def f(): upcase(m); | m = "x" | f()"#
+)]
+#[case::inner_until_exit_narrowing_skips_a_later_function(
+    r#"let s = "A" | var m = downcase(s) | while (true): until (is_number(m)): m = 3; | def f(): upcase(m); | m = "x" | break: f();"#
+)]
+#[case::top_level_until_left_by_break_has_no_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): break; | upcase(m)"#
+)]
+#[case::inner_until_left_by_break_has_no_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | while (true): until (is_number(m)): break; | break: upcase(m);"#
+)]
+#[case::break_of_a_loop_in_the_body_keeps_the_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3 | loop: break;; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::second_top_level_until_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | m = downcase(s) | until (is_number(m)): m = 4; | let r = m - 1 | m = downcase(s) | r"#
 )]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);
