@@ -617,6 +617,9 @@ pub(super) fn merge_loop_types(base_ty: Type, break_tys: Vec<Type>, ctx: &Infere
     all_tys.into_iter().next().unwrap()
 }
 
+/// Whether a `break` can leave `loop_id`. The condition of a nested `while`/`until` and the
+/// iterable of a nested `foreach` run before that loop's break target is installed, so a
+/// `break` there still leaves `loop_id`.
 pub(super) fn has_own_break(hir: &Hir, loop_id: SymbolId, children_index: &ChildrenIndex) -> bool {
     let mut stack: Vec<SymbolId> = get_children(children_index, loop_id).to_vec();
     while let Some(id) = stack.pop() {
@@ -624,11 +627,9 @@ pub(super) fn has_own_break(hir: &Hir, loop_id: SymbolId, children_index: &Child
             continue;
         };
         match symbol.kind {
-            SymbolKind::While
-            | SymbolKind::Until
-            | SymbolKind::Loop
-            | SymbolKind::Foreach
-            | SymbolKind::Function(_) => {}
+            SymbolKind::While | SymbolKind::Until => stack.extend(hir.condition(id)),
+            SymbolKind::Foreach => stack.extend(get_children(children_index, id).get(1).copied()),
+            SymbolKind::Loop | SymbolKind::Function(_) => {}
             SymbolKind::Keyword if symbol.value.as_deref() == Some("break") => return true,
             _ => stack.extend_from_slice(get_children(children_index, id)),
         }

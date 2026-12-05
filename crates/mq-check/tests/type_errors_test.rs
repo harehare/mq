@@ -1192,6 +1192,18 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 #[case::second_top_level_until_exit_narrowing(
     r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | m = downcase(s) | until (is_number(m)): m = 4; | let r = m - 1 | m = downcase(s) | r"#
 )]
+#[case::later_loop_read_after_a_write_on_an_earlier_turn(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | var i = 0 | while (i < 2): i += 1 | if (i == 2): upcase(m) else: "" | m = downcase(s);"#
+)]
+#[case::read_after_calling_a_closure_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | let reset = fn(): m = downcase(s); | until (is_number(m)): m = 3; | reset() | let r = upcase(m) | m = downcase(s) | r"#
+)]
+#[case::break_in_an_inner_while_condition_leaves_the_outer_until(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): while (if (true): break else: false): 0;; | upcase(m)"#
+)]
+#[case::break_in_an_inner_foreach_iterable_leaves_the_outer_until(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): foreach (x, if (true): break else: [1]): x;; | upcase(m)"#
+)]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);
     assert!(

@@ -832,7 +832,8 @@ pub(crate) fn resolve_type_narrowings(
 /// assignment in the branch may reach, which read the assigned value rather than the tested one,
 /// references in a `while`/`until` body step after an assignment in an earlier step, which ran
 /// after the loop condition, and references in a step after a loop that follow an assignment
-/// between the loop and that step, or that a function defined there reads.
+/// between the loop and that step, or that a function defined there reads, or for a variable
+/// that a function assigns.
 struct BranchRefs(FxHashMap<(SymbolId, Origin), Vec<(SymbolId, SymbolId)>>);
 
 /// `None` for a guard the branch runs under, or the loop whose exit it follows.
@@ -872,8 +873,11 @@ impl BranchRefs {
                         None => writes.in_earlier_loop_step(hir, def_id, branch_id),
                         Some(loop_id) => {
                             let last = *last_write.get_or_insert_with(|| {
-                                // A function defined after a loop may run after any later write.
-                                if writes.reassigned(def_id) && in_function(hir, ref_id, branch_id) {
+                                // A function defined after a loop may run after any later write,
+                                // and a function that writes the variable may be called anywhere.
+                                if writes.reassigned(def_id)
+                                    && (in_function(hir, ref_id, branch_id) || writes.in_closure(def_id))
+                                {
                                     Some(u32::MAX)
                                 } else {
                                     writes.last_step_before(hir, def_id, branch_id)
@@ -906,6 +910,8 @@ struct Writes {
     /// Sorted insertion orders of the steps of each pipe chain, by parent, that assign a variable.
     steps: FxHashMap<(SymbolId, Option<SymbolId>, Option<SourceId>), Vec<u32>>,
     reassigned: FxHashSet<SymbolId>,
+    /// Variables assigned in a function nested in their scope, which runs where it is called.
+    in_closure: FxHashSet<SymbolId>,
 }
 
 impl Writes {
@@ -914,10 +920,17 @@ impl Writes {
             inside: FxHashMap::default(),
             steps: FxHashMap::default(),
             reassigned: FxHashSet::default(),
+            in_closure: FxHashSet::default(),
         };
         for (def_id, assigns) in assignments_by_def(hir) {
             writes.reassigned.insert(def_id);
+            let def_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, def_id).map(|(id, _)| id).collect();
             for write in assigns {
+                if walk_ancestors(hir, write)
+                    .any(|(id, sym)| matches!(sym.kind, SymbolKind::Function(_)) && !def_ancestors.contains(&id))
+                {
+                    writes.in_closure.insert(def_id);
+                }
                 for id in std::iter::once(write).chain(walk_ancestors(hir, write).map(|(id, _)| id)) {
                     writes.inside.entry((def_id, id)).or_default().push(write);
                     if let Some(sym) = hir.symbol(id) {
@@ -939,6 +952,10 @@ impl Writes {
 
     fn reassigned(&self, def_id: SymbolId) -> bool {
         self.reassigned.contains(&def_id)
+    }
+
+    fn in_closure(&self, def_id: SymbolId) -> bool {
+        self.in_closure.contains(&def_id)
     }
 
     fn inside(&self, def_id: SymbolId, id: SymbolId) -> &[SymbolId] {
@@ -1006,8 +1023,8 @@ fn assignments_by_def(hir: &Hir) -> FxHashMap<SymbolId, Vec<SymbolId>> {
 }
 
 /// Whether the assignment `write` inside `branch_id` may run before `ref_id` is read there: it
-/// comes first in a path that can run both, or a loop in the branch runs it before the next
-/// turn. A reference in the assignment itself reads the value from before it.
+/// comes first in a path that can run both, or a loop in the branch, or the branch itself, runs
+/// it before the next turn. A reference in the assignment itself reads the value from before it.
 fn may_reach(hir: &Hir, write: SymbolId, ref_id: SymbolId, branch_id: SymbolId) -> bool {
     let write_in_branch = write == branch_id || walk_ancestors(hir, write).any(|(id, _)| id == branch_id);
     if !write_in_branch || walk_ancestors(hir, ref_id).any(|(id, _)| id == write) {
@@ -1015,6 +1032,9 @@ fn may_reach(hir: &Hir, write: SymbolId, ref_id: SymbolId, branch_id: SymbolId) 
     }
     if hir.symbol_insertion_order(write) < hir.symbol_insertion_order(ref_id) && !in_exclusive_arms(hir, write, ref_id)
     {
+        return true;
+    }
+    if hir.symbol(branch_id).is_some_and(is_loop) {
         return true;
     }
     let ref_loops: FxHashSet<SymbolId> = walk_ancestors(hir, ref_id)
