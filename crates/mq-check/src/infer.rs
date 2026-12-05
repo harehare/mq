@@ -216,7 +216,7 @@ pub struct DeferredTryCatch {
 ///
 /// Represents a narrowing of a variable's type within a specific branch,
 /// e.g., `is_string(x)` narrows `x` to `String` in the then-branch.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NarrowingEntry {
     /// The variable definition symbol ID being narrowed
     pub def_id: SymbolId,
@@ -235,8 +235,22 @@ pub struct NarrowingEntry {
 pub struct PendingNarrowing {
     /// The references in the branch that the narrowing applies to
     pub ref_ids: Vec<SymbolId>,
+    /// The type each reference had before the narrowing replaced it with a placeholder, in the
+    /// order of `ref_ids`. It keeps what an inner narrowing, applied first, already left.
+    pub previous: Vec<Type>,
     /// The narrowing to retry
     pub entry: NarrowingEntry,
+    /// The symbol whose type is the variable's value at the guard: the definition, or the value
+    /// of the assignment that reaches the guard. `None` when assignments that may run after the
+    /// guard leave it unknown.
+    pub source: Option<SymbolId>,
+}
+
+impl PendingNarrowing {
+    /// The symbol whose type the narrowing waits for
+    pub fn source_id(&self) -> SymbolId {
+        self.source.unwrap_or(self.entry.def_id)
+    }
 }
 
 /// Collected type narrowing information for an if/elif expression.
@@ -257,6 +271,12 @@ pub struct TypeNarrowing {
     pub report_dead: bool,
     /// The else/elif branch symbol IDs where complement narrowings apply
     pub else_branch_ids: Vec<SymbolId>,
+    /// Else-branch facts of the earlier conditions of an `if` chain, which also hold in the
+    /// else-branches of this one, without dead code checks
+    pub carried_narrowings: Vec<NarrowingEntry>,
+    /// Whether the else-branches are the steps after the loop `then_branch_id`, which hold its
+    /// exit facts. A write before or inside that loop happens before its last test.
+    pub post_loop: bool,
 }
 
 /// Cross-arm narrowing for match: subtract preceding arms' whole-type patterns from subsequent arms.
@@ -302,6 +322,8 @@ pub struct InferenceContext {
     input_type: Type,
     /// The `yield` symbols of each function, which make it return a generator.
     function_yields: FxHashMap<SymbolId, Vec<SymbolId>>,
+    root_pipelines: Vec<Vec<SymbolId>>,
+    root_stage_positions: FxHashMap<SymbolId, (usize, usize)>,
     deferred_generator_yields: Vec<DeferredGeneratorYield>,
     deferred_attr_calls: Vec<DeferredAttrCall>,
     /// The user-defined predicates being analysed, to stop recursive ones.
@@ -337,6 +359,9 @@ pub struct InferenceContext {
     type_narrowings: Vec<TypeNarrowing>,
     /// Complement narrowings waiting for their source type to be resolved
     pending_narrowings: Vec<PendingNarrowing>,
+    /// The type variable a narrowed reference had before its first narrowing, so a later
+    /// narrowing of the same reference can bind it again
+    narrowed_origins: FxHashMap<SymbolId, TypeVarId>,
     /// Types that references read instead of their variable's current type (the right-hand side
     /// of `x = x + 1` reads `x` as it was before the assignment)
     read_overrides: FxHashMap<SymbolId, Type>,
@@ -376,6 +401,8 @@ impl InferenceContext {
             piped_inputs: FxHashMap::default(),
             input_type: Type::Dynamic,
             function_yields: FxHashMap::default(),
+            root_pipelines: Vec::new(),
+            root_stage_positions: FxHashMap::default(),
             deferred_generator_yields: Vec::new(),
             deferred_attr_calls: Vec::new(),
             predicate_stack: Vec::new(),
@@ -393,6 +420,7 @@ impl InferenceContext {
             deferred_try_catches: Vec::new(),
             type_narrowings: Vec::new(),
             pending_narrowings: Vec::new(),
+            narrowed_origins: FxHashMap::default(),
             read_overrides: FxHashMap::default(),
             cross_arm_narrowings: Vec::new(),
             strict_array,
@@ -482,6 +510,21 @@ impl InferenceContext {
     /// Records the `yield` symbols of every function.
     pub fn set_function_yields(&mut self, yields: FxHashMap<SymbolId, Vec<SymbolId>>) {
         self.function_yields = yields;
+    }
+
+    pub(crate) fn set_root_pipelines(&mut self, pipelines: Vec<Vec<SymbolId>>) {
+        self.root_stage_positions = pipelines
+            .iter()
+            .enumerate()
+            .flat_map(|(p, stages)| stages.iter().enumerate().map(move |(i, &id)| (id, (p, i))))
+            .collect();
+        self.root_pipelines = pipelines;
+    }
+
+    pub(crate) fn root_stages_after(&self, stage: SymbolId) -> &[SymbolId] {
+        self.root_stage_positions
+            .get(&stage)
+            .map_or(&[], |&(p, i)| &self.root_pipelines[p][i + 1..])
     }
 
     /// The `yield` symbols directly in `function` (not in a nested function), if any.
@@ -680,8 +723,8 @@ impl InferenceContext {
     /// Whether the source type of a waiting narrowing is known by now
     pub fn has_settled_pending_narrowing(&self) -> bool {
         self.pending_narrowings.iter().any(|pending| {
-            self.get_symbol_type(pending.entry.def_id)
-                .is_some_and(|ty| self.is_settled(ty))
+            self.get_symbol_type(pending.source_id())
+                .is_some_and(|ty| self.kinds_are_known(ty))
         })
     }
 
@@ -975,6 +1018,22 @@ impl InferenceContext {
         self.symbol_types.insert(symbol, ty);
     }
 
+    /// Narrows the type of a reference. Constraints that mention the reference's original type
+    /// variable see the narrowed type, also when the reference is narrowed more than once.
+    pub fn narrow_symbol_type(&mut self, symbol: SymbolId, ty: Type) {
+        match self.symbol_types.get(&symbol) {
+            Some(Type::Var(old_var)) => {
+                self.narrowed_origins.insert(symbol, *old_var);
+            }
+            _ => {
+                if let Some(&origin) = self.narrowed_origins.get(&symbol) {
+                    self.bind_type_var(origin, ty.clone());
+                }
+            }
+        }
+        self.set_symbol_type(symbol, ty);
+    }
+
     /// Sets the type of a symbol without binding the old type variable.
     ///
     /// Use this during deferred resolution phases where binding the old Var
@@ -1065,6 +1124,13 @@ impl InferenceContext {
         let resolved = self.resolve_type_inner(ty, &mut cx);
         self.resolved.replace(cx.cache);
         resolved
+    }
+
+    /// Whether the kind of every member of the type is known (an element type may still be a
+    /// variable), and the type is not `dynamic`.
+    pub fn kinds_are_known(&self, ty: &Type) -> bool {
+        let resolved = self.resolve_type(ty);
+        !resolved.has_var_member() && !resolved.is_dynamic()
     }
 
     /// Whether the type is fully known and not `dynamic`, without building the resolved type.

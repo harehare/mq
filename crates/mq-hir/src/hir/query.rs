@@ -93,6 +93,12 @@ impl Hir {
         self.bracket_group_counts.get(&call).copied().unwrap_or(0)
     }
 
+    /// The condition of the `if`, `elif`, `unless`, `while` or `until` `construct`, if it lowers
+    /// to a symbol. A bare environment read such as `$FLAG` does not.
+    pub fn condition(&self, construct: SymbolId) -> Option<SymbolId> {
+        self.conditions.get(&construct).copied()
+    }
+
     /// Whether `symbol_id` is a `var` binding. `let` and `as` bindings are not.
     pub fn is_mutable_variable(&self, symbol_id: SymbolId) -> bool {
         self.mutable_variables.contains(&symbol_id)

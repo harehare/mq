@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use mq_check::{kind_set::KindSet, types::Type};
+use mq_check::{
+    kind_set::KindSet,
+    types::{Substitution, Type, TypeVarContext},
+};
 use mq_markdown::NodeKind;
 use proptest::prelude::*;
 
@@ -38,6 +41,11 @@ fn ground_type() -> impl Strategy<Value = Type> {
             proptest::collection::vec(inner, 2..4).prop_map(Type::union),
         ]
     })
+}
+
+/// Ground types plus the two special types, `Never` and `Dynamic`.
+fn special_type() -> impl Strategy<Value = Type> {
+    prop_oneof![8 => ground_type(), 1 => Just(Type::Never), 1 => Just(Type::Dynamic)]
 }
 
 fn members(ty: &Type) -> Vec<Type> {
@@ -90,6 +98,24 @@ proptest! {
         let mut reversed = types.clone();
         reversed.reverse();
         prop_assert_eq!(member_set(&Type::union(types)), member_set(&Type::union(reversed)));
+    }
+
+    #[test]
+    fn union_is_canonical_under_any_permutation(types in proptest::collection::vec(ground_type(), 1..6), seed in any::<u64>()) {
+        let mut shuffled = types.clone();
+        let n = shuffled.len();
+        for i in 0..n {
+            shuffled.swap(i, ((seed >> (i * 8)) as usize) % n);
+        }
+        prop_assert_eq!(Type::union(types), Type::union(shuffled));
+    }
+
+    #[test]
+    fn join_is_canonical_under_any_order(a in proptest::collection::vec(ground_type(), 1..4), b in proptest::collection::vec(ground_type(), 1..4)) {
+        prop_assert_eq!(
+            Type::join(a.iter().chain(&b).cloned()),
+            Type::join(b.iter().chain(&a).cloned())
+        );
     }
 
     #[test]
@@ -156,5 +182,143 @@ proptest! {
     fn a_type_matches_itself(ty in ground_type()) {
         prop_assert!(ty.can_match(&ty));
         prop_assert!(ty.match_score(&ty).is_some());
+    }
+
+    #[test]
+    fn never_is_the_identity_of_union(types in proptest::collection::vec(ground_type(), 1..5)) {
+        let plain = Type::union(types.clone());
+        let mut with_never = types;
+        with_never.push(Type::Never);
+        prop_assert_eq!(member_set(&Type::union(with_never)), member_set(&plain));
+    }
+
+    #[test]
+    fn union_of_only_never_is_never(count in 1usize..4) {
+        prop_assert_eq!(Type::union(vec![Type::Never; count]), Type::Never);
+    }
+
+    #[test]
+    fn union_with_special_types_is_idempotent_and_order_independent(types in proptest::collection::vec(special_type(), 1..6)) {
+        let once = Type::union(types.clone());
+        prop_assert_eq!(member_set(&Type::union(members(&once))), member_set(&once));
+        let mut reversed = types;
+        reversed.reverse();
+        prop_assert_eq!(member_set(&Type::union(reversed)), member_set(&once));
+    }
+
+    #[test]
+    fn join_is_commutative(a in proptest::collection::vec(ground_type(), 1..4), b in proptest::collection::vec(ground_type(), 1..4)) {
+        let ab = Type::join(a.iter().chain(&b).cloned());
+        let ba = Type::join(b.iter().chain(&a).cloned());
+        prop_assert_eq!(member_set(&ab), member_set(&ba));
+    }
+
+    #[test]
+    fn join_is_associative(
+        a in proptest::collection::vec(ground_type(), 1..3),
+        b in proptest::collection::vec(ground_type(), 1..3),
+        c in proptest::collection::vec(ground_type(), 1..3),
+    ) {
+        let left = Type::join([Type::join(a.clone().into_iter().chain(b.clone())), Type::join(c.clone())]);
+        let right = Type::join([Type::join(a), Type::join(b.into_iter().chain(c))]);
+        prop_assert_eq!(member_set(&left), member_set(&right));
+    }
+
+    #[test]
+    fn subtract_is_idempotent(types in proptest::collection::vec(ground_type(), 2..6), exclude in ground_type()) {
+        let once = Type::union(types).subtract(&exclude);
+        prop_assert_eq!(member_set(&once.subtract(&exclude)), member_set(&once));
+    }
+
+    #[test]
+    fn subtract_is_commutative(types in proptest::collection::vec(ground_type(), 2..6), x in ground_type(), y in ground_type()) {
+        // `subtract` leaves a non-union type unchanged, so the order only matters once a step has
+        // collapsed the union to a single type.
+        let ty = Type::union(types);
+        prop_assume!(ty.subtract(&x).is_union() && ty.subtract(&y).is_union());
+        prop_assert_eq!(
+            member_set(&ty.subtract(&x).subtract(&y)),
+            member_set(&ty.subtract(&y).subtract(&x))
+        );
+    }
+
+    #[test]
+    fn subtract_never_adds_members(types in proptest::collection::vec(ground_type(), 1..6), exclude in ground_type()) {
+        let ty = Type::union(types);
+        prop_assert!(members(&ty.subtract(&exclude)).len() <= members(&ty).len());
+    }
+
+    #[test]
+    fn subtract_keeps_dynamic(exclude in ground_type()) {
+        prop_assert_eq!(Type::Dynamic.subtract(&exclude), Type::Dynamic);
+    }
+
+    #[test]
+    fn can_match_is_symmetric(a in special_type(), b in special_type()) {
+        prop_assert_eq!(a.can_match(&b), b.can_match(&a));
+    }
+
+    #[test]
+    fn never_and_dynamic_match_everything(ty in ground_type()) {
+        for special in [Type::Never, Type::Dynamic] {
+            prop_assert!(special.can_match(&ty));
+            prop_assert!(ty.can_match(&special));
+        }
+    }
+
+    #[test]
+    fn a_union_matches_each_of_its_members(types in proptest::collection::vec(ground_type(), 2..5)) {
+        let ty = Type::union(types);
+        for m in members(&ty) {
+            prop_assert!(ty.can_match(&m));
+            prop_assert!(m.can_match(&ty));
+        }
+    }
+
+    #[test]
+    fn empty_substitution_is_the_identity(ty in ground_type()) {
+        prop_assert_eq!(ty.apply_subst(&Substitution::empty()), ty);
+    }
+
+    #[test]
+    fn substitution_leaves_ground_types_alone(ty in ground_type(), bound in ground_type()) {
+        let mut ctx = TypeVarContext::new();
+        let mut subst = Substitution::empty();
+        subst.insert(ctx.fresh(), bound);
+        prop_assert_eq!(ty.apply_subst(&subst), ty);
+    }
+
+    #[test]
+    fn substitution_resolves_a_variable_and_is_idempotent(bound in ground_type(), wrap in 0u8..4) {
+        let mut ctx = TypeVarContext::new();
+        let var = ctx.fresh();
+        let mut subst = Substitution::empty();
+        subst.insert(var, bound.clone());
+        let ty = match wrap {
+            0 => Type::Var(var),
+            1 => Type::array(Type::Var(var)),
+            2 => Type::dict(Type::String, Type::Var(var)),
+            _ => Type::tuple(vec![Type::Var(var), Type::Number]),
+        };
+        let applied = ty.apply_subst(&subst);
+        prop_assert!(applied.free_vars().is_empty());
+        prop_assert_eq!(applied.apply_subst(&subst), applied.clone());
+        if wrap == 0 {
+            prop_assert_eq!(applied, bound);
+        }
+    }
+
+    #[test]
+    fn compose_applies_both_substitutions_in_order(b in ground_type()) {
+        // s1 maps v1 to a list of v2, s2 maps v2 to b: (s1 . s2)(v1) = s2(s1(v1))
+        let mut ctx = TypeVarContext::new();
+        let (v1, v2) = (ctx.fresh(), ctx.fresh());
+        let mut s1 = Substitution::empty();
+        s1.insert(v1, Type::array(Type::Var(v2)));
+        let mut s2 = Substitution::empty();
+        s2.insert(v2, b);
+        let composed = s1.compose(&s2);
+        let var = Type::Var(v1);
+        prop_assert_eq!(var.apply_subst(&composed), var.apply_subst(&s1).apply_subst(&s2));
     }
 }

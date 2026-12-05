@@ -1652,6 +1652,46 @@ fn test_var_reassignment_type_error_after() {
     true,
     "&& should narrow both variables in then-branch"
 )]
+#[case::is_none_else_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (is_none(m)): "x" else: "y" + m end"#,
+    true,
+    "the else-branch of is_none narrows a variable whose type is resolved after narrowing"
+)]
+#[case::negated_is_none_then_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (!is_none(m)): "y" + m else: "x" end"#,
+    true,
+    "!is_none narrows a variable whose type is resolved after narrowing"
+)]
+#[case::eq_none_else_in_nested_let_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (m == None): "x" else: do let n = if (s == "a"): 1 else: "y" + m | n end end"#,
+    true,
+    "the else-branch of == None narrows references nested in a let"
+)]
+#[case::or_is_none_else_on_deferred_call_result(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (is_none(m) || m == "*"): None else: downcase(m) end"#,
+    true,
+    "the else-branch of is_none(m) || ... narrows a variable whose type is resolved after narrowing"
+)]
+#[case::is_none_else_on_deferred_call_result_keeps_errors(
+    r#"def f(s): let m = first(regex_match(s, "a")) | if (is_none(m)): "x" else: m - 1 end"#,
+    false,
+    "the narrowed else-branch still rejects a string operand of `-`"
+)]
+#[case::is_none_else_on_deferred_non_union_keeps_errors(
+    r#"let s = "A" | let m = downcase(s) | if (is_none(m)): "" else: m - 1"#,
+    false,
+    "the else-branch of is_none keeps a deferred source that resolves to a non-union type"
+)]
+#[case::negated_is_none_then_on_deferred_non_union_keeps_errors(
+    r#"let s = "A" | let m = downcase(s) | if (!is_none(m)): m - 1 else: """#,
+    false,
+    "the then-branch of !is_none keeps a deferred source that resolves to a non-union type"
+)]
+#[case::is_none_else_on_deferred_non_union(
+    r#"let s = "A" | let m = downcase(s) | if (is_none(m)): "" else: m + "x""#,
+    true,
+    "the else-branch of is_none accepts string operations on a deferred string source"
+)]
 #[case::non_union_type_is_noop(
     r#"let x = 42 | if (is_number(x)): x + 1 else: x;"#,
     true,
@@ -1738,6 +1778,75 @@ let v = if (true): 1 else: "a"; | if (is_numish(v)): v + 1 else: upcase(v)"#,
     ;"#,
     true,
     "&& compound: both narrowed to number in then-branch allows addition"
+)]
+#[case::array_misuse_in_narrowed_branch(
+    r#"let u = if (true): [7] else: None; | if (is_array(u)): u - 1 else: 0"#,
+    false,
+    "an array used as a number after is_array keeps its element type"
+)]
+#[case::array_with_unknown_element_misuse(
+    r#"let u = map([9, 0], fn(x): x + 1;) | u - 1"#,
+    false,
+    "no later resolution of the element type makes an array a number"
+)]
+#[case::complement_of_a_union_with_an_array_of_unknown_elements(
+    r#"let u = if (true): true else: map([4, 3], fn(x): x + 1;) | if (is_bool(u)): 1 else: u - 1"#,
+    false,
+    "the else-branch narrows without waiting for the element type"
+)]
+#[case::elif_narrows_its_own_branch(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x)): x - 1 elif (is_string(x)): upcase(x) else: x"#,
+    true,
+    "an elif condition narrows its body, on top of the complement of the if"
+)]
+#[case::elif_else_keeps_the_rest(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x)): 0 elif (is_string(x)): 0 else: x && true"#,
+    true,
+    "the else after an elif has both tested kinds removed"
+)]
+#[case::elif_misuse_is_reported(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x)): 0 elif (is_string(x)): x - 1 else: x"#,
+    false,
+    "a string used as a number in an elif body"
+)]
+#[case::or_removes_both_kinds_in_else(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (is_number(x) || is_string(x)): 0 else: x && true"#,
+    true,
+    "the else-branch of || has both tested kinds removed"
+)]
+#[case::negated_and_leaves_the_rest(
+    r#"let x = if (true): 1 elif (true): "a" else: true; |
+    if (!is_string(x) && !is_bool(x)): x - 1 else: 0"#,
+    true,
+    "the then-branch of !p && !q has both kinds removed"
+)]
+#[case::failed_literal_comparison_keeps_its_type(
+    r#"let x = if (true): 5 else: "s"; | if (is_string(x)): 0 elif (x == 0): 0 else: x - 1"#,
+    true,
+    "x == 0 failing does not rule out other numbers"
+)]
+#[case::failed_literal_inequality_keeps_its_type(
+    r#"let x = if (true): 5 else: "s"; | if (x != 0): 0 elif (is_string(x)): 0 else: x - 1"#,
+    true,
+    "x != 0 holding does not rule out numbers"
+)]
+#[case::failed_none_comparison_removes_none(
+    r#"let x = if (true): 5 else: None; | if (x == None): 0 else: x - 1"#,
+    true,
+    "None is the only value of its type"
+)]
+#[case::nested_narrowing_does_not_leak_to_siblings(
+    r#"def f(b = None, h = {}):
+  if (is_none(b)): 0
+  elif (is_dict(b) && is_empty(h)): len(b)
+  else: b
+end"#,
+    true,
+    "narrowing one reference of a pending branch does not change the others"
 )]
 fn test_type_narrowing(#[case] code: &str, #[case] should_succeed: bool, #[case] description: &str) {
     let result = check_types(code);

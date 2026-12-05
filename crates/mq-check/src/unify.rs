@@ -72,12 +72,15 @@ pub fn unify(
 
         (Type::Var(_), _) | (_, Type::Var(_)) => {
             // Resolve type variable chains iteratively before unifying
-            let t1 = resolve_var_chain(ctx, t1);
-            let t2 = resolve_var_chain(ctx, t2);
+            let (t1, depth1) = resolve_var_chain(ctx, t1);
+            let (t2, depth2) = resolve_var_chain(ctx, t2);
 
             // After resolution, if neither is a Var, unify the resolved types
             let (var, ty) = match (&t1, &t2) {
                 (Type::Var(v1), Type::Var(v2)) if v1 == v2 => return,
+                // The shorter chain joins the longer one, so that a variable unified with many
+                // others (a definition with its references) does not grow a chain through them.
+                (Type::Var(_), Type::Var(var)) if depth2 < depth1 => (*var, &t1),
                 (Type::Var(var), ty) => (*var, ty),
                 (ty, Type::Var(var)) => (*var, ty),
                 _ => {
@@ -394,20 +397,16 @@ fn occurs_check_transitive(
 
 /// Follows a type variable substitution chain iteratively until reaching
 /// a non-variable type or an unbound variable.
-fn resolve_var_chain(ctx: &InferenceContext, ty: &Type) -> Type {
+fn resolve_var_chain(ctx: &InferenceContext, ty: &Type) -> (Type, usize) {
     let mut current = ty.clone();
-    loop {
-        match &current {
-            Type::Var(var) => {
-                if let Some(bound) = ctx.get_type_var(*var) {
-                    current = bound;
-                } else {
-                    return current;
-                }
-            }
-            _ => return current,
-        }
+    let mut depth = 0;
+    while let Type::Var(var) = &current
+        && let Some(bound) = ctx.get_type_var(*var)
+    {
+        current = bound;
+        depth += 1;
     }
+    (current, depth)
 }
 
 #[cfg(test)]
@@ -744,5 +743,97 @@ mod tests {
         let record = Type::record([("a".to_string(), Type::Number)].into_iter().collect(), Type::RowEmpty);
         unify(&mut ctx, &Type::RowEmpty, &record, None, &ConstraintOrigin::General);
         assert!(!ctx.take_errors().is_empty());
+    }
+
+    mod properties {
+        use super::*;
+        use crate::kind_set::KindSet;
+        use mq_markdown::NodeKind;
+        use proptest::prelude::*;
+        use std::collections::BTreeMap;
+
+        /// Types without variables, `Dynamic` or `Never`
+        fn ground_type() -> impl Strategy<Value = Type> {
+            let leaf = prop_oneof![
+                Just(Type::Number),
+                Just(Type::String),
+                Just(Type::Bool),
+                Just(Type::Symbol),
+                Just(Type::None),
+                Just(Type::Bytes),
+                proptest::collection::vec(0..NodeKind::ALL.len(), 1..4)
+                    .prop_map(|kinds| Type::Node(KindSet::from_kinds(kinds.into_iter().map(|i| NodeKind::ALL[i])))),
+            ];
+            leaf.prop_recursive(3, 24, 4, |inner| {
+                prop_oneof![
+                    inner.clone().prop_map(Type::array),
+                    inner.clone().prop_map(|t| Type::Generator(Box::new(t))),
+                    (inner.clone(), inner.clone()).prop_map(|(k, v)| Type::dict(k, v)),
+                    proptest::collection::vec(inner.clone(), 0..3).prop_map(Type::tuple),
+                    proptest::collection::btree_map("[a-c]", inner.clone(), 0..3)
+                        .prop_map(|fields: BTreeMap<String, Type>| Type::record(fields, Type::RowEmpty)),
+                    proptest::collection::vec(inner, 2..4).prop_map(Type::union),
+                ]
+            })
+        }
+
+        fn error_count(a: &Type, b: &Type) -> usize {
+            let mut ctx = InferenceContext::new();
+            unify(&mut ctx, a, b, None, &ConstraintOrigin::General);
+            ctx.take_errors().len()
+        }
+
+        proptest! {
+            #[test]
+            fn unify_is_reflexive(ty in ground_type()) {
+                prop_assert_eq!(error_count(&ty, &ty), 0);
+            }
+
+            #[test]
+            fn unify_succeeds_in_both_directions_or_neither(a in ground_type(), b in ground_type()) {
+                prop_assert_eq!(error_count(&a, &b) == 0, error_count(&b, &a) == 0, "{:?} vs {:?}", a, b);
+            }
+
+            #[test]
+            fn never_and_dynamic_unify_with_anything(ty in ground_type()) {
+                for special in [Type::Never, Type::Dynamic] {
+                    prop_assert_eq!(error_count(&ty, &special), 0);
+                    prop_assert_eq!(error_count(&special, &ty), 0);
+                }
+            }
+
+            #[test]
+            fn a_variable_takes_the_type_it_is_unified_with(ty in ground_type(), flip in any::<bool>()) {
+                let mut ctx = InferenceContext::new();
+                let var = Type::Var(ctx.fresh_var());
+                let (a, b) = if flip { (&ty, &var) } else { (&var, &ty) };
+                unify(&mut ctx, a, b, None, &ConstraintOrigin::General);
+                prop_assert!(ctx.take_errors().is_empty());
+                prop_assert_eq!(ctx.resolve_type(&var), ty);
+            }
+
+            #[test]
+            fn a_bound_variable_behaves_as_its_type(ty in ground_type(), other in ground_type()) {
+                let mut ctx = InferenceContext::new();
+                let var = Type::Var(ctx.fresh_var());
+                unify(&mut ctx, &var, &ty, None, &ConstraintOrigin::General);
+                prop_assert!(ctx.take_errors().is_empty());
+                unify(&mut ctx, &var, &ty, None, &ConstraintOrigin::General);
+                prop_assert!(ctx.take_errors().is_empty(), "unifying twice with {:?}", ty);
+                unify(&mut ctx, &var, &other, None, &ConstraintOrigin::General);
+                prop_assert_eq!(ctx.take_errors().is_empty(), error_count(&ty, &other) == 0, "{:?} vs {:?}", ty, other);
+            }
+
+            #[test]
+            fn two_variables_end_up_equal(ty in ground_type()) {
+                let mut ctx = InferenceContext::new();
+                let (a, b) = (Type::Var(ctx.fresh_var()), Type::Var(ctx.fresh_var()));
+                unify(&mut ctx, &a, &b, None, &ConstraintOrigin::General);
+                unify(&mut ctx, &b, &ty, None, &ConstraintOrigin::General);
+                prop_assert!(ctx.take_errors().is_empty());
+                prop_assert_eq!(ctx.resolve_type(&a), ctx.resolve_type(&b));
+                prop_assert_eq!(ctx.resolve_type(&a), ty);
+            }
+        }
     }
 }

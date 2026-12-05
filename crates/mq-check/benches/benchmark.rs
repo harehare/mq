@@ -68,3 +68,22 @@ fn check_elif_chain(bencher: divan::Bencher, n: usize) {
     let hir = hir_for("elif", &code);
     bencher.bench_local(|| TypeChecker::new().check(&hir));
 }
+
+fn loop_chain(n: usize) -> String {
+    let mut code = String::from(r#"let s = "A" | var m = downcase(s)"#);
+    for i in 0..n {
+        code.push_str(&format!(
+            " | until (is_number(m)): m = {i}; | let r{i} = m - 1 | m = downcase(s)"
+        ));
+    }
+    code.push_str(" | m");
+    code
+}
+
+/// Each loop's exit facts reach every later step, so this grows with the square of `n`.
+#[divan::bench(args = [400, 800, 1600], sample_count = 5)]
+fn check_loop_chain(bencher: divan::Bencher, n: usize) {
+    let code = loop_chain(n);
+    let hir = hir_for("loop", &code);
+    bencher.bench_local(|| TypeChecker::new().check(&hir));
+}

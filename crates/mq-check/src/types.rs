@@ -14,7 +14,7 @@ slotmap::new_key_type! {
 
 /// A literal value kept as a record field type, so a tag such as `ok: true` can tell the
 /// members of a union of records apart.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Lit {
     /// `true` or `false`
     Bool(bool),
@@ -33,7 +33,7 @@ impl Lit {
 }
 
 /// Represents a type in the mq type system
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Type {
     /// The type of one literal value. Only record fields built from a literal carry it, and it
     /// is widened to its base type wherever the value is read.
@@ -133,7 +133,8 @@ impl Type {
     }
 
     /// Creates a new union type from two or more types
-    /// Automatically normalizes the union (removes duplicates, flattens nested unions)
+    /// Automatically normalizes the union (removes duplicates, flattens nested unions, orders
+    /// members by kind and then structurally, so the result does not depend on the input order)
     pub fn union(types: Vec<Type>) -> Self {
         let mut normalized = Vec::with_capacity(types.len());
         for ty in types {
@@ -173,12 +174,12 @@ impl Type {
                     i += 1;
                 }
             }
-            normalized.sort_by_key(|t| t.discriminant());
+            normalized.sort_by(|a, b| a.discriminant().cmp(&b.discriminant()).then_with(|| a.cmp(b)));
         } else {
             // For larger unions, use a HashSet for O(n) deduplication
             let mut seen = rustc_hash::FxHashSet::default();
             normalized.retain(|t| seen.insert(t.clone()));
-            normalized.sort_by_key(|t| t.discriminant());
+            normalized.sort_by(|a, b| a.discriminant().cmp(&b.discriminant()).then_with(|| a.cmp(b)));
         }
 
         // If only one type remains, return it directly
@@ -280,7 +281,17 @@ impl Type {
         Some(Type::Record(fields, rest_a.clone()))
     }
 
-    /// Removes a type from a union by discriminant, returning the remaining type.
+    /// The runtime category of a type: a tuple is an array and a record is a dict, as the type
+    /// guards see them.
+    pub(crate) fn runtime_kind(&self) -> std::mem::Discriminant<Type> {
+        match self {
+            Type::Tuple(_) => std::mem::discriminant(&Type::Array(Box::new(Type::Never))),
+            Type::Record(..) => std::mem::discriminant(&Type::Dict(Box::new(Type::Never), Box::new(Type::Never))),
+            other => std::mem::discriminant(other),
+        }
+    }
+
+    /// Removes a type from a union by runtime category, returning the remaining type.
     ///
     /// If this is not a union, returns self unchanged.
     /// If only one type remains after subtraction, returns it directly (unwrapped).
@@ -298,7 +309,7 @@ impl Type {
                             let rest = set.difference(*excluded);
                             (!rest.is_empty()).then_some(Type::Node(rest))
                         }
-                        _ if std::mem::discriminant(t) == std::mem::discriminant(exclude) => None,
+                        _ if t.runtime_kind() == exclude.runtime_kind() => None,
                         _ => Some(t.clone()),
                     })
                     .collect();
@@ -356,6 +367,16 @@ impl Type {
             Type::Dynamic => 18,
             Type::Generator(_) => 19,
             Type::Lit(_) => 20,
+        }
+    }
+
+    /// Whether the type is a type variable, or a union with one as a member. The kind of such a
+    /// type is not known yet, unlike `[?]`, whose kind is known whatever the element becomes.
+    pub(crate) fn has_var_member(&self) -> bool {
+        match self {
+            Type::Var(_) => true,
+            Type::Union(members) => members.iter().any(Type::is_var),
+            _ => false,
         }
     }
 
@@ -1273,6 +1294,8 @@ mod tests {
     #[case(Type::union(vec![Type::Number, Type::String]), &Type::Number, Type::String)]
     #[case(Type::union(vec![Type::Number, Type::String, Type::Bool]), &Type::String, Type::union(vec![Type::Number, Type::Bool]))]
     #[case(Type::Number, &Type::Number, Type::Number)]
+    #[case(Type::union(vec![Type::None, Type::Tuple(vec![Type::Number, Type::String])]), &Type::array(Type::Never), Type::None)]
+    #[case(Type::union(vec![Type::None, Type::Record(Default::default(), Box::new(Type::RowEmpty))]), &Type::dict(Type::Never, Type::Never), Type::None)]
     fn test_type_subtract(#[case] ty: Type, #[case] exclude: &Type, #[case] expected: Type) {
         assert_eq!(ty.subtract(exclude), expected);
     }

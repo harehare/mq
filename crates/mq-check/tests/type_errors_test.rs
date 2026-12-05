@@ -803,8 +803,64 @@ fn test_unreachable_then_branch_reports_nothing(#[case] code: &str) {
 #[case::and_right_operand(r#"let u = if (true): 1 else: "a" | if (is_string(u) && len(u) > 0): upcase(u) else: 0"#)]
 #[case::or_right_operand(r#"let u = if (true): 1 else: "a" | if (is_string(u) || u > 0): 1 else: 0"#)]
 #[case::set_other_value_type(r#"let d = {"a": 1} | set(d, "c", "x") | keys(d)"#)]
+#[case::noop_pending_complement_keeps_an_independent_guard(
+    r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (is_dict(u) && !is_none(u)): keys(u) else: 0"#
+)]
+#[case::noop_pending_complement_keeps_a_guard_the_source_rules_out(
+    r#"let s = "A" | let m = downcase(s) | if (!is_none(m) && is_number(m)): m - 1 else: 0"#
+)]
+#[case::noop_pending_complement_keeps_a_guard_the_source_rules_out_reversed(
+    r#"let s = "A" | let m = downcase(s) | if (is_number(m) && !is_none(m)): m - 1 else: 0"#
+)]
+#[case::noop_pending_complement_keeps_an_independent_guard_reversed(
+    r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (!is_none(u) && is_dict(u)): keys(u) else: 0"#
+)]
+#[case::pending_complement_keeps_a_tuple_under_an_array_guard(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (!is_none(m) && is_array(m)): len(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later(
+    r#"let s = "A" | var m = 3 | if (!is_none(m) && is_number(m)): m - 1 else: 0 | m = downcase(s)"#
+)]
+#[case::pending_complement_of_a_variable_assigned_before(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_before_reversed(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | if (is_number(m) && !is_none(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_before_and_after(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0 | m = upcase(s)"#
+)]
+#[case::pending_complement_rules_out_a_tuple_under_opposing_array_guards(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (!is_array(m) && is_array(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_rules_out_a_tuple_under_opposing_array_guards_reversed(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (is_array(m) && !is_array(m)): keys(m) else: 0"#
+)]
+#[case::guard_narrowing_of_a_read_in_an_arm_exclusive_with_the_assignment(
+    r#"let flag = is_none(self) | var m = {"a": 1} | if (!is_dict(m)): 0 else: if (flag): m = "x" else: keys(m)"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_the_condition_before_an_elif(
+    r#"let s = "A" | var m = 3 | false | if (m = downcase(s)): 0 elif (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_captured_variable_that_changes_before_its_only_call(
+    r#"let s = "A" | var m = 3 | m = len(s) | def f(): if (!is_none(m) && is_number(m)): keys(m) else: 0; | m = downcase(s) | f()"#
+)]
+#[case::pending_complement_of_a_captured_variable_assigned_before_its_only_call(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | def f(): if (!is_none(m) && is_number(m)): keys(m) else: 0; | f()"#
+)]
 fn test_narrowing_and_set_report_nothing_for_valid_programs(#[case] code: &str) {
     let result = check_types_with_builtins(code);
+    assert!(result.is_empty(), "valid program must not report: {:?}", result);
+}
+
+/// Unrelated bindings shift symbol ids, and with them the order deferred calls are resolved in.
+#[rstest]
+fn test_pending_complement_does_not_depend_on_symbol_ids(#[values(0, 1, 2, 3)] padding: usize) {
+    let pad: String = (0..padding).map(|i| format!("let p{i} = {i} | ")).collect();
+    let code = format!(
+        r#"{pad}let s = "A" | var m = 3 | m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+    );
+    let result = check_types_with_builtins(&code);
     assert!(result.is_empty(), "valid program must not report: {:?}", result);
 }
 
@@ -865,6 +921,8 @@ fn test_parenthesized_call_of_a_variable_is_not_a_slice() {
 #[case::node_regex(r##"regex_match(first(to_markdown("# h")), "h")""##)]
 #[case::none_starts_with(r#"starts_with(None, "a")"#)]
 #[case::none_index(r#"index(None, "a")"#)]
+#[case::none_index_of_empty_array("let needle = [] | index(None, needle)")]
+#[case::none_rindex_of_empty_array("let needle = [] | rindex(None, needle)")]
 #[case::token_count_none("token_count(None)")]
 #[case::to_text_any("to_text(2)")]
 #[case::to_markdown_string_array(r##"to_markdown_string(to_markdown("# h"))""##)]
@@ -948,7 +1006,130 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::non_string_prefix(r#"starts_with(["a"], 1)"#)]
 #[case::non_string_suffix(r#"ends_with(["a"], 1)"#)]
 #[case::shift_right_array_number(r#"shift_right(["a"], 1)"#)]
+#[case::noop_pending_complement_restores_the_source(
+    r#"let u = if (true): 3 else: get({"b": "x"}, "b") | let w = u + 1 | if (!is_none(u)): keys(u) else: 0"#
+)]
 #[case::branch_of_a_variable_assigned_later(r#"var x = "a" | if (is_string(x)): x - 1 else: 0 | x = 2"#)]
+#[case::pending_complement_keeps_a_tuple_under_an_array_guard(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (!is_none(m) && is_array(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_keeps_a_tuple_under_an_array_guard_reversed(
+    r#"let xs = [[1, "a"]] | let m = first(xs) | if (is_array(m) && !is_none(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later(
+    r#"let s = "A" | var m = 3 | if (!is_none(m) && is_number(m)): keys(m) else: 0 | m = downcase(s)"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later_reversed(
+    r#"let s = "A" | var m = 3 | if (is_number(m) && !is_none(m)): keys(m) else: 0 | m = downcase(s)"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_a_branch_before(
+    r#"let s = "A" | var m = 3 | if (true): m = downcase(s) else: 0 | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_later_in_a_loop(
+    r#"let s = "A" | var m = downcase(s) | var i = 0 | while (i < 2): do i += 1 | let r = if (!is_none(m) && is_number(m)): keys(m) else: 0 | m = 3 | r end"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_the_then_arm_before_an_elif(
+    r#"let s = "A" | var m = 3 | if (false): m = downcase(s) elif (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_reassigned_in_the_branch(
+    r#"let ds = [{"a": 1}] | let s = "A" | var m = 0 | m = first(ds) | if (!is_none(m)): do m = downcase(s) | keys(m) end else: 0"#
+)]
+#[case::pending_complement_of_a_captured_variable_assigned_before_the_call(
+    r#"let s = "A" | var m = 3 | m = len(s) | def f(): if (!is_none(m) && is_string(m)): keys(m) else: 0; | m = downcase(s) | f()"#
+)]
+#[case::pending_complement_of_a_variable_reassigned_later_in_a_loop_in_the_branch(
+    r#"let ds = [{"a": 1}] | let s = "A" | var m = 0 | m = first(ds) | if (!is_none(m)): do var i = 0 | while (i < 2): do i += 1 | let k = keys(m) | m = downcase(s) | k end end else: 0"#
+)]
+#[case::read_in_an_arm_exclusive_with_the_assignment_keeps_the_variable_type_in_a_loop(
+    r#"var m = {"a": 1} | if (!is_dict(m)): 0 else: do var i = 0 | while (i < 2): do i += 1 | if (i == 1): m = "x" else: keys(m) end end"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_a_short_circuit_condition_before_an_elif(
+    r#"let s = "A" | var m = downcase(s) | if (false && (m = 3)): 0 elif (!is_none(m) && is_string(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_captured_variable_of_a_function_called_twice(
+    r#"let s = "A" | var m = 3 | m = len(s) | def f(): if (!is_none(m) && is_number(m)): m - 1 else: 0; | f() | m = downcase(s) | def g(): if (!is_none(m) && is_string(m)): keys(m) else: 0; | g() | g()"#
+)]
+#[case::pending_complement_of_a_captured_variable_assigned_in_the_function_after_the_guard(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | def f(): do let r = if (!is_none(m) && is_string(m)): keys(m) else: 0 | m = 3 | r end; | f()"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_an_arm_skipped_by_a_self_condition(
+    r#"let s = "A" | var m = downcase(s) | false | if (self): m = len(s) elif (!is_none(m) && is_string(m)): keys(m) else: 0"#
+)]
+#[case::pending_complement_of_a_variable_assigned_in_an_arm_skipped_by_a_nodes_condition(
+    r#"let s = "A" | var m = downcase(s) | false | if (nodes): m = len(s) elif (!is_none(m) && is_string(m)): keys(m) else: 0"#
+)]
+#[case::outer_narrowing_of_a_variable_reassigned_in_a_let_condition(
+    r#"var m = {"a": 1} | true | if (is_dict(m)): if (let ignored = (m = "x")): keys(m) else: 0"#
+)]
+#[case::outer_narrowing_of_a_variable_reassigned_in_a_var_condition(
+    r#"var m = {"a": 1} | true | if (is_dict(m)): if (var ignored = (m = "x")): keys(m) else: 0"#
+)]
+#[case::outer_narrowing_in_the_else_arm_of_an_env_condition_with_a_let_then_arm(
+    r#"var m = {"a": 1} | if (!is_dict(m)): 0 else: if ($FLAG): let ignored = (m = "x") else: upcase(m)"#
+)]
+#[case::outer_narrowing_in_the_else_arm_of_an_env_condition_with_a_var_then_arm(
+    r#"var m = {"a": 1} | if (!is_dict(m)): 0 else: if ($FLAG): var ignored = (m = "x") else: upcase(m)"#
+)]
+#[case::guard_after_a_while_loop_with_an_env_condition_that_assigns_in_its_body(
+    r#"let s = "A" | var m = 3 | let _ = while ($FLAG): m = downcase(s); | if (!is_none(m) && is_number(m)): keys(m) else: 0"#
+)]
+#[case::loop_condition_narrowing_after_an_assignment_in_an_earlier_while_step(
+    r#"let s = "A" | var m = 3 | while (!is_none(m) && is_number(m)): m = downcase(s) | keys(m);"#
+)]
+#[case::loop_condition_narrowing_after_an_assignment_in_an_earlier_until_step(
+    r#"let s = "A" | var m = 3 | until (is_none(m) || !is_number(m)): m = downcase(s) | keys(m);"#
+)]
+#[case::assignment_between_an_inner_until_and_a_read_in_a_while_body(
+    r#"let s = "A" | var m = 3 | while (true): until (is_number(m)): m = 3; | m = downcase(s) | let r = m - 1 | break: r;"#
+)]
+#[case::assignment_between_an_inner_while_and_a_read_in_a_while_body(
+    r#"let s = "A" | var m = 3 | while (true): while (!is_number(m)): m = 3; | m = downcase(s) | let r = m - 1 | break: r;"#
+)]
+#[case::assignment_between_a_top_level_until_and_a_read(
+    r#"let s = "A" | var m = 3 | until (is_number(m)): m = 3; | m = downcase(s) | m - 1"#
+)]
+#[case::assignment_in_the_read_step_after_a_top_level_until(
+    r#"let s = "A" | var m = 3 | until (is_number(m)): m = 3; | let r = do m = downcase(s) | m - 1 end | r"#
+)]
+#[case::top_level_until_exit_narrows_to_a_string(
+    r#"let s = "A" | var m = downcase(s) | m = 3 | until (is_string(m)): m = downcase(s); | m - 1"#
+)]
+#[case::top_level_while_exit_narrows_to_a_string(
+    r#"let s = "A" | var m = downcase(s) | m = 3 | while (!is_string(m)): m = downcase(s); | m - 1"#
+)]
+#[case::inner_until_exit_narrows_to_a_string_after_an_earlier_write(
+    r#"let s = "A" | var m = 3 | while (true): m = 3 | until (is_string(m)): m = downcase(s); | let r = m - 1 | m = 3 | break: r;"#
+)]
+#[case::read_after_calling_a_later_closure_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let reset = fn(): m = downcase(s); | reset() | m - 1"#
+)]
+#[case::read_after_a_later_def_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = reset() | m - 1 | def reset(): m = downcase(s);"#
+)]
+#[case::read_after_a_closure_stored_on_an_earlier_turn(
+    r#"let s = "A" | var m = 3 | var g = fn(): 0; | var i = 0 | while (i < 2): until (is_number(m)): m = 3; | g() | let r = m - 1 | g = fn(): m = downcase(s); | i += 1;"#
+)]
+#[case::read_after_a_closure_stored_through_a_binding_on_an_earlier_turn(
+    r#"let s = "A" | var m = 3 | var g = fn(): 0; | var i = 0 | while (i < 2): until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | i += 1;"#
+)]
+#[case::read_after_a_closure_stored_on_an_earlier_turn_of_the_declaring_loop(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | i += 1;"#
+)]
+#[case::read_after_a_closure_stored_through_an_alias_into_an_outer_binding(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | var h = fn(): 0; | h = reset | g = h | i += 1;"#
+)]
+#[case::read_after_a_closure_reached_through_a_call_in_an_escaping_wrapper(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | let relay = fn(): h(); | g = relay | i += 1;"#
+)]
+#[case::read_after_a_closure_stored_through_an_alias_that_holds_another_writer(
+    r#"let s = "A" | var n = 0 | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): n = 1 | 0; | h = reset | g = h | i += 1;"#
+)]
+#[case::read_after_a_wrapper_stored_as_a_block_result(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | g = do let relay = fn(): h(); | relay end | i += 1;"#
+)]
+#[case::read_after_a_wrapper_stored_as_a_block_result_before_a_binding(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | g = do fn(): h(); | let unused = fn(): 0; end | i += 1;"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),
@@ -984,6 +1165,102 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 #[case::body_that_catches_the_failure(r#"def f(x): try: abs(x) catch: 0; | f("a")"#)]
 #[case::parameter_that_is_assigned(r#"def f(x): var y = x | y = 1 | abs(y); | f("a")"#)]
 #[case::pipe_into_a_call_that_takes_it(r#"def f(x): x | upcase(); | "a" | f()"#)]
+#[case::guard_after_an_assignment_in_a_while_body_with_an_env_condition(
+    r#"let s = "A" | var m = 3 | while ($FLAG): m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0;"#
+)]
+#[case::guard_after_an_assignment_in_an_until_body_with_an_env_condition(
+    r#"let s = "A" | var m = 3 | until ($FLAG): m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0;"#
+)]
+#[case::guard_after_an_assignment_in_a_while_body_reads_the_assigned_value(
+    r#"let s = "A" | var m = 3 | while (!is_none(m) && is_number(m)): m = downcase(s) | if (!is_none(m) && is_number(m)): keys(m) else: 0;"#
+)]
+#[case::loop_condition_narrowing_before_an_assignment_in_a_later_while_step(
+    r#"let s = "A" | var m = 3 | while (!is_none(m) && is_number(m)): let k = m - 1 | m = downcase(s) | k;"#
+)]
+#[case::inner_until_exit_narrowing_after_a_write_before_the_inner_loop(
+    r#"let s = "A" | var m = 3 | while (true): m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::inner_until_exit_narrowing_after_a_write_in_its_body(
+    r#"let s = "A" | var m = 3 | while (true): until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::inner_while_exit_narrowing_after_a_write_before_the_inner_loop(
+    r#"let s = "A" | var m = 3 | while (true): m = downcase(s) | while (!is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::inner_until_exit_narrowing_in_an_outer_until_body(
+    r#"let s = "A" | var m = 3 | var i = 0 | until (i > 2): m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | i = i + r;"#
+)]
+#[case::inner_until_exit_narrowing_under_an_outer_loop_guard(
+    r#"let s = "A" | var m = 3 | while (!is_none(m)): m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | break: r;"#
+)]
+#[case::top_level_until_exit_narrowing_with_a_later_write(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::top_level_until_exit_narrowing_after_a_write_before_the_loop(
+    r#"let s = "A" | var m = 3 | m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::top_level_while_exit_narrowing_with_a_later_write(
+    r#"let s = "A" | var m = downcase(s) | while (!is_number(m)): m = 3; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::top_level_until_exit_narrowing_after_an_unrelated_write(
+    r#"let s = "A" | var m = downcase(s) | var n = 0 | until (is_number(m)): m = 3; | n = 1 | let r = m - 1 | m = downcase(s) | r + n"#
+)]
+#[case::top_level_until_exit_narrowing_skips_a_later_function(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | def f(): upcase(m); | m = "x" | f()"#
+)]
+#[case::inner_until_exit_narrowing_skips_a_later_function(
+    r#"let s = "A" | var m = downcase(s) | while (true): until (is_number(m)): m = 3; | def f(): upcase(m); | m = "x" | break: f();"#
+)]
+#[case::top_level_until_left_by_break_has_no_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): break; | upcase(m)"#
+)]
+#[case::inner_until_left_by_break_has_no_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | while (true): until (is_number(m)): break; | break: upcase(m);"#
+)]
+#[case::break_of_a_loop_in_the_body_keeps_the_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3 | loop: break;; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::second_top_level_until_exit_narrowing(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | m = downcase(s) | until (is_number(m)): m = 4; | let r = m - 1 | m = downcase(s) | r"#
+)]
+#[case::later_loop_read_after_a_write_on_an_earlier_turn(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | var i = 0 | while (i < 2): i += 1 | if (i == 2): upcase(m) else: "" | m = downcase(s);"#
+)]
+#[case::read_after_calling_a_closure_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | let reset = fn(): m = downcase(s); | until (is_number(m)): m = 3; | reset() | let r = upcase(m) | m = downcase(s) | r"#
+)]
+#[case::break_in_an_inner_while_condition_leaves_the_outer_until(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): while (if (true): break else: false): 0;; | upcase(m)"#
+)]
+#[case::break_in_an_inner_foreach_iterable_leaves_the_outer_until(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): foreach (x, if (true): break else: [1]): x;; | upcase(m)"#
+)]
+#[case::read_before_creating_a_closure_that_writes_the_variable(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | reset() | r"#
+)]
+#[case::read_before_creating_a_closure_that_is_called_through_a_later_alias(
+    r#"let s = "A" | var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | let alias = reset | alias() | r"#
+)]
+#[case::read_in_a_loop_body_before_a_closure_aliased_in_a_loop_owning_the_variable(
+    r#"let s = "A" | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | let alias = reset | alias() | i += r;"#
+)]
+#[case::read_in_a_loop_before_creating_a_bound_closure_that_is_only_called(
+    r#"let s = "A" | var m = 3 | var i = 0 | while (i < 2): until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | reset() | i += r;"#
+)]
+#[case::read_after_a_closure_stored_on_an_earlier_call_of_the_declaring_function(
+    r#"let s = "A" | var g = fn(): 0; | def f(): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | r; | f() | f()"#
+)]
+#[case::read_after_a_closure_stored_into_a_binding_declared_each_turn(
+    r#"let s = "A" | var i = 0 | while (i < 2): var g = fn(): 0; | var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | i += r;"#
+)]
+#[case::read_before_a_closure_reached_through_a_wrapper_called_only_in_its_turn(
+    r#"let s = "A" | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | let relay = fn(): h(); | relay() | i += r;"#
+)]
+#[case::read_before_a_wrapper_called_in_a_block_whose_number_is_stored(
+    r#"let s = "A" | var result = 0 | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): 0; | h = reset | result = do let relay = fn(): h(); | relay() | 0 end | i += r;"#
+)]
+#[case::read_before_an_alias_copied_out_ahead_of_its_reassignment(
+    r#"let s = "A" | var n = 0 | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s) | 0; | var h = fn(): n = 1 | 0; | g = h | h = reset | i += r;"#
+)]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);
     assert!(
