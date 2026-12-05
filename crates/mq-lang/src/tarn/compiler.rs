@@ -166,6 +166,7 @@ struct Compiler<R: ModuleResolver> {
     /// `try` body inherits this from its enclosing scope; a default-parameter expression does
     /// not (see the two call sites that toggle it). Gates `yield`.
     in_fn_body: bool,
+    step_position: bool,
     /// Engine evaluation resolves unknown names at runtime. This preserves lazy control-flow
     /// and function-body semantics for names that are never read.
     defer_undefined_identifiers: bool,
@@ -1302,6 +1303,7 @@ fn compile_program_impl<R: ModuleResolver>(
         try_depth: 0,
         path_chain_count: 0,
         in_fn_body: false,
+        step_position: false,
         defer_undefined_identifiers: options.defer_undefined_identifiers,
         patterns: PatternState::default(),
         module_barriers: Vec::new(),
@@ -1514,6 +1516,7 @@ impl<R: ModuleResolver> Compiler<R> {
                     if let Expr::Let(pattern, _) | Expr::Var(pattern, _) = &node.expr {
                         self.take_pending_pattern_override(pattern);
                     }
+                    self.step_position = true;
                     self.compile_expr(node)?;
                     if Self::is_auto_call_candidate(node) {
                         self.emit(OpCode::MaybeAutoCall);
@@ -1641,6 +1644,7 @@ impl<R: ModuleResolver> Compiler<R> {
                 self.compile_let_or_var_binding(pattern, value, matches!(&node.expr, Expr::Var(..)))?;
                 continue;
             }
+            self.step_position = true;
             self.compile_expr(node)?;
             if Self::is_auto_call_candidate(node) {
                 self.emit(OpCode::MaybeAutoCall);
@@ -1652,6 +1656,17 @@ impl<R: ModuleResolver> Compiler<R> {
             self.emit(OpCode::MaybeAutoCall);
         }
         Ok(())
+    }
+
+    fn writes_self(node: &Node) -> bool {
+        match &node.expr {
+            Expr::While(..) | Expr::Until(..) | Expr::Loop(_) => true,
+            Expr::Block(body) | Expr::Foreach(_, _, body) => body.split_last().is_some_and(|(_, init)| {
+                init.iter()
+                    .any(|step| !matches!(step.expr, Expr::Let(..) | Expr::Var(..) | Expr::Def(..)))
+            }),
+            _ => false,
+        }
     }
 
     fn is_auto_call_candidate(node: &Node) -> bool {
@@ -2941,6 +2956,16 @@ impl<R: ModuleResolver> Compiler<R> {
 
     #[inline(never)]
     fn compile_expr(&mut self, node: &Shared<Node>) -> CompileResult<()> {
+        if !std::mem::take(&mut self.step_position) && Self::writes_self(node) {
+            let saved = self.scope_mut().declare_synthetic();
+            self.emit(OpCode::GetLocal(SELF_SLOT));
+            self.emit(OpCode::SetLocal(saved));
+            self.step_position = true;
+            self.compile_expr(node)?;
+            self.emit(OpCode::GetLocal(saved));
+            self.emit(OpCode::SetLocal(SELF_SLOT));
+            return Ok(());
+        }
         self.begin_node(node);
         match &node.expr {
             Expr::Literal(lit) => {

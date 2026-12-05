@@ -1974,6 +1974,27 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Number(42.into())].into()))]
+#[case::nested_block_in_binding_keeps_self("let u = do 0 | 2 end | add(u, self)",
+      vec![RuntimeValue::Number(1.into())],
+      Ok(vec![RuntimeValue::Number(3.into())].into()))]
+#[case::nested_block_in_argument_keeps_self("add(do 0 | 2 end, self)",
+      vec![RuntimeValue::Number(1.into())],
+      Ok(vec![RuntimeValue::Number(3.into())].into()))]
+#[case::nested_block_in_condition_keeps_self("if (do 0 | true end): self else: -1",
+      vec![RuntimeValue::Number(1.into())],
+      Ok(vec![RuntimeValue::Number(1.into())].into()))]
+#[case::while_in_binding_keeps_self("var i = 0 | let u = while (i < 2): i += 1 | 5; | add(u, self)",
+      vec![RuntimeValue::Number(1.into())],
+      Ok(vec![RuntimeValue::Number(6.into())].into()))]
+#[case::foreach_in_binding_keeps_self("let u = foreach (x, [7, 8]): x | 9; | add(len(u), self)",
+      vec![RuntimeValue::Number(1.into())],
+      Ok(vec![RuntimeValue::Number(3.into())].into()))]
+#[case::loop_in_binding_keeps_self("let u = loop: 5 | break: 4; | add(u, self)",
+      vec![RuntimeValue::Number(1.into())],
+      Ok(vec![RuntimeValue::Number(5.into())].into()))]
+#[case::while_step_sets_self("var i = 0 | while (i < 2): i += 1 | 5; | self",
+      vec![RuntimeValue::Number(1.into())],
+      Ok(vec![RuntimeValue::Number(5.into())].into()))]
 #[case::if_no_end("
     def test_fn(x):
       if (eq(x, 1)):
