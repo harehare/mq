@@ -1536,22 +1536,31 @@ fn register_datetime(ctx: &mut InferenceContext) {
     register_binary(ctx, "date_relative", Type::Number, Type::String, Type::Number);
 }
 
-/// I/O and control flow functions: print, stderr, error, halt, input
+/// I/O and control flow functions: print, stderr, error, halt, input, is_tty, prompt
 fn register_io(ctx: &mut InferenceContext) {
-    // print/stderr: a -> a (side effect), also (a, b) -> a for format strings
-    let a = ctx.fresh_var();
-    register_unary(ctx, "print", Type::Var(a), Type::Var(a));
-    let a = ctx.fresh_var();
-    register_unary(ctx, "stderr", Type::Var(a), Type::Var(a));
-    // stderr with 2 args (e.g., format string with interpolation)
-    let (a, b) = (ctx.fresh_var(), ctx.fresh_var());
-    register_binary(ctx, "stderr", Type::Var(a), Type::Var(b), Type::Var(a));
+    // print/stderr: a -> a (side effect), (a, end: string) -> a without the trailing newline
+    for name in ["print", "stderr"] {
+        let a = ctx.fresh_var();
+        register_unary(ctx, name, Type::Var(a), Type::Var(a));
+        let a = ctx.fresh_var();
+        register_binary(ctx, name, Type::Var(a), Type::String, Type::Var(a));
+    }
 
     // error/halt never return, so their result is the bottom type, which any branch absorbs
     let a = ctx.fresh_var();
     register_unary(ctx, "error", Type::Var(a), Type::Never);
     register_unary(ctx, "halt", Type::Number, Type::Never);
     register_nullary(ctx, "input", Type::String);
+    register_unary(ctx, "is_tty", Type::String, Type::Bool);
+    register_unary(ctx, "prompt", Type::String, Type::String);
+    let a = ctx.fresh_var();
+    register_binary(
+        ctx,
+        "prompt",
+        Type::String,
+        Type::Var(a),
+        Type::union(vec![Type::String, Type::Var(a)]),
+    );
     register_nullary(ctx, "env", Type::dict(Type::String, Type::String));
     register_unary(ctx, "env", Type::String, Type::String);
 }
