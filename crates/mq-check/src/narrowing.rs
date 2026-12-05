@@ -934,6 +934,7 @@ impl Writes {
             stored: FxHashMap::default(),
         };
         let mut bound: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
+        let block_results = block_results(hir);
         let assignments = assignments_by_def(hir);
         let targets: FxHashMap<SymbolId, SymbolId> = assignments
             .iter()
@@ -950,7 +951,9 @@ impl Writes {
                     .map(|(id, _)| id)
                 {
                     writes.closures.entry(def_id).or_default().push(closure);
-                    for (id, sym) in walk_ancestors(hir, closure).take_while(|(id, _)| !def_ancestors.contains(id)) {
+                    for (id, sym) in
+                        value_ancestors(hir, &block_results, closure).take_while(|(id, _)| !def_ancestors.contains(id))
+                    {
                         match sym.kind {
                             SymbolKind::Variable => bound.entry(id).or_default().push(closure),
                             SymbolKind::DestructuringBinding => {
@@ -974,46 +977,51 @@ impl Writes {
             }
         }
         if !bound.is_empty() {
-            let mut reads: FxHashMap<SymbolId, Vec<Option<SymbolId>>> = FxHashMap::default();
+            let mut reads: FxHashMap<SymbolId, Vec<(SymbolId, Option<SymbolId>)>> = FxHashMap::default();
             let mut calls: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
             for (id, sym) in hir.symbols() {
                 let Some(def) = hir.resolve_reference_symbol(id) else {
                     continue;
                 };
                 match sym.kind {
-                    SymbolKind::Ref => reads.entry(def).or_default().push(sym.parent),
+                    SymbolKind::Ref => reads.entry(def).or_default().push((id, sym.parent)),
                     SymbolKind::Call => calls.entry(def).or_default().push(id),
                     _ => {}
                 }
             }
             // Pairs, not bindings: an alias may hold several closures, each reaching its own stores.
-            let mut pending: Vec<(SymbolId, SymbolId)> = bound
+            // Each pair keeps the assignment that put the closure in the binding, if any.
+            type Pair = (SymbolId, SymbolId, Option<SymbolId>);
+            let mut pending: Vec<Pair> = bound
                 .into_iter()
-                .flat_map(|(binding, closures)| closures.into_iter().map(move |closure| (binding, closure)))
+                .flat_map(|(binding, closures)| closures.into_iter().map(move |closure| (binding, closure, None)))
                 .collect();
-            let mut seen: FxHashSet<(SymbolId, SymbolId)> = pending.iter().copied().collect();
-            let mut push = |pending: &mut Vec<(SymbolId, SymbolId)>, pair: (SymbolId, SymbolId)| {
+            let mut seen: FxHashSet<Pair> = pending.iter().copied().collect();
+            let mut push = |pending: &mut Vec<Pair>, pair: Pair| {
                 if seen.insert(pair) {
                     pending.push(pair);
                 }
             };
-            while let Some((binding, closure)) = pending.pop() {
-                for &parent in reads.get(&binding).into_iter().flatten() {
+            while let Some((binding, closure, assigned_at)) = pending.pop() {
+                for &(read, parent) in reads.get(&binding).into_iter().flatten() {
+                    if assigned_at.is_some_and(|assign| runs_before(hir, binding, read, assign)) {
+                        continue;
+                    }
                     writes.escaping.insert(closure);
                     let alias = match parent.and_then(|id| hir.symbol(id)).map(|sym| &sym.kind) {
-                        Some(SymbolKind::Variable) => parent,
+                        Some(SymbolKind::Variable) => parent.map(|alias| (alias, None)),
                         Some(SymbolKind::Assign) => {
                             let target = parent.and_then(|id| targets.get(&id).copied());
                             writes.stored.entry(closure).or_default().push(target);
-                            target
+                            target.map(|target| (target, parent))
                         }
                         _ => {
                             writes.stored.entry(closure).or_default().push(None);
                             None
                         }
                     };
-                    if let Some(alias) = alias {
-                        push(&mut pending, (alias, closure));
+                    if let Some((alias, assigned_at)) = alias {
+                        push(&mut pending, (alias, closure, assigned_at));
                     }
                 }
                 // A function that calls the binding reaches the closure while the function lives,
@@ -1028,18 +1036,19 @@ impl Writes {
                         continue;
                     };
                     if wrapper_sym.value.is_some() {
-                        push(&mut pending, (wrapper, closure));
+                        push(&mut pending, (wrapper, closure, None));
                     }
-                    for (id, sym) in walk_ancestors(hir, wrapper).take_while(|(id, _)| !binding_ancestors.contains(id))
+                    for (id, sym) in value_ancestors(hir, &block_results, wrapper)
+                        .take_while(|(id, _)| !binding_ancestors.contains(id))
                     {
                         match sym.kind {
-                            SymbolKind::Variable => push(&mut pending, (id, closure)),
+                            SymbolKind::Variable => push(&mut pending, (id, closure, None)),
                             SymbolKind::Assign => {
                                 let target = targets.get(&id).copied();
                                 writes.escaping.insert(closure);
                                 writes.stored.entry(closure).or_default().push(target);
                                 if let Some(target) = target {
-                                    push(&mut pending, (target, closure));
+                                    push(&mut pending, (target, closure, Some(id)));
                                 }
                             }
                             SymbolKind::DestructuringBinding => {
@@ -1149,6 +1158,63 @@ impl Writes {
 }
 
 /// The assignments `x = ...` and `x += ...` to each variable, in source order.
+/// The insertion order of the step that gives each block its value: its last non-keyword child.
+fn block_results(hir: &Hir) -> FxHashMap<SymbolId, u32> {
+    let mut results: FxHashMap<SymbolId, u32> = FxHashMap::default();
+    for (id, sym) in hir.symbols() {
+        if sym.kind == SymbolKind::Keyword {
+            continue;
+        }
+        if let Some(parent) = sym
+            .parent
+            .filter(|&p| hir.symbol(p).is_some_and(|p| p.kind == SymbolKind::Block))
+        {
+            let order = hir.symbol_insertion_order(id);
+            results
+                .entry(parent)
+                .and_modify(|o| *o = (*o).max(order))
+                .or_insert(order);
+        }
+    }
+    results
+}
+
+/// The ancestors of `start` that its value can flow into. A `let`/`var` evaluates to its input,
+/// so the walk ends at the binding, and a block passes on only its last step's value.
+fn value_ancestors<'a>(
+    hir: &'a Hir,
+    block_results: &'a FxHashMap<SymbolId, u32>,
+    start: SymbolId,
+) -> impl Iterator<Item = (SymbolId, &'a mq_hir::Symbol)> + 'a {
+    let mut child = Some(start);
+    walk_ancestors(hir, start).map_while(move |(id, sym)| {
+        let from = child?;
+        if sym.kind == SymbolKind::Block && block_results.get(&id) != Some(&hir.symbol_insertion_order(from)) {
+            return None;
+        }
+        child = (sym.kind != SymbolKind::Variable).then_some(id);
+        Some((id, sym))
+    })
+}
+
+/// Whether `read` of `binding` always runs before `assign` writes it: both sit, outside any
+/// function, in steps of the pipe chain that declares `binding`, the read's step first. Each run
+/// of that chain declares the binding afresh, so the read cannot see the value `assign` stores.
+fn runs_before(hir: &Hir, binding: SymbolId, read: SymbolId, assign: SymbolId) -> bool {
+    let Some(decl) = hir.symbol(binding).filter(|sym| sym.kind == SymbolKind::Variable) else {
+        return false;
+    };
+    let step = |id: SymbolId| {
+        std::iter::once(id)
+            .filter_map(|id| hir.symbol(id).map(|sym| (id, sym)))
+            .chain(walk_ancestors(hir, id))
+            .take_while(|(_, sym)| !matches!(sym.kind, SymbolKind::Function(_)))
+            .find(|(_, sym)| sym.parent == decl.parent && sym.source.source_id == decl.source.source_id)
+            .map(|(id, _)| hir.symbol_insertion_order(id))
+    };
+    matches!((step(read), step(assign)), (Some(r), Some(a)) if r < a)
+}
+
 fn assignments_by_def(hir: &Hir) -> FxHashMap<SymbolId, Vec<SymbolId>> {
     let mut assignments: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
     let mut seen_parents: FxHashSet<SymbolId> = FxHashSet::default();
