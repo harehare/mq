@@ -37,6 +37,7 @@ mod module_search;
 #[cfg(feature = "http-import")]
 mod module_update;
 mod mqc;
+mod section;
 mod text_input;
 
 /// A file's query prefix and, for a `.mqc` program, its input format.
@@ -50,6 +51,8 @@ struct ProgramCache {
     separator: Option<mq_lang::CompiledProgram>,
     /// Whether a file's `__FILE__` globals are installed and need resetting for stdin.
     file_vars_set: bool,
+    /// The `--section` query, prepared on first use.
+    section: Option<section::Filter>,
 }
 
 /// Default limit on the decompressed size of a `.gz` input (1 GiB).
@@ -712,6 +715,13 @@ struct InputArgs {
     /// Enable streaming mode for processing large files line by line
     #[arg(long, default_value_t = false)]
     stream: bool,
+
+    /// Runs the query only on the sections whose heading contains TITLE, subsections included,
+    /// like `section::section(self, TITLE, true)`. Prefix `#`s (e.g. "## Install") to match one
+    /// level. With -U it must match exactly one section, and the rest of the document is
+    /// written unchanged
+    #[arg(long, value_name = "TITLE", conflicts_with = "stream")]
+    section: Option<String>,
 
     /// Merge all input files into one input and run the query once (like yq's `eval-all`),
     /// instead of once per file
@@ -1791,6 +1801,20 @@ impl Cli {
         );
         let _ = writeln!(out, "  (unmatched content is reformatted too)");
 
+        let _ = writeln!(out, "\n{}", "Limiting to a section (--section):".bold().cyan());
+        let _ = writeln!(
+            out,
+            "  mq --section Install . README.md                 # the Install section, subsections included"
+        );
+        let _ = writeln!(
+            out,
+            "  mq --section \"## Install\" '.code' README.md      # only h2 headings containing Install"
+        );
+        let _ = writeln!(
+            out,
+            "  mq -U --section Install '.h2 | update(\"Setup\")' README.md  # edit only that section"
+        );
+
         let _ = writeln!(out, "\n{}", "Filtering with context (-F grep):".bold().cyan());
         let _ = writeln!(
             out,
@@ -1937,6 +1961,14 @@ impl Cli {
             mq -U --diff '.h1 | update(\"New title\")' file.md  # preview the change as a unified diff\n\
             mq -U -i --backup=.bak '.h1 | update(\"New title\")' docs/*.md  # rewrite each file atomically, keeping a .bak copy\n```\n\n\
             Unmatched content is reformatted too."
+        );
+
+        let _ = writeln!(out, "\n## Limiting to a section (--section)\n");
+        let _ = writeln!(
+            out,
+            "```sh\nmq --section Install . README.md                 # the Install section, subsections included\n\
+            mq --section \"## Install\" '.code' README.md      # only h2 headings containing Install\n\
+            mq -U --section Install '.h2 | update(\"Setup\")' README.md  # edit only that section\n```"
         );
 
         let _ = writeln!(out, "\n## Filtering with context (-F grep)\n");
@@ -2239,6 +2271,15 @@ impl Cli {
             return Err(miette!("The output format is not supported for the update option"));
         }
 
+        if self.input.section.is_some()
+            && !matches!(
+                self.explicit_input_format(),
+                Some(InputFormat::Markdown | InputFormat::Mdx) | None
+            )
+        {
+            return Err(miette!("--section only applies to -I markdown or -I mdx"));
+        }
+
         if self.output.diff.is_some() && matches!(self.resolved_output_format(), OutputFormat::Grep) {
             return Err(miette!("--diff is not supported with -F grep"));
         }
@@ -2288,8 +2329,9 @@ impl Cli {
                 }
                 let contents = self.read_files_content(&files)?;
                 let mut combined = Vec::new();
+                let mut section = None;
                 for (file, content) in &contents {
-                    combined.extend(self.resolve_input(file, content)?);
+                    combined.extend(self.scoped_input(&mut section, file, content)?);
                 }
                 combined
             }
@@ -2665,6 +2707,57 @@ impl Cli {
         engine.define_string_values(&[("__FILE__", &path), ("__FILE_NAME__", &name), ("__FILE_STEM__", &stem)]);
     }
 
+    /// The input of `file`, limited to the `--section` sections when one is given.
+    fn scoped_input(
+        &self,
+        section: &mut Option<section::Filter>,
+        file: &Option<PathBuf>,
+        content: &ContentData,
+    ) -> miette::Result<Vec<mq_lang::RuntimeValue>> {
+        let input = self.resolve_input(file, content)?;
+        let mask = self.section_mask(section, &input, file)?;
+        Ok(section::apply_mask(input, mask.as_deref()))
+    }
+
+    /// `--section` reads Markdown headings, so it rejects an input read in another format,
+    /// whether that format comes from `-I` or from the file's extension.
+    fn check_section_input(&self, file: &Option<PathBuf>) -> miette::Result<()> {
+        if self.input.section.is_none() {
+            return Ok(());
+        }
+
+        match self.resolved_input_format(file, false) {
+            InputFormat::Markdown | InputFormat::Mdx => Ok(()),
+            _ => Err(miette!(
+                help = "pass -I markdown to read it as Markdown",
+                "--section only applies to Markdown or MDX input, but {} is read in another format",
+                file.as_ref()
+                    .map_or_else(|| "stdin".to_string(), |path| path.display().to_string())
+            )),
+        }
+    }
+
+    /// The `--section` mask of `input`, if the flag is given.
+    fn section_mask(
+        &self,
+        section: &mut Option<section::Filter>,
+        input: &[mq_lang::RuntimeValue],
+        file: &Option<PathBuf>,
+    ) -> miette::Result<Option<Vec<bool>>> {
+        let Some(spec) = self.input.section.as_deref() else {
+            return Ok(None);
+        };
+        self.check_section_input(file)?;
+        let mut filter = match section.take() {
+            Some(filter) => filter,
+            None => section::Filter::new(spec)?,
+        };
+        let mask = filter.mask(spec, input, file, self.output.update);
+
+        *section = Some(filter);
+        mask.map(Some)
+    }
+
     fn resolve_input(
         &self,
         file: &Option<PathBuf>,
@@ -2775,6 +2868,7 @@ impl Cli {
         query: &str,
         file: &Option<PathBuf>,
         content: &ContentData,
+        batched: bool,
     ) -> miette::Result<()> {
         self.set_file_vars(engine, cache, file.as_deref());
         let index = self.program_index(engine, cache, query, file)?;
@@ -2787,8 +2881,10 @@ impl Cli {
             engine,
             &cache.programs[index].1,
             cache.separator.as_ref(),
+            &mut cache.section,
             file,
             content,
+            batched,
         )
     }
 
@@ -2928,6 +3024,10 @@ impl Cli {
         let query = self.get_query()?;
         self.precompile_before_stdin(&query)?;
         let files = self.read_contents()?;
+        // Checked for every file first, so a later one cannot fail after an earlier one is rewritten.
+        for (file, _) in &files {
+            self.check_section_input(file)?;
+        }
         self.check_in_place_inputs(&files)?;
 
         if self.output.count {
@@ -2937,6 +3037,8 @@ impl Cli {
         if self.input.eval_all {
             return self.execute_eval_all(&query, &files);
         }
+
+        let batched = files.len() > 1;
 
         // Keep writes to one output file sequential: parallel files racing the same
         // read-then-rename append could clobber each other.
@@ -2950,14 +3052,14 @@ impl Cli {
                     let (engine, cache) = worker
                         .as_mut()
                         .map_err(|error| miette!("Failed to prepare parallel query worker: {error}"))?;
-                    self.execute(engine, cache, &query, file, content)
+                    self.execute(engine, cache, &query, file, content, batched)
                 },
             )?;
         } else {
             let mut engine = self.create_engine()?;
             let mut cache = ProgramCache::default();
             for (file, content) in &files {
-                self.execute(&mut engine, &mut cache, &query, file, content)?;
+                self.execute(&mut engine, &mut cache, &query, file, content, batched)?;
             }
         }
 
@@ -3022,9 +3124,10 @@ impl Cli {
         let first_file = files.first().map(|(f, _)| f).unwrap_or(&None);
         let mut engine = self.create_engine()?;
 
+        let mut cache = ProgramCache::default();
         let mut combined_input = Vec::new();
         for (file, content) in files {
-            combined_input.extend(self.resolve_input(file, content)?);
+            combined_input.extend(self.scoped_input(&mut cache.section, file, content)?);
         }
 
         let is_grep = matches!(self.resolved_output_format(), OutputFormat::Grep);
@@ -3032,7 +3135,6 @@ impl Cli {
 
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
-        let mut cache = ProgramCache::default();
         let index = self.program_index(&mut engine, &mut cache, query, first_file)?;
         let runtime_values = engine
             .eval_compiled(&cache.programs[index].1, combined_input.into_iter())
@@ -3044,40 +3146,82 @@ impl Cli {
         self.emit_results(runtime_values, grep_input, &None)
     }
 
-    /// Runs `program` on one input, with any file-scoped globals already installed.
+    /// Runs `program` on one input, with any file-scoped globals already installed. `batched` is
+    /// set when other inputs write to the same destination.
+    #[allow(clippy::too_many_arguments)]
     fn run_program(
         &self,
         engine: &mut mq_lang::DefaultEngine,
         program: &mq_lang::CompiledProgram,
         separator: Option<&mq_lang::CompiledProgram>,
+        section: &mut Option<section::Filter>,
         file: &Option<PathBuf>,
         content: &ContentData,
+        batched: bool,
     ) -> miette::Result<()> {
         let input = self.resolve_input(file, content)?;
+        let mask = self.section_mask(section, &input, file)?;
+        // `-U` writes back over the whole input, so only then is it kept beside the section.
+        let (input, scoped) = if self.output.update {
+            let scoped = section::apply_mask(input.clone(), mask.as_deref());
+            (input, scoped)
+        } else {
+            (Vec::new(), section::apply_mask(input, mask.as_deref()))
+        };
         let is_grep = matches!(self.resolved_output_format(), OutputFormat::Grep);
-        let grep_input: Option<Vec<mq_lang::RuntimeValue>> = is_grep.then(|| input.clone());
+        let grep_input: Option<Vec<mq_lang::RuntimeValue>> = is_grep.then(|| scoped.clone());
 
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
 
+        // A scoped update rewrites only the bytes the section spans, so the rest keeps its formatting.
+        let scope = match (&mask, content.as_str()) {
+            (Some(mask), Some(source)) if self.output.update => {
+                section::source_range(source, &input, mask).map(|range| (mask.clone(), range))
+            }
+            _ => None,
+        };
         let runtime_values = if self.output.update {
-            let results = engine
-                .eval_compiled(program, input.clone().into_iter())
-                .map_err(|e| *e)?;
+            let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
+            let results = match &mask {
+                Some(mask) => section::spread_results(results, mask)?,
+                None => results,
+            };
             self.apply_update(input, results)?
         } else {
-            engine.eval_compiled(program, input.into_iter()).map_err(|e| *e)?
+            engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?
         };
 
         #[cfg(feature = "vm-profile")]
         self.emit_vm_profile(vm_profile, file);
 
         if self.output.update && self.output.diff.is_some() {
-            return self.emit_diff(&runtime_values, file, content);
+            let rendered = self.render_update(&runtime_values, file, content, scope)?;
+            self.record_exit_status(runtime_values.values());
+            return self.emit_diff(&rendered, file, content);
         }
 
         if self.output.in_place {
-            return self.write_in_place(&runtime_values, file, content);
+            let rendered = self.render_update(&runtime_values, file, content, scope)?;
+            self.record_exit_status(runtime_values.values());
+            return self.write_in_place(&rendered, file, content);
+        }
+
+        if let Some(scope) = scope
+            && matches!(self.resolved_output_format(), OutputFormat::Markdown)
+            && !self.use_color()
+        {
+            let mut rendered = self.render_update(&runtime_values, file, content, Some(scope))?;
+            // The next input's output follows on the same destination, so this one must end its line.
+            if batched && !rendered.is_empty() && !rendered.ends_with(b"\n") {
+                rendered.extend_from_slice(if content.as_str().is_some_and(|s| s.contains("\r\n")) {
+                    b"\r\n"
+                } else {
+                    b"\n"
+                });
+            }
+            self.record_exit_status(runtime_values.values());
+            return self.print_rendered(&rendered);
         }
 
         if let Some(separator) = separator {
@@ -3105,7 +3249,7 @@ impl Cli {
         let index = self.program_index(engine, cache, query, file)?;
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
-        let input = self.resolve_input(file, content)?;
+        let input = self.scoped_input(&mut cache.section, file, content)?;
         let runtime_values = engine
             .eval_compiled(&cache.programs[index].1, input.into_iter())
             .map_err(|error| *error)?;
@@ -3213,8 +3357,10 @@ impl Cli {
                 &mut engine,
                 &cache.programs[program_index].1,
                 None,
+                &mut cache.section,
                 current_file,
                 &line.into(),
+                false,
             )
         })
     }
@@ -3765,39 +3911,69 @@ impl Cli {
         Ok(())
     }
 
-    /// Rewrites `file` with what `--update` would print, unless that equals the input.
-    fn write_in_place(
+    /// Renders what `--update` writes. With `scope` (a section's mask and the source bytes it
+    /// spans), only that section is rendered and spliced into the original source.
+    fn render_update(
         &self,
         runtime_values: &mq_lang::RuntimeValues,
         file: &Option<PathBuf>,
         content: &ContentData,
-    ) -> miette::Result<()> {
-        self.record_exit_status(runtime_values.values());
-        let path = file
-            .as_deref()
-            .ok_or_else(|| miette!("--in-place requires input files, not stdin"))?;
-        let rendered = self.render(runtime_values.values().clone(), false, self.is_mdx_input(file))?;
+        scope: Option<(Vec<bool>, std::ops::Range<usize>)>,
+    ) -> miette::Result<Vec<u8>> {
+        let mdx = self.is_mdx_input(file);
 
-        if content.as_bytes() == rendered.as_slice() {
+        match (scope, content.as_str()) {
+            (Some((mask, range)), Some(source)) if matches!(self.resolved_output_format(), OutputFormat::Markdown) => {
+                let selected = section::apply_mask(runtime_values.values().clone(), Some(&mask));
+                let rendered = self.render(selected, false, mdx)?;
+                let rendered = String::from_utf8_lossy(&rendered);
+                let breaks = section::boundary_breaks(source, &range, runtime_values.values(), &mask, &rendered);
+
+                Ok(section::splice(source, range, &rendered, breaks).into_bytes())
+            }
+            _ => self.render(runtime_values.values().clone(), false, mdx),
+        }
+    }
+
+    /// Writes already rendered output to stdout (or `-o`).
+    fn print_rendered(&self, rendered: &[u8]) -> miette::Result<()> {
+        if self.quiet {
             return Ok(());
         }
 
-        OutputSink::replace_file(path, &rendered, self.output.backup.as_deref(), &|dest| {
+        let mut handle = OutputSink::open(
+            &self.output.output_file,
+            self.output.atomic_output,
+            self.output.unbuffered,
+            self.clobber_mode(),
+            &self.output.output_claimed,
+        )?;
+
+        Self::write_ignore_pipe(&mut handle, rendered)?;
+        handle.finish()?;
+
+        Ok(())
+    }
+
+    /// Rewrites `file` with `rendered`, what `--update` would print, unless that equals the input.
+    fn write_in_place(&self, rendered: &[u8], file: &Option<PathBuf>, content: &ContentData) -> miette::Result<()> {
+        let path = file
+            .as_deref()
+            .ok_or_else(|| miette!("--in-place requires input files, not stdin"))?;
+
+        if content.as_bytes() == rendered {
+            return Ok(());
+        }
+
+        OutputSink::replace_file(path, rendered, self.output.backup.as_deref(), &|dest| {
             self.check_in_place_permitted(dest)
         })
     }
 
-    /// Renders what `--update` would print and diffs it against the original input.
-    fn emit_diff(
-        &self,
-        runtime_values: &mq_lang::RuntimeValues,
-        file: &Option<PathBuf>,
-        content: &ContentData,
-    ) -> miette::Result<()> {
-        self.record_exit_status(runtime_values.values());
+    /// Diffs `rendered`, what `--update` would print, against the original input.
+    fn emit_diff(&self, rendered: &[u8], file: &Option<PathBuf>, content: &ContentData) -> miette::Result<()> {
         let original = content.as_str().unwrap_or("");
-        let rendered = self.render(runtime_values.values().clone(), false, self.is_mdx_input(file))?;
-        let rendered = String::from_utf8_lossy(&rendered);
+        let rendered = String::from_utf8_lossy(rendered);
 
         if original != rendered {
             match self.output.diff {

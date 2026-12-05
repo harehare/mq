@@ -354,6 +354,8 @@ fn cookbook_extract_section_by_heading() {
     );
     let out = run(&["-A", r#"section::section("Installation")"#, path.to_str().unwrap()]);
     assert_eq!(out.trim(), "## Installation\n\nRun the following command.");
+    let out = run(&["--section", "Installation", ".", path.to_str().unwrap()]);
+    assert_eq!(out.trim(), "## Installation\n\nRun the following command.");
 }
 
 #[test]

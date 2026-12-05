@@ -3331,3 +3331,324 @@ fn test_modules_table_is_up_to_date() {
         "modules.md is out of date, run `just modules-table`"
     );
 }
+
+const SECTION_DOC: &str =
+    "# Title\n\n# Install\n\nRun this.\n\n## Linux\n\napt\n\n## Install\n\nnested\n\n# Usage\n\nuse\n";
+
+#[rstest]
+#[case::any_level_with_nested_match(
+    &["--section", "Install", "."],
+    "# Install\n\nRun this.\n\n## Linux\n\napt\n\n## Install\n\nnested\n"
+)]
+#[case::level(&["--section", "## Install", "."], "## Install\n\nnested\n")]
+#[case::part_of_the_title(&["--section", "Linu", "."], "## Linux\n\napt\n")]
+#[case::query_runs_per_node(&["--section", "# Install", ".h | to_text"], "Install\nLinux\nInstall\n")]
+#[case::aggregate(&["-A", "--section", "# Install", "len"], "6\n")]
+#[case::aggregate_with_section_module(
+    &["-A", "--section", "# Install", "section::sections() | section::by_level(2) | section::titles"],
+    "Linux\nInstall\n"
+)]
+#[case::update_keeps_the_rest(
+    &["-U", "--section", "# Install", r#".h2 | update("X")"#],
+    "# Title\n\n# Install\n\nRun this.\n\n## X\n\napt\n\n## X\n\nnested\n\n# Usage\n\nuse\n"
+)]
+fn test_section_flag(#[case] args: &[&str], #[case] expected: &str) {
+    cargo::cargo_bin_cmd!("mq")
+        .args(args)
+        .write_stdin(SECTION_DOC)
+        .assert()
+        .success()
+        .stdout(expected.to_owned())
+        .stderr("");
+}
+
+#[test]
+fn test_section_flag_hash_without_space_is_part_of_the_title() {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--section", "#tag", "."])
+        .write_stdin("# #tag\n\nx\n\n# tag\n\ny\n")
+        .assert()
+        .success()
+        .stdout("# #tag\n\nx\n");
+}
+
+const SECTION_DOC_TWO_MATCHES: &str = "# Install\n\na\n\n# Installation Guide\n\nb\n\n# Usage\n\nc\n";
+
+#[test]
+fn test_section_flag_keeps_several_matches() {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--section", "Install", "."])
+        .write_stdin(SECTION_DOC_TWO_MATCHES)
+        .assert()
+        .success()
+        .stdout("# Install\n\na\n\n# Installation Guide\n\nb\n")
+        .stderr("");
+}
+
+#[rstest]
+#[case::several_matches(
+    "Install",
+    &["--section \"Install\" matched 2 sections", "# Install (line 1)", "# Installation Guide (line 5)"]
+)]
+#[case::no_match(
+    "Nope",
+    &["--section \"Nope\" matched no section", "# Install (line 1)", "# Usage (line 9)"]
+)]
+#[case::no_match_at_level("## Install", &["Headings at level 2:", "(none)"])]
+fn test_section_flag_on_update_needs_one_match(#[case] title: &str, #[case] messages: &[&str]) {
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", title, "."])
+        .write_stdin(SECTION_DOC_TWO_MATCHES)
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for message in messages {
+        assert!(stderr.contains(message), "{message:?} not in stderr:\n{stderr}");
+    }
+}
+
+#[test]
+fn test_section_flag_without_match_is_no_result() {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--exit-status", "--section", "Nope", "."])
+        .write_stdin(SECTION_DOC)
+        .assert()
+        .code(4)
+        .stdout("")
+        .stderr("");
+}
+
+#[test]
+fn test_section_flag_rejects_non_markdown_input() {
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-I", "json", "--section", "Install", "."])
+        .write_stdin("{}")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8_lossy(&output);
+    assert!(
+        stderr.contains("--section only applies to -I markdown or -I mdx"),
+        "stderr was:\n{stderr}"
+    );
+}
+
+#[rstest]
+#[case::short_aggregate(&["-A", "-U", "--section", "Install", "last"], "the section has 2 nodes, the query returned 1")]
+#[case::excess_aggregate(
+    &["-A", "-U", "--section", "Install", "[1, 2, 3] | flatten"],
+    "the section has 2 nodes, the query returned 3"
+)]
+fn test_section_flag_on_update_checks_the_result_count(#[case] args: &[&str], #[case] message: &str) {
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(args)
+        .write_stdin("# Install\n\nRun setup.\n\n# Usage\n\nuse\n")
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty());
+    // The report wraps long messages, so compare it as one line.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let joined = stderr
+        .split_whitespace()
+        .filter(|word| *word != "\u{2502}")
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(joined.contains(message), "stderr was:\n{stderr}");
+}
+
+#[rstest]
+#[case::html("guide.html", "<h1>Install</h1><p>Run setup.</p>")]
+#[case::json("data.json", r#"{"Install": 1}"#)]
+fn test_section_flag_rejects_a_format_inferred_from_the_extension(#[case] name: &str, #[case] content: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let markdown = dir.path().join("a.md");
+    let other = dir.path().join(name);
+    std::fs::write(&markdown, "# Install\n\nRun setup.\n").unwrap();
+    std::fs::write(&other, content).unwrap();
+
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "-i", "--section", "Install", r#".h1 | update("Setup")"#])
+        .arg(&markdown)
+        .arg(&other)
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8_lossy(&output);
+    assert!(
+        stderr.contains("--section only applies to Markdown or MDX input"),
+        "stderr was:\n{stderr}"
+    );
+    // Neither file is rewritten, not even the Markdown one given first.
+    assert_eq!(std::fs::read_to_string(&markdown).unwrap(), "# Install\n\nRun setup.\n");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), content);
+}
+
+const SECTION_DOC_NONCANONICAL: &str =
+    "Overview\n========\n\nSome   *text*.\n\n## Install\n\nRun.\n\n## Usage\n\nOther\n-----\n\n+ item";
+
+#[test]
+fn test_section_flag_on_update_keeps_the_source_outside_the_section() {
+    let expected = SECTION_DOC_NONCANONICAL.replace("## Install", "## Setup");
+
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", "Install", r#".h2 | update("Setup")"#])
+        .write_stdin(SECTION_DOC_NONCANONICAL)
+        .assert()
+        .success()
+        .stdout(expected.clone());
+
+    let output = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--diff", "--section", "Install", r#".h2 | update("Setup")"#])
+        .write_stdin(SECTION_DOC_NONCANONICAL)
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    let diff = String::from_utf8_lossy(&output);
+    assert!(diff.contains("-## Install\n+## Setup\n"), "diff was:\n{diff}");
+    assert_eq!(
+        diff.lines().filter(|line| line.starts_with(['-', '+'])).count(),
+        4,
+        "diff was:\n{diff}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("doc.md");
+    std::fs::write(&file, SECTION_DOC_NONCANONICAL).unwrap();
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "-i", "--section", "Install", r#".h2 | update("Setup")"#])
+        .arg(&file)
+        .assert()
+        .success();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+}
+
+#[rstest]
+#[case::header_only_table_ends_the_section(
+    "# Install\n\n| Name |\n| --- |\n\n# Next\n",
+    r#".h1 | update("Setup")"#,
+    "# Setup\n\n| Name |\n| ---- |\n\n# Next\n"
+)]
+#[case::paragraph_after_a_quote(
+    "> Outside\n# Install\n\nRun.\n",
+    r#"if (is_h1()): first(to_markdown("Replacement")) else: self"#,
+    "> Outside\n\nReplacement\n\nRun.\n"
+)]
+#[case::removed_heading_after_a_quote(
+    "> Outside\n# Install\nRun.\n",
+    "if (is_h1()): [] else: self",
+    "> Outside\n\nRun.\n"
+)]
+#[case::paragraph_after_inline_html(
+    "Outside <!-- c -->\n# Install\n\nRun.\n",
+    r#"if (is_h1()): first(to_markdown("Replacement")) else: self"#,
+    "Outside <!-- c -->\n\nReplacement\n\nRun.\n"
+)]
+#[case::paragraph_after_an_html_block(
+    "<!-- c -->\n# Install\n\nRun.\n",
+    r#"if (is_h1()): first(to_markdown("Replacement")) else: self"#,
+    "<!-- c -->\nReplacement\n\nRun.\n"
+)]
+#[case::heading_after_a_quote(
+    "> Outside\n# Install\n\n> Inside\n# Next\n",
+    r#".h1 | update("Setup")"#,
+    "> Outside\n# Setup\n\n> Inside\n# Next\n"
+)]
+#[case::heading_after_a_footnote(
+    "[^1]: Outside\n# Install\n\n[^2]: Inside\n# Next\n",
+    r#".h1 | update("Setup")"#,
+    "[^1]: Outside\n# Setup\n\n[^2]: Inside\n# Next\n"
+)]
+fn test_section_flag_on_update_splices_at_block_boundaries(
+    #[case] doc: &str,
+    #[case] query: &str,
+    #[case] expected: &str,
+    #[values(false, true)] in_place: bool,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("doc.md");
+    std::fs::write(&file, doc).unwrap();
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "--section", "Install"]);
+    if in_place {
+        cmd.arg("-i");
+    }
+    let output = cmd.arg(query).arg(&file).assert().success().get_output().stdout.clone();
+
+    let updated = if in_place {
+        std::fs::read_to_string(&file).unwrap()
+    } else {
+        String::from_utf8(output).unwrap()
+    };
+    assert_eq!(updated, expected);
+}
+
+#[test]
+fn test_section_flag_on_update_ends_each_document_of_a_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.md");
+    let b = dir.path().join("b.md");
+    let combined = dir.path().join("combined.md");
+    std::fs::write(&a, "# Install\n\nRun setup.").unwrap();
+    std::fs::write(&b, "# Install\n\nB.\n").unwrap();
+
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", "Install", "."])
+        .arg(&a)
+        .arg(&b)
+        .arg("-o")
+        .arg(&combined)
+        .assert()
+        .success();
+    assert_eq!(
+        std::fs::read_to_string(&combined).unwrap(),
+        "# Install\n\nRun setup.\n# Install\n\nB.\n"
+    );
+
+    // A single document keeps its missing final newline.
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--section", "Install", "."])
+        .arg(&a)
+        .assert()
+        .success()
+        .stdout("# Install\n\nRun setup.");
+}
+
+#[test]
+fn test_section_flag_on_update_diff_renders_other_formats_whole() {
+    let doc = "Intro.\n\n# Install\n\nRun.\n";
+    let json = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "-F", "json", "--section", "Install", "."])
+        .write_stdin(doc)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let diff = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--diff", "-F", "json", "--section", "Install", "."])
+        .write_stdin(doc)
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+
+    let added: Vec<&str> = std::str::from_utf8(&diff)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix('+').filter(|_| !line.starts_with("+++")))
+        .collect();
+    assert_eq!(added, String::from_utf8(json).unwrap().lines().collect::<Vec<_>>());
+}
