@@ -917,6 +917,7 @@ struct Writes {
     /// Those of `closures` bound to a name that is read other than by a call, so that the value
     /// may be stored and outlive the turn that created it.
     escaping: FxHashSet<SymbolId>,
+    stored: FxHashSet<SymbolId>,
 }
 
 impl Writes {
@@ -927,6 +928,7 @@ impl Writes {
             reassigned: FxHashSet::default(),
             closures: FxHashMap::default(),
             escaping: FxHashSet::default(),
+            stored: FxHashSet::default(),
         };
         let mut bound: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
         for (def_id, assigns) in assignments_by_def(hir) {
@@ -945,6 +947,7 @@ impl Writes {
                             SymbolKind::Variable => bound.entry(id).or_default().push(closure),
                             SymbolKind::DestructuringBinding => {
                                 writes.escaping.insert(closure);
+                                writes.stored.insert(closure);
                             }
                             _ => {}
                         }
@@ -963,11 +966,27 @@ impl Writes {
             }
         }
         if !bound.is_empty() {
+            let mut reads: FxHashMap<SymbolId, Vec<Option<SymbolId>>> = FxHashMap::default();
             for (id, sym) in hir.symbols() {
                 if sym.kind == SymbolKind::Ref
-                    && let Some(closures) = hir.resolve_reference_symbol(id).and_then(|def| bound.get(&def))
+                    && let Some(def) = hir.resolve_reference_symbol(id)
                 {
+                    reads.entry(def).or_default().push(sym.parent);
+                }
+            }
+            let mut seen: FxHashSet<SymbolId> = bound.keys().copied().collect();
+            let mut pending: Vec<(SymbolId, Vec<SymbolId>)> = bound.into_iter().collect();
+            while let Some((binding, closures)) = pending.pop() {
+                for &parent in reads.get(&binding).into_iter().flatten() {
                     writes.escaping.extend(closures.iter().copied());
+                    match parent.filter(|&id| hir.symbol(id).is_some_and(|sym| sym.kind == SymbolKind::Variable)) {
+                        Some(alias) => {
+                            if seen.insert(alias) {
+                                pending.push((alias, closures.clone()));
+                            }
+                        }
+                        None => writes.stored.extend(closures.iter().copied()),
+                    }
                 }
             }
         }
@@ -984,18 +1003,22 @@ impl Writes {
 
     /// Whether a function assigning `def_id` may already exist when `step` runs. Only a lambda
     /// created in a later step of the same pipe chain does not, unless an assignment stores it, or
-    /// its binding is read and a loop or function inside the variable's scope can run the chain
-    /// again, carrying it into a later turn. A `def` is hoisted.
+    /// its binding is read and a loop or function can run the chain again, carrying it into a
+    /// later turn. A `def` is hoisted.
     fn closure_may_exist(&self, hir: &Hir, def_id: SymbolId, step: SymbolId) -> bool {
         let Some(step_sym) = hir.symbol(step) else {
             return true;
         };
         let step_order = hir.symbol_insertion_order(step);
-        let chain_repeats = || {
+        let chain_repeats = |closure: SymbolId| {
             let def_ancestors: FxHashSet<SymbolId> = walk_ancestors(hir, def_id).map(|(id, _)| id).collect();
+            let stored = self.stored.contains(&closure);
             walk_ancestors(hir, step)
-                .take_while(|(id, _)| !def_ancestors.contains(id))
-                .any(|(_, sym)| is_loop(sym) || matches!(sym.kind, SymbolKind::Function(_)))
+                .take_while(|(id, sym)| !(def_ancestors.contains(id) && matches!(sym.kind, SymbolKind::Function(_))))
+                .any(|(id, sym)| {
+                    (is_loop(sym) || matches!(sym.kind, SymbolKind::Function(_)))
+                        && (stored || !def_ancestors.contains(&id))
+                })
         };
         self.closures.get(&def_id).into_iter().flatten().any(|&closure| {
             if hir.symbol(closure).is_none_or(|sym| sym.value.is_some()) {
@@ -1010,7 +1033,7 @@ impl Writes {
                 }
                 if sym.parent == step_sym.parent && sym.source.source_id == step_sym.source.source_id {
                     return hir.symbol_insertion_order(id) <= step_order
-                        || (self.escaping.contains(&closure) && chain_repeats());
+                        || (self.escaping.contains(&closure) && chain_repeats(closure));
                 }
             }
             true

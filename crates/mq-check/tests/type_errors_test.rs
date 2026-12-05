@@ -1112,6 +1112,9 @@ fn test_strict_array_heterogeneous_is_an_error() {
 #[case::read_after_a_closure_stored_through_a_binding_on_an_earlier_turn(
     r#"let s = "A" | var m = 3 | var g = fn(): 0; | var i = 0 | while (i < 2): until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | i += 1;"#
 )]
+#[case::read_after_a_closure_stored_on_an_earlier_turn_of_the_declaring_loop(
+    r#"let s = "A" | var g = fn(): 0; | var i = 0 | while (i < 2): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | i += 1;"#
+)]
 fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
     assert!(
         !check_types_with_builtins(code).is_empty(),
@@ -1227,6 +1230,9 @@ fn test_runtime_failure_is_a_type_error(#[case] code: &str) {
 )]
 #[case::read_in_a_loop_before_creating_a_bound_closure_that_is_only_called(
     r#"let s = "A" | var m = 3 | var i = 0 | while (i < 2): until (is_number(m)): m = 3; | let r = m - 1 | let reset = fn(): m = downcase(s); | reset() | i += r;"#
+)]
+#[case::read_after_a_closure_stored_on_an_earlier_call_of_the_declaring_function(
+    r#"let s = "A" | var g = fn(): 0; | def f(): var m = downcase(s) | until (is_number(m)): m = 3; | g() | let r = m - 1 | let reset = fn(): m = downcase(s); | g = reset | r; | f() | f()"#
 )]
 fn test_valid_code_has_no_type_error(#[case] code: &str) {
     let found = check_types_with_builtins(code);
