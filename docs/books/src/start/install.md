@@ -70,6 +70,21 @@ Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.10.2/
 Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.10.2/mq-aarch64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq.exe"
 ```
 
+### Verifying releases
+
+Each release ships `checksums.txt`, and every binary and `checksums.txt` carry GitHub build provenance bound to the release tag.
+
+```sh
+# Verify a binary with its GitHub attestation
+gh attestation verify mq-x86_64-unknown-linux-gnu --repo harehare/mq
+
+# Or verify checksums.txt, then the file hashes
+gh attestation verify checksums.txt --repo harehare/mq
+sha256sum --check --ignore-missing checksums.txt
+```
+
+The install scripts verify the checksum, and also the attestation of `checksums.txt` (bound to the installed tag) when `gh` is installed and signed in. A failed attestation aborts the install; set `MQ_ALLOW_UNATTESTED=1` only for releases published before attestation.
+
 ## Homebrew
 
 ```sh

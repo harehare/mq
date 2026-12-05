@@ -115,6 +115,33 @@ get_download_url() {
     echo "https://github.com/$MQ_REPO/releases/download/$version/mq-crawl-${target}${ext}"
 }
 
+# Verify the GitHub attestation of the checksums file when gh is installed and signed in
+verify_checksums_attestation() {
+    local checksums_file="$1"
+    local version="$2"
+
+    if ! command -v gh &> /dev/null; then
+        log "gh not found, skipping attestation verification (checksum only)"
+        return 0
+    fi
+    if ! gh auth status &> /dev/null; then
+        log "gh is not signed in, skipping attestation verification (checksum only)"
+        return 0
+    fi
+
+    log "Verifying attestation of checksums file..."
+    if gh attestation verify "$checksums_file" --repo "$MQ_REPO" \
+        --cert-identity "https://github.com/$MQ_REPO/.github/workflows/release.yml@refs/tags/$version" > /dev/null 2>&1; then
+        log "✓ Attestation verification successful"
+        return 0
+    fi
+    if [[ "${MQ_ALLOW_UNATTESTED:-}" == "1" ]]; then
+        warn "Attestation verification failed, continuing because MQ_ALLOW_UNATTESTED=1"
+        return 0
+    fi
+    return 1
+}
+
 # Download checksums file
 download_checksums() {
     local version="$1"
@@ -127,6 +154,11 @@ download_checksums() {
         warn "Failed to download checksums file, skipping verification"
         return 1
     fi
+
+    verify_checksums_attestation "$checksums_file" "$version" || {
+        rm -f "$checksums_file"
+        error "Attestation verification failed for checksums file, aborting installation. Set MQ_ALLOW_UNATTESTED=1 only for releases published before attestation"
+    }
 
     echo "$checksums_file"
 }
@@ -155,14 +187,10 @@ verify_checksum() {
         return 1
     fi
 
-    # Find the expected checksum from the checksums file
-    # checksums.txt format: <checksum>  mq-<target>/<binary_name>
-    # e.g., "abc123  mq-aarch64-apple-darwin/mq-crawl-aarch64-apple-darwin"
-    local target="${binary_name#mq-crawl-}"  # Remove "mq-crawl-" prefix to get target
-    target="${target%.exe}"                   # Remove .exe suffix for Windows
-    local checksum_pattern="mq-${target}/${binary_name}"
+    # checksums.txt lines are "<sha256>  <artifact dir>/<file name>". Compare the
+    # file name literally, not as a pattern.
     local expected_checksum
-    expected_checksum=$(grep "$checksum_pattern" "$checksums_file" | cut -d' ' -f1)
+    expected_checksum=$(awk -v name="$binary_name" '{ f = $2; sub(/^\*/, "", f); n = split(f, p, "/"); if (p[n] == name) { print $1; exit } }' "$checksums_file")
 
     if [[ -z "$expected_checksum" ]]; then
         warn "No checksum found for $binary_name"

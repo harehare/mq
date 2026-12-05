@@ -4,6 +4,7 @@
 #
 # Options are passed as environment variables because `irm | iex` cannot take arguments:
 #   MQ_VERSION     Release tag to install (e.g. v0.9.3). Defaults to the latest release.
+#   MQ_ALLOW_UNATTESTED  Set to 1 to continue when attestation verification fails (releases before attestation only).
 #   MQ_HOME        Installation directory. Defaults to $HOME\.local\bin.
 #   MQ_WITH_DEBUG  Set to 1 to also install mq-dbg.
 #   MQ_NO_MODIFY_PATH  Set to 1 to leave the user PATH untouched.
@@ -46,11 +47,16 @@ function Install-Mq {
         }
     }
 
+    # Resolve the tag once so every asset and the signing identity refer to the same release.
+    if (-not $Version) {
+        $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
+        $Version = $latest.tag_name
+        if (-not $Version) { throw 'Failed to get the latest version' }
+        Write-Log "Latest version: $Version"
+    }
+
     function Get-ReleaseUrl([string]$FileName) {
-        if ($Version) {
-            return "https://github.com/$repo/releases/download/$Version/$FileName"
-        }
-        return "https://github.com/$repo/releases/latest/download/$FileName"
+        return "https://github.com/$repo/releases/download/$Version/$FileName"
     }
 
     # checksums.txt lines look like "<sha256>  <artifact dir>/<file name>".
@@ -62,6 +68,39 @@ function Install-Mq {
             if ($name -eq $FileName -or $name.EndsWith("/$FileName")) { return $parts[0] }
         }
         return $null
+    }
+
+    # Verify the GitHub attestation of checksums.txt when gh is installed and signed in.
+    function Test-ChecksumsAttestation([string]$Checksums, [string]$TempDir) {
+        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+            Write-Log 'gh not found, skipping attestation verification (checksum only)'
+            return
+        }
+        $file = Join-Path $TempDir 'checksums.txt'
+        [IO.File]::WriteAllText($file, $Checksums)
+        # Windows PowerShell 5.1 turns redirected native stderr into a terminating error under 'Stop'.
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & gh auth status *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Log 'gh is not signed in, skipping attestation verification (checksum only)'
+                return
+            }
+            & gh attestation verify $file --repo $repo `
+                --cert-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$Version" *> $null
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
+        if ($exitCode -ne 0) {
+            if ($env:MQ_ALLOW_UNATTESTED -eq '1') {
+                Write-Warn 'Attestation verification failed, continuing because MQ_ALLOW_UNATTESTED=1'
+                return
+            }
+            throw 'Attestation verification failed for checksums.txt, aborting installation. Set MQ_ALLOW_UNATTESTED=1 only for releases published before attestation'
+        }
+        Write-Log 'Attestation verified for checksums.txt'
     }
 
     function Install-Binary([string]$Name, [string]$Target, [string]$Checksums, [string]$TempDir) {
@@ -116,6 +155,7 @@ function Install-Mq {
         Write-Log 'Downloading checksums'
         $checksums = (Invoke-WebRequest -Uri (Get-ReleaseUrl 'checksums.txt') -UseBasicParsing).Content
         if ($checksums -is [byte[]]) { $checksums = [Text.Encoding]::UTF8.GetString($checksums) }
+        Test-ChecksumsAttestation $checksums $tempDir
 
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
         Install-Binary 'mq' $target $checksums $tempDir
