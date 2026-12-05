@@ -44,13 +44,13 @@ $env:MQ_WITH_DEBUG = "1"; powershell -c "irm https://mqlang.org/install.ps1 | ie
 # Install from crates.io
 cargo install mq-run
 # Install from Github
-cargo install --git https://github.com/harehare/mq.git mq-run --tag v0.11.0
+cargo install --git https://github.com/harehare/mq.git mq-run --tag v0.11.1
 # Latest Development Version
 cargo install --git https://github.com/harehare/mq.git mq-run --bin mq
 # Install the debugger
 cargo install --git https://github.com/harehare/mq.git mq-run --bin mq-dbg --features="debugger"
 # Install using binstall
-cargo binstall mq-run@0.11.0
+cargo binstall mq-run@0.11.1
 ```
 
 ## Binaries
@@ -59,15 +59,15 @@ You can download pre-built binaries from the [GitHub releases page](https://gith
 
 ```sh
 # macOS (Apple Silicon)
-curl -L https://github.com/harehare/mq/releases/download/v0.11.0/mq-aarch64-apple-darwin -o /usr/local/bin/mq && chmod +x /usr/local/bin/mq
+curl -L https://github.com/harehare/mq/releases/download/v0.11.1/mq-aarch64-apple-darwin -o /usr/local/bin/mq && chmod +x /usr/local/bin/mq
 # Linux x86_64
-curl -L https://github.com/harehare/mq/releases/download/v0.11.0/mq-x86_64-unknown-linux-gnu -o /usr/local/bin/mq && chmod +x /usr/local/bin/mq
+curl -L https://github.com/harehare/mq/releases/download/v0.11.1/mq-x86_64-unknown-linux-gnu -o /usr/local/bin/mq && chmod +x /usr/local/bin/mq
 # Linux arm64
-curl -L https://github.com/harehare/mq/releases/download/v0.11.0/mq-aarch64-unknown-linux-gnu -o /usr/local/bin/mq && chmod +x /usr/local/bin/mq
+curl -L https://github.com/harehare/mq/releases/download/v0.11.1/mq-aarch64-unknown-linux-gnu -o /usr/local/bin/mq && chmod +x /usr/local/bin/mq
 # Windows x86_64 (PowerShell)
-Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.0/mq-x86_64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq.exe"
+Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.1/mq-x86_64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq.exe"
 # Windows arm64 (PowerShell)
-Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.0/mq-aarch64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq.exe"
+Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.1/mq-aarch64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq.exe"
 ```
 
 ### Verifying releases
@@ -112,7 +112,7 @@ scoop install mq/mq
 ## Docker
 
 ```sh
-$ docker run --rm ghcr.io/harehare/mq:0.11.0
+$ docker run --rm ghcr.io/harehare/mq:0.11.1
 ```
 
 ### mq-lsp (Language Server)
@@ -133,11 +133,11 @@ curl -sSL https://mqlang.org/install_lsp.sh | bash
 # Install from crates.io
 cargo install mq-lsp
 # Install from Github
-cargo install --git https://github.com/harehare/mq.git mq-lsp --tag v0.11.0
+cargo install --git https://github.com/harehare/mq.git mq-lsp --tag v0.11.1
 # Latest Development Version
 cargo install --git https://github.com/harehare/mq.git mq-lsp
 # Install using binstall
-cargo binstall mq-lsp@0.11.0
+cargo binstall mq-lsp@0.11.1
 ```
 
 #### Binaries
@@ -146,15 +146,15 @@ You can download pre-built binaries from the [GitHub releases page](https://gith
 
 ```sh
 # macOS (Apple Silicon)
-curl -L https://github.com/harehare/mq/releases/download/v0.11.0/mq-lsp-aarch64-apple-darwin -o /usr/local/bin/mq-lsp && chmod +x /usr/local/bin/mq-lsp
+curl -L https://github.com/harehare/mq/releases/download/v0.11.1/mq-lsp-aarch64-apple-darwin -o /usr/local/bin/mq-lsp && chmod +x /usr/local/bin/mq-lsp
 # Linux x86_64
-curl -L https://github.com/harehare/mq/releases/download/v0.11.0/mq-lsp-x86_64-unknown-linux-gnu -o /usr/local/bin/mq-lsp && chmod +x /usr/local/bin/mq-lsp
+curl -L https://github.com/harehare/mq/releases/download/v0.11.1/mq-lsp-x86_64-unknown-linux-gnu -o /usr/local/bin/mq-lsp && chmod +x /usr/local/bin/mq-lsp
 # Linux arm64
-curl -L https://github.com/harehare/mq/releases/download/v0.11.0/mq-lsp-aarch64-unknown-linux-gnu -o /usr/local/bin/mq-lsp && chmod +x /usr/local/bin/mq-lsp
+curl -L https://github.com/harehare/mq/releases/download/v0.11.1/mq-lsp-aarch64-unknown-linux-gnu -o /usr/local/bin/mq-lsp && chmod +x /usr/local/bin/mq-lsp
 # Windows x86_64 (PowerShell)
-Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.0/mq-lsp-x86_64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq-lsp.exe"
+Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.1/mq-lsp-x86_64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq-lsp.exe"
 # Windows arm64 (PowerShell)
-Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.0/mq-lsp-aarch64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq-lsp.exe"
+Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.11.1/mq-lsp-aarch64-pc-windows-msvc.exe -OutFile "$env:USERPROFILE\bin\mq-lsp.exe"
 ```
 
 ## Shell Completion
