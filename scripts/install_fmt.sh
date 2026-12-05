@@ -114,39 +114,30 @@ get_download_url() {
     echo "https://github.com/$MQ_REPO/releases/download/$version/mq-fmt-${target}${ext}"
 }
 
-# Verify the cosign signature of the checksums file when cosign is installed
-verify_checksums_signature() {
-    local checksums_url="$1"
-    local checksums_file="$2"
-    local version="$3"
+# Verify the GitHub attestation of the checksums file when gh is installed and signed in
+verify_checksums_attestation() {
+    local checksums_file="$1"
+    local version="$2"
 
-    if ! command -v cosign &> /dev/null; then
-        log "cosign not found, skipping signature verification (checksum only)"
+    if ! command -v gh &> /dev/null; then
+        log "gh not found, skipping attestation verification (checksum only)"
+        return 0
+    fi
+    if ! gh auth status &> /dev/null; then
+        log "gh is not signed in, skipping attestation verification (checksum only)"
         return 0
     fi
 
-    local bundle_file
-    bundle_file=$(mktemp)
-    if ! curl -fsSL "${checksums_url}.sigstore.json" -o "$bundle_file"; then
-        rm -f "$bundle_file"
-        if [[ "${MQ_ALLOW_UNSIGNED:-}" == "1" ]]; then
-            warn "Could not download the signature bundle, continuing because MQ_ALLOW_UNSIGNED=1"
-            return 0
-        fi
-        error "Could not download the signature bundle for $version. Set MQ_ALLOW_UNSIGNED=1 only for releases published before signing"
-    fi
-
-    log "Verifying signature of checksums file..."
-    if cosign verify-blob \
-        --bundle "$bundle_file" \
-        --certificate-identity "https://github.com/$MQ_REPO/.github/workflows/release.yml@refs/tags/$version" \
-        --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-        "$checksums_file" > /dev/null 2>&1; then
-        rm -f "$bundle_file"
-        log "✓ Signature verification successful"
+    log "Verifying attestation of checksums file..."
+    if gh attestation verify "$checksums_file" --repo "$MQ_REPO" \
+        --cert-identity "https://github.com/$MQ_REPO/.github/workflows/release.yml@refs/tags/$version" > /dev/null 2>&1; then
+        log "✓ Attestation verification successful"
         return 0
     fi
-    rm -f "$bundle_file"
+    if [[ "${MQ_ALLOW_UNATTESTED:-}" == "1" ]]; then
+        warn "Attestation verification failed, continuing because MQ_ALLOW_UNATTESTED=1"
+        return 0
+    fi
     return 1
 }
 
@@ -163,9 +154,9 @@ download_checksums() {
         return 1
     fi
 
-    verify_checksums_signature "$checksums_url" "$checksums_file" "$version" || {
+    verify_checksums_attestation "$checksums_file" "$version" || {
         rm -f "$checksums_file"
-        error "Signature verification failed for checksums file, aborting installation"
+        error "Attestation verification failed for checksums file, aborting installation. Set MQ_ALLOW_UNATTESTED=1 only for releases published before attestation"
     }
 
     echo "$checksums_file"
@@ -195,7 +186,7 @@ verify_checksum() {
     fi
 
     # checksums.txt lines are "<sha256>  <artifact dir>/<file name>". Compare the
-    # file name literally so "mq-<target>" does not also match "mq-<target>.cdx.json".
+    # file name literally, not as a pattern.
     local expected_checksum
     expected_checksum=$(awk -v name="$binary_name" '{ f = $2; sub(/^\*/, "", f); n = split(f, p, "/"); if (p[n] == name) { print $1; exit } }' "$checksums_file")
 

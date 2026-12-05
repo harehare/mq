@@ -72,21 +72,18 @@ Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.10.2/
 
 ### Verifying releases
 
-Each release ships `checksums.txt` (covers the binaries and the SBOM), `checksums.txt.sigstore.json` (a cosign signature of `checksums.txt`) and `mq-<target>.cdx.json` (a CycloneDX SBOM of the `mq` binary for each target). Every binary carries GitHub build provenance, and each `mq` binary also carries an SBOM attestation for its own target.
+Each release ships `checksums.txt`, and every binary and `checksums.txt` carry GitHub build provenance bound to the release tag.
 
 ```sh
 # Verify a binary with its GitHub attestation
 gh attestation verify mq-x86_64-unknown-linux-gnu --repo harehare/mq
 
-# Verify the signature of checksums.txt, then the file hashes
-cosign verify-blob checksums.txt \
-  --bundle checksums.txt.sigstore.json \
-  --certificate-identity 'https://github.com/harehare/mq/.github/workflows/release.yml@refs/tags/<tag>' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+# Or verify checksums.txt, then the file hashes
+gh attestation verify checksums.txt --repo harehare/mq
 sha256sum --check --ignore-missing checksums.txt
 ```
 
-The install scripts verify the checksum, and also the signature (bound to the installed tag) when `cosign` is installed. A missing signature bundle aborts the install; set `MQ_ALLOW_UNSIGNED=1` only for releases published before signing.
+The install scripts verify the checksum, and also the attestation of `checksums.txt` (bound to the installed tag) when `gh` is installed and signed in. A failed attestation aborts the install; set `MQ_ALLOW_UNATTESTED=1` only for releases published before attestation.
 
 ## Homebrew
 

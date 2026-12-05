@@ -4,7 +4,7 @@
 #
 # Options are passed as environment variables because `irm | iex` cannot take arguments:
 #   MQ_VERSION     Release tag to install (e.g. v0.9.3). Defaults to the latest release.
-#   MQ_ALLOW_UNSIGNED  Set to 1 to skip a missing signature bundle (releases before signing only).
+#   MQ_ALLOW_UNATTESTED  Set to 1 to continue when attestation verification fails (releases before attestation only).
 #   MQ_HOME        Installation directory. Defaults to $HOME\.local\bin.
 #   MQ_WITH_DEBUG  Set to 1 to also install mq-dbg.
 #   MQ_NO_MODIFY_PATH  Set to 1 to leave the user PATH untouched.
@@ -70,21 +70,11 @@ function Install-Mq {
         return $null
     }
 
-    # Verify the cosign signature of checksums.txt when cosign is installed.
-    function Test-ChecksumsSignature([string]$Checksums, [string]$TempDir) {
-        if (-not (Get-Command cosign -ErrorAction SilentlyContinue)) {
-            Write-Log 'cosign not found, skipping signature verification (checksum only)'
+    # Verify the GitHub attestation of checksums.txt when gh is installed and signed in.
+    function Test-ChecksumsAttestation([string]$Checksums, [string]$TempDir) {
+        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+            Write-Log 'gh not found, skipping attestation verification (checksum only)'
             return
-        }
-        $bundle = Join-Path $TempDir 'checksums.txt.sigstore.json'
-        try {
-            Invoke-WebRequest -Uri (Get-ReleaseUrl 'checksums.txt.sigstore.json') -OutFile $bundle -UseBasicParsing
-        } catch {
-            if ($env:MQ_ALLOW_UNSIGNED -eq '1') {
-                Write-Warn 'Could not download the signature bundle, continuing because MQ_ALLOW_UNSIGNED=1'
-                return
-            }
-            throw "Could not download the signature bundle for $Version. Set MQ_ALLOW_UNSIGNED=1 only for releases published before signing"
         }
         $file = Join-Path $TempDir 'checksums.txt'
         [IO.File]::WriteAllText($file, $Checksums)
@@ -92,15 +82,25 @@ function Install-Mq {
         $prevPref = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            & cosign verify-blob --bundle $bundle `
-                --certificate-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$Version" `
-                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' $file *> $null
+            & gh auth status *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Log 'gh is not signed in, skipping attestation verification (checksum only)'
+                return
+            }
+            & gh attestation verify $file --repo $repo `
+                --cert-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$Version" *> $null
             $exitCode = $LASTEXITCODE
         } finally {
             $ErrorActionPreference = $prevPref
         }
-        if ($exitCode -ne 0) { throw 'Signature verification failed for checksums.txt, aborting installation' }
-        Write-Log 'Signature verified for checksums.txt'
+        if ($exitCode -ne 0) {
+            if ($env:MQ_ALLOW_UNATTESTED -eq '1') {
+                Write-Warn 'Attestation verification failed, continuing because MQ_ALLOW_UNATTESTED=1'
+                return
+            }
+            throw 'Attestation verification failed for checksums.txt, aborting installation. Set MQ_ALLOW_UNATTESTED=1 only for releases published before attestation'
+        }
+        Write-Log 'Attestation verified for checksums.txt'
     }
 
     function Install-Binary([string]$Name, [string]$Target, [string]$Checksums, [string]$TempDir) {
@@ -155,7 +155,7 @@ function Install-Mq {
         Write-Log 'Downloading checksums'
         $checksums = (Invoke-WebRequest -Uri (Get-ReleaseUrl 'checksums.txt') -UseBasicParsing).Content
         if ($checksums -is [byte[]]) { $checksums = [Text.Encoding]::UTF8.GetString($checksums) }
-        Test-ChecksumsSignature $checksums $tempDir
+        Test-ChecksumsAttestation $checksums $tempDir
 
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
         Install-Binary 'mq' $target $checksums $tempDir
