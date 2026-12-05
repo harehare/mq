@@ -119,25 +119,6 @@ test-mq:
 bench-mq:
     cargo run --release -p mq-bench -- crates/mq-lang/benches/mq_benches.mq
 
-# Peak RSS of `mq` on generated Markdown: 2.7 MB of headings, links, lists and tables, and 0.8 MB of small blocks.
-peak-rss:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    MQ_FORBID_DEBUGGER=1 cargo build -q --release -p mq-run --bin mq
-    dir=$(mktemp -d)
-    trap 'rm -rf "$dir"' EXIT
-    awk 'BEGIN { for (i = 0; i < 12369; i++) printf "## Section %d\n\nSome *text* with a [link](https://example.com/%d \"t\") and `code` and **bold** words here.\n\n- item one [a](u%d)\n- item two\n  - nested **x**\n\n| a | b | c |\n|---|:-:|--:|\n| 1 | 2 | 3 |\n| x | y | z |\n\n", i, i, i }' > "$dir/mixed.md"
-    awk 'BEGIN { for (i = 0; i < 35749; i++) printf "p%d\n\n- a\n\n# h%d\n\n", i, i }' > "$dir/small.md"
-    if [[ "$(uname)" == Darwin ]]; then
-        rss() { /usr/bin/time -l "$@" 2>&1 >/dev/null | awk '/maximum resident/ { printf "%.1f MB", $1 / 1048576 }'; }
-    else
-        rss() { /usr/bin/time -v "$@" 2>&1 >/dev/null | awk '/Maximum resident/ { printf "%.1f MB", $6 / 1024 }'; }
-    fi
-    for input in mixed small; do
-        cp "$dir/$input.md" "$dir/update.md"
-        echo "$input: . $(rss target/release/mq . "$dir/$input.md"), -U -i $(rss target/release/mq -U -i . "$dir/update.md"), -A sort $(rss target/release/mq -A sort "$dir/$input.md")"
-    done
-
 # Time mq-check per input and pipeline stage (divan).
 bench-check:
     cargo bench -p mq-check --bench benchmark
