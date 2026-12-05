@@ -6,7 +6,7 @@ use crate::html_to_markdown::ConversionOptions;
 use crate::node::ListStyle;
 use crate::node::{
     Code, ColorTheme, Node, Position, RenderOptions, TableAlign, TableCell, indent_lines, list_own_prefix_width,
-    reindent_all_lines, render_before, render_cell_values, render_values_block, separated_from,
+    opens_text, reindent_all_lines, render_before, render_cell_values, render_values_block, separated_from,
 };
 #[cfg(any(feature = "json", feature = "html-to-markdown"))]
 use miette::miette;
@@ -82,6 +82,16 @@ pub(crate) fn last_line(position: &Position, node: Option<&Node>) -> u32 {
     }
 }
 
+fn same_paragraph(nodes: &[Node]) -> bool {
+    nodes.iter().all(Node::is_paragraph_text)
+        && nodes
+            .windows(2)
+            .all(|pair| match (pair[0].position(), pair[1].position()) {
+                (Some(prev), Some(next)) => prev.end.line == next.start.line && prev.end.column <= next.start.column,
+                _ => false,
+            })
+}
+
 /// The number of line endings before `node`, from the lines between it and the node written before.
 /// A node that starts at or before the previous one, such as a repeated or reordered query result,
 /// has no gap in the source, so it is written as a block of its own.
@@ -130,6 +140,10 @@ impl Markdown {
         let mut pre_position: Option<Position> = None;
         // The last node written; nodes that render empty (dropped query results) are skipped.
         let mut prev_index: Option<usize> = None;
+        // A skipped line ending after `prev_index`, inside the paragraph of that node.
+        let mut soft_break: Option<usize> = None;
+        // Whether the last node written followed other content on its line.
+        let mut previous_inline = false;
         let mut is_first = true;
         let mut current_table_row: Option<usize> = None;
         let mut in_table = false;
@@ -152,6 +166,7 @@ impl Markdown {
 
         for (i, node) in nodes.iter().enumerate() {
             let prev_node = prev_index.and_then(|j| nodes.get(j));
+            let pending_break = soft_break.take();
 
             if let Node::TableCell(TableCell {
                 row, column, values, ..
@@ -220,6 +235,7 @@ impl Markdown {
                 prev_index = Some(i);
                 is_first = false;
                 in_table = true;
+                previous_inline = false;
                 continue;
             }
 
@@ -234,6 +250,7 @@ impl Markdown {
                 prev_index = Some(i);
                 is_first = false;
                 in_table = true;
+                previous_inline = false;
                 continue;
             }
 
@@ -286,6 +303,11 @@ impl Markdown {
                 // Results kept apart by dropped ones are written one line apart.
                 pre_position = None;
                 previous_rendered = previous;
+                soft_break = if matches!(node, Node::Text(crate::Text { value, .. }) if value == "\n") {
+                    prev_index.filter(|&j| same_paragraph(&nodes[j..=i])).map(|_| i)
+                } else {
+                    pending_break
+                };
                 continue;
             }
             previous_rendered = plain.then(|| value.clone());
@@ -298,7 +320,18 @@ impl Markdown {
                     line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first)
                 };
 
-                new_line_count = separated_from(new_line_count, prev_node, node, &value);
+                // A node on the line a skipped line ending leads to continues the paragraph. So does
+                // paragraph text one line further down, left there by a dropped multiline inline node:
+                // a new paragraph would need a blank line in between.
+                let line_ending = pending_break.map(|j| &nodes[j]).filter(|line_ending| {
+                    line_ending.position().is_some_and(|p| {
+                        p.end.line == pos.start.line || (p.end.line + 1 == pos.start.line && opens_text(node))
+                    })
+                });
+                new_line_count = match line_ending {
+                    Some(line_ending) => separated_from(new_line_count, Some(line_ending), false, node, &value),
+                    None => separated_from(new_line_count, prev_node, previous_inline, node, &value),
+                };
 
                 // An item that starts on the line of the marker that holds it follows it directly.
                 let value =
@@ -325,6 +358,7 @@ impl Markdown {
                 }
 
                 pre_position = Some(pos.clone());
+                previous_inline = new_line_count == 0 && !buffer.is_empty() && !buffer.ends_with('\n');
 
                 for _ in 0..new_line_count {
                     buffer.push('\n');
@@ -338,6 +372,7 @@ impl Markdown {
                     }
                 }
                 pre_position = None;
+                previous_inline = false;
                 buffer.push_str(&value);
             }
 
@@ -900,6 +935,85 @@ mod tests {
         let mut md = Markdown::from_markdown_str(input).unwrap();
         md.nodes.iter_mut().for_each(Node::strip_positions);
         assert_eq!(md.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::after_a_paragraph("Intro\n# Install\n\nRun.\n", "Intro\n\nReplacement\n\nRun.\n")]
+    #[case::after_a_list_item("- a\n# Install\n\nRun.\n", "- a\n\nReplacement\n\nRun.\n")]
+    #[case::after_a_nested_list_item("- a\n  - b\n# Install\n", "- a\n  - b\n\nReplacement\n")]
+    #[case::before_a_paragraph("# Install\nIntro\n", "Replacement\n\nIntro\n")]
+    #[case::after_inline_html("a <b>x</b>\n# Install\n", "a <b>x</b>\n\nReplacement\n")]
+    #[case::before_inline_html("# Install\n<span>x</span> y\n", "Replacement\n\n<span>x</span> y\n")]
+    #[case::after_a_comment_block("<!-- c -->\n# Install\n", "<!-- c -->\nReplacement\n")]
+    #[case::before_an_html_block("# Install\n<div>\nx\n</div>\n", "Replacement\n<div>\nx\n</div>\n")]
+    #[case::after_inline_html_looking_like_a_block("Intro <pre\n/>\n# Install\n", "Intro <pre\n/>\n\nReplacement\n")]
+    fn test_paragraph_replacing_a_heading_stays_apart(#[case] input: &str, #[case] expected: &str) {
+        let mut md = Markdown::from_markdown_str(input).unwrap();
+        let heading = md
+            .nodes
+            .iter_mut()
+            .find(|node| matches!(node, Node::Heading(_)))
+            .unwrap();
+        *heading = Node::Text(crate::Text {
+            value: "Replacement".to_string(),
+            position: heading.position(),
+        });
+        assert_eq!(md.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::before_a_paragraph("*Keep*\n[Remove](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
+    #[case::inside_a_paragraph("*Keep*\n[Remove](https://example.com) next\n", "*Keep*\n next\n")]
+    #[case::multiline_inside_a_paragraph("*Keep*\n[Remove\nme](https://example.com) next\n", "*Keep*\n next\n")]
+    #[case::all_of_a_paragraph_after_a_quote(
+        "> Keep\n\n[First](https://example.com)\n[Second\nlink](https://example.com) Next\n",
+        "> Keep\n\n Next\n"
+    )]
+    #[case::multiline_before_a_paragraph("*Keep*\n[Remove\nme](https://example.com)\n\nNext\n", "*Keep*\n\nNext\n")]
+    #[case::before_a_soft_break_between_spans(
+        "*First*[Remove](https://example.com)\n*Second*\n",
+        "*First*\n*Second*\n"
+    )]
+    #[case::on_a_line_of_its_own_between_spans(
+        "*First*\n[Remove](https://example.com)\n*Second*\n",
+        "*First*\n*Second*\n"
+    )]
+    #[case::before_an_html_block(
+        "*Keep*\n[Remove](https://example.com)\n<div>\nx\n</div>\n",
+        "*Keep*\n<div>\nx\n</div>\n"
+    )]
+    fn test_removing_the_last_inline_node_of_a_line(#[case] input: &str, #[case] expected: &str) {
+        let mut md = Markdown::from_markdown_str(input).unwrap();
+        md.nodes.retain(|node| !matches!(node, Node::Link(_)));
+        assert_eq!(md.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::soft_breaks("a\n*b*\nc\n")]
+    #[case::soft_break_between_spans("*First*\n*Second*\n")]
+    #[case::hard_break("a\\\n*b*\n")]
+    #[case::html_after_a_paragraph("a\n<div>\nb\n</div>\n")]
+    #[case::html_after_a_list("- a\n<!-- c -->\n")]
+    #[case::links_on_their_own_lines("[a](u)\n[b](v)\n")]
+    #[case::inline_html_on_the_next_line("a\n<b>x</b>\n")]
+    #[case::indented_comment_in_a_tight_list("- a\n   <!-- note -->\n- b\n")]
+    #[case::block_tag_split_after_its_name("a\n<div\nclass=\"x\">\nb\n</div>\n")]
+    fn test_adjacent_lines_stay_together(#[case] input: &str) {
+        assert_eq!(Markdown::from_markdown_str(input).unwrap().to_string(), input);
+    }
+
+    #[test]
+    fn test_trailing_space_before_a_soft_break_keeps_the_paragraph() {
+        let md = Markdown::from_markdown_str("*First* \n*Second*\n").unwrap();
+        assert_eq!(md.to_string(), "*First*\n*Second*\n");
+    }
+
+    #[test]
+    fn test_indented_comment_keeps_a_list_tight() {
+        let html = Markdown::from_markdown_str("- a\n   <!-- note -->\n- b\n")
+            .unwrap()
+            .to_html();
+        assert!(!html.contains("<p>"), "{html}");
     }
 
     #[test]

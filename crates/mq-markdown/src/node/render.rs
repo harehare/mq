@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::markdown::last_line;
+use crate::parser::html_flow::{self, Kind as HtmlKind};
 use std::cell::Cell;
 
 thread_local! {
@@ -831,8 +832,15 @@ pub(crate) fn render_values(values: &[Node], options: &RenderOptions, theme: &Co
 }
 
 /// The number of line endings to write before `node` after `previous`, raised to a blank line where
-/// the node would otherwise read back as part of `previous`.
-pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, rendered: &str) -> u32 {
+/// the node would otherwise read back as part of `previous`. `previous_inline` tells that `previous`
+/// was written after other content on its line.
+pub(crate) fn separated_from(
+    count: u32,
+    previous: Option<&Node>,
+    previous_inline: bool,
+    node: &Node,
+    rendered: &str,
+) -> u32 {
     if count >= 2 {
         return count;
     }
@@ -846,7 +854,38 @@ pub(crate) fn separated_from(count: u32, previous: Option<&Node>, node: &Node, r
         && previous.is_some_and(Node::is_paragraph_text);
     // A footnote ends where the next line starts, so a block after it needs a blank line.
     let footnote = matches!(previous, Some(Node::Footnote(_))) && !matches!(node, Node::Footnote(_));
-    if lazy || setext || footnote { 2 } else { count }
+    let holds_text = |node: &Node| match node {
+        Node::List(_) => true,
+        Node::Text(Text { value, .. }) => !value.ends_with('\n'),
+        // HTML after inline content is part of a paragraph, whatever its first line looks like.
+        Node::Html(Html { value, .. }) => {
+            previous_inline
+                || matches!(
+                    html_block_kind(value),
+                    None | Some(HtmlKind::Basic | HtmlKind::Complete)
+                )
+        }
+        node => node.is_paragraph_text(),
+    };
+    let joined = count == 1 && opens_text(node) && previous.is_some_and(holds_text);
+    if lazy || setext || footnote || joined { 2 } else { count }
+}
+
+/// Whether `node` reads back as paragraph text rather than opening a block of its own when it
+/// follows paragraph text on the next line.
+pub(crate) fn opens_text(node: &Node) -> bool {
+    match node {
+        Node::Html(Html { value, .. }) => matches!(html_block_kind(value), None | Some(HtmlKind::Complete)),
+        node => node.is_paragraph_text(),
+    }
+}
+
+/// Classifies stored HTML as the parser does: by its first line, without the up to three spaces of
+/// indentation a block may keep.
+fn html_block_kind(value: &str) -> Option<HtmlKind> {
+    let line = value.lines().next().unwrap_or_default();
+    let indent = line.bytes().take(3).take_while(|b| *b == b' ').count();
+    html_flow::start(&line[indent..])
 }
 
 /// Writes an item, or the rest of one that follows the items nested in it, inside a container.
@@ -877,7 +916,8 @@ fn render_list_item(
 }
 
 /// Writes what separates `node` from the one written before it, and trims `rendered` when it follows
-/// the marker that holds it. Not inlined, to keep the frame of the container loop small.
+/// the marker that holds it. Returns whether `node` follows other content on its line. Not inlined,
+/// to keep the frame of the container loop small.
 #[inline(never)]
 fn separate(
     result: &mut String,
@@ -885,26 +925,30 @@ fn separate(
     pre_position: &mut Option<Position>,
     position: Option<Position>,
     previous: Option<&Node>,
+    previous_inline: bool,
     node: &Node,
-) {
+) -> bool {
+    let inline = |result: &String| !result.is_empty() && !result.ends_with('\n');
     if let Some(pos) = position {
         let new_line_count = pre_position
             .as_ref()
             .map(|p: &Position| pos.start.line.saturating_sub(last_line(p, previous)))
             .unwrap_or_default();
-        let new_line_count = separated_from(new_line_count, previous, node, rendered);
+        let new_line_count = separated_from(new_line_count, previous, previous_inline, node, rendered);
         *pre_position = Some(pos);
         result.push_str(&"\n".repeat(new_line_count as usize));
         // An item that starts on the line of the marker that holds it follows it directly.
         if new_line_count == 0 && matches!((previous, node), (Some(Node::List(_)), Node::List(_))) {
             *rendered = rendered.trim_start().to_string();
         }
+        new_line_count == 0 && inline(result)
     } else {
         // Text never follows text inside one paragraph, so without positions that is a new one.
         if pre_position.is_none() && matches!((previous, node), (Some(Node::Text(_)), Node::Text(_))) {
             result.push_str("\n\n");
         }
         *pre_position = None;
+        inline(result)
     }
 }
 
@@ -929,6 +973,8 @@ pub(crate) fn render_values_block(values: &[Node], options: &RenderOptions, them
     let mut previous: Option<&Node> = None;
     // What `render_before` returned for `previous`, or `None` when it is part of a table.
     let mut previous_rendered: Option<String> = None;
+    // Whether `previous` was written after other content on its line.
+    let mut previous_inline = false;
 
     while index < values.len() {
         let first = &values[index];
@@ -960,7 +1006,15 @@ pub(crate) fn render_values_block(values: &[Node], options: &RenderOptions, them
         };
         index = next;
 
-        separate(&mut result, &mut rendered, &mut pre_position, position, previous, first);
+        previous_inline = separate(
+            &mut result,
+            &mut rendered,
+            &mut pre_position,
+            position,
+            previous,
+            previous_inline,
+            first,
+        );
         previous = Some(&values[index - 1]);
         result.push_str(&rendered);
         previous_rendered = (!is_table_part(first)).then_some(rendered);
