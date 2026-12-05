@@ -80,7 +80,7 @@ for node in &doc.nodes {
 
 Frontmatter is a node of its own (`yaml` or `toml`). GFM tables are a sequence of `table_cell` and `table_align` nodes, and task list items are `list` nodes with a `checked` state.
 
-`Node` is an enum with a struct per kind (`Heading`, `Code`, `Link`, `List`, `TableCell`, `Math`, `Footnote`, `MdxJsxFlowElement`, ...), so you can also `match` on it. `NodeKind` lists every kind with its attributes (`AttrSpec`), which is what the mq type checker uses.
+`Node` is an enum with a struct per kind (`Heading`, `Code`, `Link`, `List`, `TableCell`, `Math`, `Footnote`, `MdxJsxFlowElement`, ...), so you can also `match` on it. The larger kinds (`Code`, `Link`, `Image`, `Definition`, ...) are stored in a `Box` to keep `Node` small: build them with `Node::from(Code { .. })`. `NodeKind` lists every kind with its attributes (`AttrSpec`), which is what the mq type checker uses.
 
 ### Frontmatter
 

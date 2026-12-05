@@ -186,21 +186,21 @@ fn map_values_into_owned_moves_nodes_through_the_callback() {
 #[case::heading(Node::Heading(Heading {depth: HeadingDepth::H1, values: vec!["test".to_string().into()], position: None }),
        "test".to_string(),
        Node::Heading(Heading{depth: HeadingDepth::H1, values: vec!["test".to_string().into()], position: None }))]
-#[case::link(Node::Link(Link {url: Url::new("test".to_string()), values: Vec::new(), title: None, position: None }),
+#[case::link(Node::from(Link {url: Url::new("test".to_string()), values: Vec::new(), title: None, position: None }),
        "test".to_string(),
-       Node::Link(Link{url: Url::new("test".to_string()), values: Vec::new(), title: None, position: None }))]
-#[case::image(Node::Image(Image {alt: "test".to_string(), url: "test".to_string(), title: None, position: None }),
+       Node::from(Link {url: Url::new("test".to_string()), values: Vec::new(), title: None, position: None }))]
+#[case::image(Node::from(Image {alt: "test".to_string(), url: "test".to_string(), title: None, position: None }),
        "test".to_string(),
-       Node::Image(Image{alt: "test".to_string(), url: "test".to_string(), title: None, position: None }))]
-#[case::code(Node::Code(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None }),
+       Node::from(Image {alt: "test".to_string(), url: "test".to_string(), title: None, position: None }))]
+#[case::code(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None }),
        "test".to_string(),
-       Node::Code(Code{value: "test".to_string(), lang: None, fence: true, meta: None, position: None }))]
-#[case::footnote_ref(Node::FootnoteRef(FootnoteRef {ident: "test".to_string(), label: None, position: None }),
+       Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None }))]
+#[case::footnote_ref(Node::from(FootnoteRef {ident: "test".to_string(), label: None, position: None }),
        "test".to_string(),
-       Node::FootnoteRef(FootnoteRef{ident: "test".to_string(), label: Some("test".to_string()), position: None }))]
-#[case::footnote(Node::Footnote(Footnote {ident: "test".to_string(), values: Vec::new(), position: None }),
+       Node::from(FootnoteRef {ident: "test".to_string(), label: Some("test".to_string()), position: None }))]
+#[case::footnote(Node::from(Footnote {ident: "test".to_string(), values: Vec::new(), position: None }),
        "test".to_string(),
-       Node::Footnote(Footnote{ident: "test".to_string(), values: Vec::new(), position: None }))]
+       Node::from(Footnote {ident: "test".to_string(), values: Vec::new(), position: None }))]
 #[case::list(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 0, checked: None, ordered: false, values: vec!["test".to_string().into()], position: None }),
        "test".to_string(),
        Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 0, checked: None, ordered: false, values: vec!["test".to_string().into()], position: None }))]
@@ -239,15 +239,15 @@ fn map_values_into_owned_moves_nodes_through_the_callback() {
 #[case::table_cell(Node::TableCell(TableCell{values: vec!["test1".to_string().into()], row:0, column:1, position: None}),
         "test2".to_string(),
         Node::TableCell(TableCell{values: vec!["test2".to_string().into()], row:0, column:1, position: None}),)]
-#[case::link_ref(Node::LinkRef(LinkRef{ident: "test2".to_string(), values: vec![attr_keys::VALUE.to_string().into()], label: Some("test2".to_string()), position: None}),
+#[case::link_ref(Node::from(LinkRef {ident: "test2".to_string(), values: vec![attr_keys::VALUE.to_string().into()], label: Some("test2".to_string()), position: None}),
         "test2".to_string(),
-        Node::LinkRef(LinkRef{ident: "test2".to_string(), values: vec![attr_keys::VALUE.to_string().into()], label: Some("test2".to_string()), position: None}),)]
-#[case::image_ref(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "test1".to_string(), label: None, position: None}),
+        Node::from(LinkRef {ident: "test2".to_string(), values: vec![attr_keys::VALUE.to_string().into()], label: Some("test2".to_string()), position: None}),)]
+#[case::image_ref(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "test1".to_string(), label: None, position: None}),
         "test2".to_string(),
-        Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "test2".to_string(), label: Some("test2".to_string()), position: None}),)]
-#[case::definition(Node::Definition(Definition{ url: Url::new(attr_keys::URL.to_string()), title: None, ident: "test1".to_string(), label: None, position: None}),
+        Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "test2".to_string(), label: Some("test2".to_string()), position: None}),)]
+#[case::definition(Node::from(Definition { url: Url::new(attr_keys::URL.to_string()), title: None, ident: "test1".to_string(), label: None, position: None}),
         "test2".to_string(),
-        Node::Definition(Definition{url: Url::new("test2".to_string()), title: None, ident: "test1".to_string(), label: None, position: None}),)]
+        Node::from(Definition {url: Url::new("test2".to_string()), title: None, ident: "test1".to_string(), label: None, position: None}),)]
 #[case::break_(Node::Break(Break{ position: None}),
         "test".to_string(),
         Node::Break(Break{position: None}))]
@@ -263,27 +263,27 @@ fn map_values_into_owned_moves_nodes_through_the_callback() {
 #[case::mdx_js_esm(Node::MdxJsEsm(MdxJsEsm{value: "test".into(), position: None}),
        "updated".to_string(),
        Node::MdxJsEsm(MdxJsEsm{value: "updated".into(), position: None}))]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{
+#[case(Node::from(MdxJsxFlowElement {
         name: Some("div".to_string()),
         attributes: Vec::new(),
         children: vec!["test".to_string().into()],
         position: None
     }),
     "updated".to_string(),
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{
+    Node::from(MdxJsxFlowElement {
         name: Some("div".to_string()),
         attributes: Vec::new(),
         children: vec!["updated".to_string().into()],
         position: None
     }))]
-#[case::mdx_jsx_text_element(Node::MdxJsxTextElement(MdxJsxTextElement{
+#[case::mdx_jsx_text_element(Node::from(MdxJsxTextElement {
         name: Some("span".into()),
         attributes: Vec::new(),
         children: vec!["test".to_string().into()],
         position: None
     }),
     "updated".to_string(),
-    Node::MdxJsxTextElement(MdxJsxTextElement{
+    Node::from(MdxJsxTextElement {
         name: Some("span".into()),
         attributes: Vec::new(),
         children: vec!["updated".to_string().into()],
@@ -382,10 +382,10 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
     "new",
     0,
     Node::Text(Text{value: "plain text".to_string(), position: None}))]
-#[case(Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: None}),
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}),
     "new",
     0,
-    Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: None}))]
+    Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}))]
 #[case(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 1, checked: Some(true), ordered: false, values: vec![
     Node::Text(Text{value: "first".to_string(), position: None})
 ], position: None}),
@@ -402,14 +402,14 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
     Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 1, checked: None, ordered: false, values: vec![
         Node::Text(Text{value: "first".to_string(), position: None})
     ], position: None}))]
-#[case::link_ref(Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![
+#[case::link_ref(Node::from(LinkRef {ident: "id".to_string(), values: vec![
         Node::Text(Text{value: "first".to_string(), position: None}),
         Node::Text(Text{value: "second".to_string(), position: None})
-    ], label: None, position: None}), "new", 0, Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![
+    ], label: None, position: None}), "new", 0, Node::from(LinkRef {ident: "id".to_string(), values: vec![
         Node::Text(Text{value: "new".to_string(), position: None}),
         Node::Text(Text{value: "second".to_string(), position: None})
     ], label: None, position: None}))]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{
+#[case(Node::from(MdxJsxFlowElement {
         name: Some("div".to_string()),
         attributes: Vec::new(),
         children: vec![
@@ -420,7 +420,7 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
     }),
     "new",
     0,
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{
+    Node::from(MdxJsxFlowElement {
         name: Some("div".to_string()),
         attributes: Vec::new(),
         children: vec![
@@ -429,7 +429,7 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
         ],
         position: None
     }))]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{
+#[case(Node::from(MdxJsxFlowElement {
         name: Some("div".to_string()),
         attributes: Vec::new(),
         children: vec![
@@ -440,7 +440,7 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
     }),
     "new",
     1,
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{
+    Node::from(MdxJsxFlowElement {
         name: Some("div".to_string()),
         attributes: Vec::new(),
         children: vec![
@@ -449,7 +449,7 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
         ],
         position: None
     }))]
-#[case(Node::MdxJsxTextElement(MdxJsxTextElement{
+#[case(Node::from(MdxJsxTextElement {
         name: Some("span".into()),
         attributes: Vec::new(),
         children: vec![
@@ -460,7 +460,7 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
     }),
     "new",
     0,
-    Node::MdxJsxTextElement(MdxJsxTextElement{
+    Node::from(MdxJsxTextElement {
         name: Some("span".into()),
         attributes: Vec::new(),
         children: vec![
@@ -469,7 +469,7 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
         ],
         position: None
     }))]
-#[case(Node::MdxJsxTextElement(MdxJsxTextElement{
+#[case(Node::from(MdxJsxTextElement {
         name: Some("span".into()),
         attributes: Vec::new(),
         children: vec![
@@ -480,7 +480,7 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
     }),
     "new",
     1,
-    Node::MdxJsxTextElement(MdxJsxTextElement{
+    Node::from(MdxJsxTextElement {
         name: Some("span".into()),
         attributes: Vec::new(),
         children: vec![
@@ -540,38 +540,38 @@ fn test_is_delete(#[case] node: Node, #[case] expected: bool) {
 }
 
 #[rstest]
-#[case(Node::Link(Link{url: Url::new("test".to_string()), values: Vec::new(), title: None, position: None}), true)]
+#[case(Node::from(Link {url: Url::new("test".to_string()), values: Vec::new(), title: None, position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_link(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_link(), expected);
 }
 
 #[rstest]
-#[case(Node::LinkRef(LinkRef{ident: "test".to_string(), values: Vec::new(), label: None, position: None}), true)]
+#[case(Node::from(LinkRef {ident: "test".to_string(), values: Vec::new(), label: None, position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_link_ref(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_link_ref(), expected);
 }
 
 #[rstest]
-#[case(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: "test".to_string(), title: None, position: None}), true)]
+#[case(Node::from(Image {alt: attr_keys::ALT.to_string(), url: "test".to_string(), title: None, position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_image(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_image(), expected);
 }
 
 #[rstest]
-#[case(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "test".to_string(), label: None, position: None}), true)]
+#[case(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "test".to_string(), label: None, position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_image_ref(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_image_ref(), expected);
 }
 
 #[rstest]
-#[case(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), true, Some("rust".into()))]
-#[case(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), false, Some("python".into()))]
-#[case(Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), true, None)]
-#[case(Node::Code(Code{value: "code".to_string(), lang: None, fence: false, meta: None, position: None}), true, None)]
+#[case(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), true, Some("rust".into()))]
+#[case(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), false, Some("python".into()))]
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), true, None)]
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None}), true, None)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false, None)]
 fn test_is_code(#[case] node: Node, #[case] expected: bool, #[case] lang: Option<SmolStr>) {
     assert_eq!(node.is_code(lang), expected);
@@ -602,10 +602,10 @@ fn test_is_blockquote(#[case] node: Node, #[case] expected: bool) {
 
 #[cfg(feature = "wikilink")]
 #[rstest]
-#[case(Node::WikiLink(WikiLink{target: "target".to_string(), text: None, position: None}), true)]
-#[case(Node::WikiLink(WikiLink{target: "Three laws of motion".to_string(), text: Some("Newton".to_string()), position: None}), true)]
-#[case(Node::Link(Link{url: Url::new("https://example.com".to_string()), values: Vec::new(), title: None, position: None}), false)]
-#[case(Node::Link(Link{url: Url::new("relative.md".to_string()), values: Vec::new(), title: None, position: None}), false)]
+#[case(Node::from(WikiLink {target: "target".to_string(), text: None, position: None}), true)]
+#[case(Node::from(WikiLink {target: "Three laws of motion".to_string(), text: Some("Newton".to_string()), position: None}), true)]
+#[case(Node::from(Link {url: Url::new("https://example.com".to_string()), values: Vec::new(), title: None, position: None}), false)]
+#[case(Node::from(Link {url: Url::new("relative.md".to_string()), values: Vec::new(), title: None, position: None}), false)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 #[case(Node::Text(Text{value: "[[target]]".to_string(), position: None}), false)]
 fn test_is_wikilink(#[case] node: Node, #[case] expected: bool) {
@@ -614,10 +614,10 @@ fn test_is_wikilink(#[case] node: Node, #[case] expected: bool) {
 
 #[cfg(feature = "wikilink")]
 #[rstest]
-#[case(Node::WikiLink(WikiLink{target: "target".to_string(), text: None, position: None}), true)]
-#[case(Node::WikiLink(WikiLink{target: "Three laws of motion".to_string(), text: Some("Newton".to_string()), position: None}), true)]
-#[case(Node::Link(Link{url: Url::new("https://example.com".to_string()), values: Vec::new(), title: None, position: None}), true)]
-#[case(Node::Link(Link{url: Url::new("relative.md".to_string()), values: Vec::new(), title: None, position: None}), true)]
+#[case(Node::from(WikiLink {target: "target".to_string(), text: None, position: None}), true)]
+#[case(Node::from(WikiLink {target: "Three laws of motion".to_string(), text: Some("Newton".to_string()), position: None}), true)]
+#[case(Node::from(Link {url: Url::new("https://example.com".to_string()), values: Vec::new(), title: None, position: None}), true)]
+#[case(Node::from(Link {url: Url::new("relative.md".to_string()), values: Vec::new(), title: None, position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_link_includes_wikilink(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_link(), expected);
@@ -625,11 +625,11 @@ fn test_is_link_includes_wikilink(#[case] node: Node, #[case] expected: bool) {
 
 #[cfg(feature = "wikilink")]
 #[rstest]
-#[case(Node::WikiLink(WikiLink{target: "target".to_string(), text: None, position: None}), "url", Some(AttrValue::String("target".to_string())))]
-#[case(Node::WikiLink(WikiLink{target: "target".to_string(), text: None, position: None}), "value", Some(AttrValue::String("target".to_string())))]
-#[case(Node::WikiLink(WikiLink{target: "target".to_string(), text: Some("display".to_string()), position: None}), "url", Some(AttrValue::String("target".to_string())))]
-#[case(Node::WikiLink(WikiLink{target: "target".to_string(), text: Some("display".to_string()), position: None}), "value", Some(AttrValue::String("display".to_string())))]
-#[case(Node::WikiLink(WikiLink{target: "target".to_string(), text: None, position: None}), "title", None)]
+#[case(Node::from(WikiLink {target: "target".to_string(), text: None, position: None}), "url", Some(AttrValue::String("target".to_string())))]
+#[case(Node::from(WikiLink {target: "target".to_string(), text: None, position: None}), "value", Some(AttrValue::String("target".to_string())))]
+#[case(Node::from(WikiLink {target: "target".to_string(), text: Some("display".to_string()), position: None}), "url", Some(AttrValue::String("target".to_string())))]
+#[case(Node::from(WikiLink {target: "target".to_string(), text: Some("display".to_string()), position: None}), "value", Some(AttrValue::String("display".to_string())))]
+#[case(Node::from(WikiLink {target: "target".to_string(), text: None, position: None}), "title", None)]
 fn test_wikilink_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Option<AttrValue>) {
     assert_eq!(node.attr(attr), expected);
 }
@@ -638,15 +638,15 @@ fn test_wikilink_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: 
 #[rstest]
 // no display text: with_value sets target
 #[case(
-    Node::WikiLink(WikiLink{target: "target".to_string(), text: None, position: None}),
+    Node::from(WikiLink {target: "target".to_string(), text: None, position: None}),
     "new-target",
-    Node::WikiLink(WikiLink{target: "new-target".to_string(), text: None, position: None})
+    Node::from(WikiLink {target: "new-target".to_string(), text: None, position: None})
 )]
 // with display text: with_value sets text, not target
 #[case(
-    Node::WikiLink(WikiLink{target: "page".to_string(), text: Some("Display Text".to_string()), position: None}),
+    Node::from(WikiLink {target: "page".to_string(), text: Some("Display Text".to_string()), position: None}),
     "DISPLAY TEXT",
-    Node::WikiLink(WikiLink{target: "page".to_string(), text: Some("DISPLAY TEXT".to_string()), position: None})
+    Node::from(WikiLink {target: "page".to_string(), text: Some("DISPLAY TEXT".to_string()), position: None})
 )]
 fn test_wikilink_with_value(#[case] node: Node, #[case] value: &str, #[case] expected: Node) {
     assert_eq!(node.clone().with_value(value), expected);
@@ -687,14 +687,14 @@ fn test_node_value(#[case] actual: Vec<Node>, #[case] expected: Vec<Node>) {
 }
 
 #[rstest]
-#[case(Node::Footnote(Footnote{ident: "test".to_string(), values: Vec::new(), position: None}), true)]
+#[case(Node::from(Footnote {ident: "test".to_string(), values: Vec::new(), position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_footnote(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_footnote(), expected);
 }
 
 #[rstest]
-#[case(Node::FootnoteRef(FootnoteRef{ident: "test".to_string(), label: None, position: None}), true)]
+#[case(Node::from(FootnoteRef {ident: "test".to_string(), label: None, position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_footnote_ref(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_footnote_ref(), expected);
@@ -729,7 +729,7 @@ fn test_is_toml(#[case] node: Node, #[case] expected: bool) {
 }
 
 #[rstest]
-#[case(Node::Definition(Definition{ident: attr_keys::IDENT.to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}), true)]
+#[case(Node::from(Definition {ident: attr_keys::IDENT.to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_definition(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_definition(), expected);
@@ -757,14 +757,14 @@ fn test_is_mdx_text_expression(#[case] node: Node, #[case] expected: bool) {
 }
 
 #[rstest]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{name: None, attributes: Vec::new(), children: Vec::new(), position: None}), true)]
+#[case(Node::from(MdxJsxFlowElement {name: None, attributes: Vec::new(), children: Vec::new(), position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_mdx_jsx_flow_element(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_mdx_jsx_flow_element(), expected);
 }
 
 #[rstest]
-#[case(Node::MdxJsxTextElement(MdxJsxTextElement{name: None, attributes: Vec::new(), children: Vec::new(), position: None}), true)]
+#[case(Node::from(MdxJsxTextElement {name: None, attributes: Vec::new(), children: Vec::new(), position: None}), true)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false)]
 fn test_is_mdx_jsx_text_element(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_mdx_jsx_text_element(), expected);
@@ -806,21 +806,21 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
 #[case::table_align(Node::TableAlign(TableAlign{align: vec![TableAlignKind::Left, TableAlignKind::Right, TableAlignKind::Center, TableAlignKind::None], position: None}), RenderOptions::default(), "|:---|---:|:---:|---|")]
 #[case::block_quote(Node::Blockquote(Blockquote{values: vec!["test".to_string().into()], position: None}), RenderOptions::default(), "> test")]
 #[case::block_quote(Node::Blockquote(Blockquote{values: vec!["test\ntest2".to_string().into()], position: None}), RenderOptions::default(), "> test\n> test2")]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), RenderOptions::default(), "```rust\ncode\n```")]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "```\ncode\n```")]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: None, fence: false, meta: None, position: None}), RenderOptions::default(), "    code")]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: Some("meta".to_string()), position: None}), RenderOptions::default(), "```rust meta\ncode\n```")]
-#[case::code_empty_body_no_blank_line(Node::Code(Code{value: "".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "```\n```")]
-#[case::code_fence_escalates_past_backtick_run_in_body(Node::Code(Code{value: "aaa\n```".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "````\naaa\n```\n````")]
-#[case::code_fence_escalates_past_longer_run(Node::Code(Code{value: "`````".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "``````\n`````\n``````")]
-#[case::definition(Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: url")]
-#[case::definition(Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: url \"title\"")]
-#[case::definition(Node::Definition(Definition{ident: "id".to_string(), url: Url::new("".to_string()), title: None, label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: <>")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), RenderOptions::default(), "```rust\ncode\n```")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "```\ncode\n```")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None}), RenderOptions::default(), "    code")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: Some("meta".to_string()), position: None}), RenderOptions::default(), "```rust meta\ncode\n```")]
+#[case::code_empty_body_no_blank_line(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "```\n```")]
+#[case::code_fence_escalates_past_backtick_run_in_body(Node::from(Code {value: "aaa\n```".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "````\naaa\n```\n````")]
+#[case::code_fence_escalates_past_longer_run(Node::from(Code {value: "`````".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "``````\n`````\n``````")]
+#[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: url")]
+#[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: url \"title\"")]
+#[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new("".to_string()), title: None, label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: <>")]
 #[case::delete(Node::Delete(Delete{values: vec!["test".to_string().into()], position: None}), RenderOptions::default(), "~~test~~")]
 #[case::emphasis(Node::Emphasis(Emphasis{values: vec!["test".to_string().into()], position: None}), RenderOptions::default(), "*test*")]
 #[case::emphasis_nested_in_emphasis_alternates_delimiter(Node::Emphasis(Emphasis{values: vec![Node::Emphasis(Emphasis{values: vec!["foo".to_string().into()], position: None})], position: None}), RenderOptions::default(), "_*foo*_")]
-#[case::footnote(Node::Footnote(Footnote{ident: "id".to_string(), values: vec![attr_keys::LABEL.to_string().into()], position: None}), RenderOptions::default(), "[^id]: label")]
-#[case::footnote_ref(Node::FootnoteRef(FootnoteRef{ident: attr_keys::LABEL.to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[^label]")]
+#[case::footnote(Node::from(Footnote {ident: "id".to_string(), values: vec![attr_keys::LABEL.to_string().into()], position: None}), RenderOptions::default(), "[^id]: label")]
+#[case::footnote_ref(Node::from(FootnoteRef {ident: attr_keys::LABEL.to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[^label]")]
 #[case::heading(Node::Heading(Heading{depth: HeadingDepth::H1, values: vec!["test".to_string().into()], position: None}), RenderOptions::default(), "# test")]
 #[case::heading(Node::Heading(Heading{depth: HeadingDepth::H3, values: vec!["test".to_string().into()], position: None}), RenderOptions::default(), "### test")]
 #[case::heading_multiline_h1_stays_setext(Node::Heading(Heading{depth: HeadingDepth::H1, values: vec!["Foo\nBar".to_string().into()], position: None}), RenderOptions::default(), "Foo\nBar\n===")]
@@ -831,10 +831,10 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
 #[case::heading_trailing_hash_after_multibyte_char(Node::Heading(Heading{depth: HeadingDepth::H1, values: vec!["foo あ#".to_string().into()], position: None}), RenderOptions::default(), "# foo あ\\#")]
 #[case::heading_no_trailing_hash_unaffected(Node::Heading(Heading{depth: HeadingDepth::H1, values: vec!["foo bar".to_string().into()], position: None}), RenderOptions::default(), "# foo bar")]
 #[case::html(Node::Html(Html{value: "<div>test</div>".to_string(), position: None}), RenderOptions::default(), "<div>test</div>")]
-#[case::image(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}), RenderOptions::default(), "![alt](url)")]
-#[case::image(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: "url with space".to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), RenderOptions::default(), "![alt](<url with space> \"title\")")]
-#[case::image_ref(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some("id".to_string()), position: None}), RenderOptions::default(), "![alt][id]")]
-#[case::image_ref(Node::ImageRef(ImageRef{alt: "id".to_string(), ident: "id".to_string(), label: Some("id".to_string()), position: None}), RenderOptions::default(), "![id]")]
+#[case::image(Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}), RenderOptions::default(), "![alt](url)")]
+#[case::image(Node::from(Image {alt: attr_keys::ALT.to_string(), url: "url with space".to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), RenderOptions::default(), "![alt](<url with space> \"title\")")]
+#[case::image_ref(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some("id".to_string()), position: None}), RenderOptions::default(), "![alt][id]")]
+#[case::image_ref(Node::from(ImageRef {alt: "id".to_string(), ident: "id".to_string(), label: Some("id".to_string()), position: None}), RenderOptions::default(), "![id]")]
 #[case::code_inline(Node::CodeInline(CodeInline{value: "code".into(), position: None}), RenderOptions::default(), "`code`")]
 #[case::code_inline_trailing_backtick_needs_padding(Node::CodeInline(CodeInline{value: "\\[\\`".into(), position: None}), RenderOptions::default(), "`` \\[\\` ``")]
 #[case::code_inline_internal_backtick_escalates_fence(Node::CodeInline(CodeInline{value: "foo ` bar".into(), position: None}), RenderOptions::default(), "``foo ` bar``")]
@@ -842,18 +842,18 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
 #[case::code_inline_leading_trailing_space_needs_extra_padding(Node::CodeInline(CodeInline{value: " `` ".into(), position: None}), RenderOptions::default(), "```  ``  ```")]
 #[case::code_inline_all_spaces_untouched(Node::CodeInline(CodeInline{value: "   ".into(), position: None}), RenderOptions::default(), "`   `")]
 #[case::math_inline(Node::MathInline(MathInline{value: "x^2".into(), position: None}), RenderOptions::default(), "$x^2$")]
-#[case::link(Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), values: vec![attr_keys::VALUE.to_string().into()], position: None}), RenderOptions::default(), "[value](url \"title\")")]
-#[case::link(Node::Link(Link{url: Url::new("".to_string()), title: None, values: vec![attr_keys::VALUE.to_string().into()], position: None}), RenderOptions::default(), "[value](<>)")]
-#[case::link(Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![attr_keys::VALUE.to_string().into()], position: None}), RenderOptions::default(), "[value](url)")]
-#[case::link_ref(Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec!["id".to_string().into()], label: Some("id".to_string()), position: None}), RenderOptions::default(), "[id]")]
-#[case::link_ref(Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec!["open".to_string().into()], label: Some("id".to_string()), position: None}), RenderOptions::default(), "[open][id]")]
+#[case::link(Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), values: vec![attr_keys::VALUE.to_string().into()], position: None}), RenderOptions::default(), "[value](url \"title\")")]
+#[case::link(Node::from(Link {url: Url::new("".to_string()), title: None, values: vec![attr_keys::VALUE.to_string().into()], position: None}), RenderOptions::default(), "[value](<>)")]
+#[case::link(Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![attr_keys::VALUE.to_string().into()], position: None}), RenderOptions::default(), "[value](url)")]
+#[case::link_ref(Node::from(LinkRef {ident: "id".to_string(), values: vec!["id".to_string().into()], label: Some("id".to_string()), position: None}), RenderOptions::default(), "[id]")]
+#[case::link_ref(Node::from(LinkRef {ident: "id".to_string(), values: vec!["open".to_string().into()], label: Some("id".to_string()), position: None}), RenderOptions::default(), "[open][id]")]
 #[case::math(Node::Math(Math{value: "x^2".to_string(), position: None}), RenderOptions::default(), "$$\nx^2\n$$")]
 #[case::strong(Node::Strong(Strong{values: vec!["test".to_string().into()], position: None}), RenderOptions::default(), "**test**")]
 #[case::yaml(Node::Yaml(Yaml{value: "key: value".to_string(), position: None}), RenderOptions::default(), "---\nkey: value\n---")]
 #[case::toml(Node::Toml(Toml{value: "key = \"value\"".to_string(), position: None}), RenderOptions::default(), "+++\nkey = \"value\"\n+++")]
 #[case::break_(Node::Break(Break{position: None}), RenderOptions::default(), "\\\n")]
 #[case::horizontal_rule(Node::HorizontalRule(HorizontalRule{ marker: None,position: None}), RenderOptions::default(), "***")]
-#[case::mdx_jsx_flow_element(Node::MdxJsxFlowElement(MdxJsxFlowElement{
+#[case::mdx_jsx_flow_element(Node::from(MdxJsxFlowElement {
     name: Some("div".to_string()),
     attributes: vec![
         MdxAttributeContent::Property(MdxJsxAttribute {
@@ -866,7 +866,7 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
     ],
     position: None
 }), RenderOptions::default(), "<div className=\"container\">\n  content\n</div>")]
-#[case::mdx_jsx_flow_element(Node::MdxJsxFlowElement(MdxJsxFlowElement{
+#[case::mdx_jsx_flow_element(Node::from(MdxJsxFlowElement {
     name: Some("div".to_string()),
     attributes: vec![
         MdxAttributeContent::Property(MdxJsxAttribute {
@@ -877,13 +877,13 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
     children: Vec::new(),
     position: None
 }), RenderOptions::default(), "<div className=\"container\" />")]
-#[case::mdx_jsx_flow_element(Node::MdxJsxFlowElement(MdxJsxFlowElement{
+#[case::mdx_jsx_flow_element(Node::from(MdxJsxFlowElement {
     name: Some("div".to_string()),
     attributes: Vec::new(),
     children: Vec::new(),
     position: None
 }), RenderOptions::default(), "<div />")]
-#[case::mdx_jsx_text_element(Node::MdxJsxTextElement(MdxJsxTextElement{
+#[case::mdx_jsx_text_element(Node::from(MdxJsxTextElement {
     name: Some("span".into()),
     attributes: vec![
         MdxAttributeContent::Expression("...props".into())
@@ -893,7 +893,7 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
     ],
     position: None
 }), RenderOptions::default(), "<span {...props}>inline</span>")]
-#[case::mdx_jsx_text_element(Node::MdxJsxTextElement(MdxJsxTextElement{
+#[case::mdx_jsx_text_element(Node::from(MdxJsxTextElement {
     name: Some("span".into()),
     attributes: vec![
         MdxAttributeContent::Expression("...props".into())
@@ -902,7 +902,7 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
     ],
     position: None
 }), RenderOptions::default(), "<span {...props} />")]
-#[case::mdx_jsx_text_element(Node::MdxJsxTextElement(MdxJsxTextElement{
+#[case::mdx_jsx_text_element(Node::from(MdxJsxTextElement {
     name: Some("span".into()),
     attributes: vec![
     ],
@@ -958,9 +958,9 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
     Node::Fragment(Fragment{values: vec![Node::Text(Text{value: "".to_string(), position: None})]}),
     Node::Text(Text{value: "world".to_string(), position: None}),
 ]}), RenderOptions::default(), "hello\n\nworld")]
-#[cfg_attr(feature = "wikilink", case::wikilink(Node::WikiLink(WikiLink{target: "target".to_string(), text: None, position: None}), RenderOptions::default(), "[[target]]"))]
-#[cfg_attr(feature = "wikilink", case::wikilink_with_text(Node::WikiLink(WikiLink{target: "target".to_string(), text: Some("display text".to_string()), position: None}), RenderOptions::default(), "[[target|display text]]"))]
-#[cfg_attr(feature = "wikilink", case::wikilink_same_text(Node::WikiLink(WikiLink{target: "target".to_string(), text: Some("target".to_string()), position: None}), RenderOptions::default(), "[[target]]"))]
+#[cfg_attr(feature = "wikilink", case::wikilink(Node::from(WikiLink {target: "target".to_string(), text: None, position: None}), RenderOptions::default(), "[[target]]"))]
+#[cfg_attr(feature = "wikilink", case::wikilink_with_text(Node::from(WikiLink {target: "target".to_string(), text: Some("display text".to_string()), position: None}), RenderOptions::default(), "[[target|display text]]"))]
+#[cfg_attr(feature = "wikilink", case::wikilink_same_text(Node::from(WikiLink {target: "target".to_string(), text: Some("target".to_string()), position: None}), RenderOptions::default(), "[[target]]"))]
 fn test_to_string_with(#[case] node: Node, #[case] options: RenderOptions, #[case] expected: &str) {
     assert_eq!(node.to_string_with(&options), expected);
 }
@@ -1012,7 +1012,7 @@ fn test_node_partial_ord() {
 
     assert_eq!(node4.partial_cmp(&node5), Some(std::cmp::Ordering::Equal));
 
-    let node6 = Node::Code(Code {
+    let node6 = Node::from(Code {
         value: "code".to_string(),
         lang: None,
         fence: true,
@@ -1027,7 +1027,7 @@ fn test_node_partial_ord() {
 #[rstest]
 #[case(Node::Blockquote(Blockquote{values: Vec::new(), position: None}), "blockquote")]
 #[case(Node::Break(Break{position: None}), "break")]
-#[case(Node::Definition(Definition{ident: "".to_string(), url: Url::new("".to_string()), title: None, label: None, position: None}), "definition")]
+#[case(Node::from(Definition {ident: "".to_string(), url: Url::new("".to_string()), title: None, label: None, position: None}), "definition")]
 #[case(Node::Delete(Delete{values: Vec::new(), position: None}), "delete")]
 #[case(Node::Heading(Heading{depth: HeadingDepth::H1, values: Vec::new(), position: None}), "h1")]
 #[case(Node::Heading(Heading{depth: HeadingDepth::H2, values: Vec::new(), position: None}), "h2")]
@@ -1036,28 +1036,28 @@ fn test_node_partial_ord() {
 #[case(Node::Heading(Heading{depth: HeadingDepth::H5, values: Vec::new(), position: None}), "h5")]
 #[case(Node::Heading(Heading{depth: HeadingDepth::H6, values: Vec::new(), position: None}), "h6")]
 #[case(Node::Emphasis(Emphasis{values: Vec::new(), position: None}), "emphasis")]
-#[case(Node::Footnote(Footnote{ident: "".to_string(), values: Vec::new(), position: None}), "footnote")]
-#[case(Node::FootnoteRef(FootnoteRef{ident: "".to_string(), label: None, position: None}), "footnoteref")]
+#[case(Node::from(Footnote {ident: "".to_string(), values: Vec::new(), position: None}), "footnote")]
+#[case(Node::from(FootnoteRef {ident: "".to_string(), label: None, position: None}), "footnoteref")]
 #[case(Node::Html(Html{value: "".to_string(), position: None}), "html")]
 #[case(Node::Yaml(Yaml{value: "".to_string(), position: None}), "yaml")]
 #[case(Node::Toml(Toml{value: "".to_string(), position: None}), "toml")]
-#[case(Node::Image(Image{alt: "".to_string(), url: "".to_string(), title: None, position: None}), "image")]
-#[case(Node::ImageRef(ImageRef{alt: "".to_string(), ident: "".to_string(), label: None, position: None}), "image_ref")]
+#[case(Node::from(Image {alt: "".to_string(), url: "".to_string(), title: None, position: None}), "image")]
+#[case(Node::from(ImageRef {alt: "".to_string(), ident: "".to_string(), label: None, position: None}), "image_ref")]
 #[case(Node::CodeInline(CodeInline{value: "".into(), position: None}), "code_inline")]
 #[case(Node::MathInline(MathInline{value: "".into(), position: None}), "math_inline")]
-#[case(Node::Link(Link{url: Url::new("".to_string()), title: None, values: Vec::new(), position: None}), "link")]
-#[case(Node::LinkRef(LinkRef{ident: "".to_string(), values: Vec::new(), label: None, position: None}), "link_ref")]
+#[case(Node::from(Link {url: Url::new("".to_string()), title: None, values: Vec::new(), position: None}), "link")]
+#[case(Node::from(LinkRef {ident: "".to_string(), values: Vec::new(), label: None, position: None}), "link_ref")]
 #[case(Node::Math(Math{value: "".to_string(), position: None}), "math")]
 #[case(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 0, checked: None, ordered: false, values: Vec::new(), position: None}), "list")]
 #[case(Node::TableAlign(TableAlign{align: Vec::new(), position: None}), "table_align")]
 #[case(Node::TableRow(TableRow{values: Vec::new(), position: None}), "table_row")]
 #[case(Node::TableCell(TableCell{column: 0, row: 0, values: Vec::new(), position: None}), "table_cell")]
-#[case(Node::Code(Code{value: "".to_string(), lang: None, fence: true, meta: None, position: None}), "code")]
+#[case(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: None}), "code")]
 #[case(Node::Strong(Strong{values: Vec::new(), position: None}), "strong")]
 #[case(Node::HorizontalRule(HorizontalRule{ marker: None,position: None}), "Horizontal_rule")]
 #[case(Node::MdxFlowExpression(MdxFlowExpression{value: "".into(), position: None}), "mdx_flow_expression")]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{name: None, attributes: Vec::new(), children: Vec::new(), position: None}), "mdx_jsx_flow_element")]
-#[case(Node::MdxJsxTextElement(MdxJsxTextElement{name: None, attributes: Vec::new(), children: Vec::new(), position: None}), "mdx_jsx_text_element")]
+#[case(Node::from(MdxJsxFlowElement {name: None, attributes: Vec::new(), children: Vec::new(), position: None}), "mdx_jsx_flow_element")]
+#[case(Node::from(MdxJsxTextElement {name: None, attributes: Vec::new(), children: Vec::new(), position: None}), "mdx_jsx_text_element")]
 #[case(Node::MdxTextExpression(MdxTextExpression{value: "".into(), position: None}), "mdx_text_expression")]
 #[case(Node::MdxJsEsm(MdxJsEsm{value: "".into(), position: None}), "mdx_js_esm")]
 #[case(Node::Text(Text{value: "".to_string(), position: None}), "text")]
@@ -1072,19 +1072,19 @@ fn test_name(#[case] node: Node, #[case] expected: &str) {
 #[case(Node::Delete(Delete{values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
 #[case(Node::Heading(Heading{depth: HeadingDepth::H1, values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
 #[case(Node::Emphasis(Emphasis{values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
-#[case(Node::Footnote(Footnote{ident: "test".to_string(), values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
-#[case(Node::FootnoteRef(FootnoteRef{ident: "test".to_string(), label: None, position: None}), "test")]
+#[case(Node::from(Footnote {ident: "test".to_string(), values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
+#[case(Node::from(FootnoteRef {ident: "test".to_string(), label: None, position: None}), "test")]
 #[case(Node::Html(Html{value: "test".to_string(), position: None}), "test")]
 #[case(Node::Yaml(Yaml{value: "test".to_string(), position: None}), "test")]
 #[case(Node::Toml(Toml{value: "test".to_string(), position: None}), "test")]
-#[case(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: "test".to_string(), title: None, position: None}), "test")]
-#[case(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "test".to_string(), label: None, position: None}), "test")]
+#[case(Node::from(Image {alt: attr_keys::ALT.to_string(), url: "test".to_string(), title: None, position: None}), "test")]
+#[case(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "test".to_string(), label: None, position: None}), "test")]
 #[case(Node::CodeInline(CodeInline{value: "test".into(), position: None}), "test")]
 #[case(Node::MathInline(MathInline{value: "test".into(), position: None}), "test")]
-#[case(Node::Link(Link{url: Url::new("test".to_string()), title: None, values: Vec::new(), position: None}), "test")]
-#[case(Node::LinkRef(LinkRef{ident: "test".to_string(), values: Vec::new(), label: None, position: None}), "test")]
+#[case(Node::from(Link {url: Url::new("test".to_string()), title: None, values: Vec::new(), position: None}), "test")]
+#[case(Node::from(LinkRef {ident: "test".to_string(), values: Vec::new(), label: None, position: None}), "test")]
 #[case(Node::Math(Math{value: "test".to_string(), position: None}), "test")]
-#[case(Node::Code(Code{value: "test".to_string(), lang: None, fence: true, meta: None, position: None}), "test")]
+#[case(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None}), "test")]
 #[case(Node::Strong(Strong{values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
 #[case(Node::TableCell(TableCell{column: 0, row: 0, values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
 #[case(Node::TableRow(TableRow{values: vec![Node::TableCell(TableCell{column: 0, row: 0, values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None})], position: None}), "test")]
@@ -1094,8 +1094,8 @@ fn test_name(#[case] node: Node, #[case] expected: &str) {
 #[case(Node::MdxFlowExpression(MdxFlowExpression{value: "test".into(), position: None}), "test")]
 #[case(Node::MdxTextExpression(MdxTextExpression{value: "test".into(), position: None}), "test")]
 #[case(Node::MdxJsEsm(MdxJsEsm{value: "test".into(), position: None}), "test")]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some(attr_keys::NAME.to_string()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "test".to_string(), position: None})],  position: None}), "test")]
-#[case(Node::Definition(Definition{ident: "test".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}), attr_keys::URL)]
+#[case(Node::from(MdxJsxFlowElement {name: Some(attr_keys::NAME.to_string()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "test".to_string(), position: None})],  position: None}), "test")]
+#[case(Node::from(Definition {ident: "test".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}), attr_keys::URL)]
 #[case(Node::Fragment(Fragment {values: vec![Node::Text(Text{value: "test".to_string(), position: None})]}), "test")]
 fn test_value(#[case] node: Node, #[case] expected: &str) {
     assert_eq!(node.value(), expected);
@@ -1109,19 +1109,19 @@ fn test_value(#[case] node: Node, #[case] expected: &str) {
 #[case(Node::Delete(Delete{values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Heading(Heading{depth: HeadingDepth::H1, values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Emphasis(Emphasis{values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::Footnote(Footnote{ident: "".to_string(), values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::FootnoteRef(FootnoteRef{ident: "".to_string(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(Footnote {ident: "".to_string(), values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(FootnoteRef {ident: "".to_string(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Html(Html{value: "".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Yaml(Yaml{value: "".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Toml(Toml{value: "".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::Image(Image{alt: "".to_string(), url: "".to_string(), title: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::ImageRef(ImageRef{alt: "".to_string(), ident: "".to_string(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(Image {alt: "".to_string(), url: "".to_string(), title: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(ImageRef {alt: "".to_string(), ident: "".to_string(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::CodeInline(CodeInline{value: "".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::MathInline(MathInline{value: "".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::Link(Link{url: Url("".to_string()), title: None, values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::LinkRef(LinkRef{ident: "".to_string(), values: Vec::new(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(Link {url: Url("".to_string()), title: None, values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(LinkRef {ident: "".to_string(), values: Vec::new(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Math(Math{value: "".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::Code(Code{value: "".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Strong(Strong{values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::TableCell(TableCell{column: 0, row: 0, values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::TableRow(TableRow{values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
@@ -1131,9 +1131,9 @@ fn test_value(#[case] node: Node, #[case] expected: &str) {
 #[case(Node::MdxFlowExpression(MdxFlowExpression{value: "test".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::MdxTextExpression(MdxTextExpression{value: "test".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::MdxJsEsm(MdxJsEsm{value: "test".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::Definition(Definition{ident: "".to_string(), url: Url("".to_string()), title: None, label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(MdxJsxFlowElement {name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(Definition {ident: "".to_string(), url: Url("".to_string()), title: None, label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Fragment(Fragment{values: Vec::new()}), None)]
 #[case(Node::Fragment(Fragment{values: vec![
     Node::Text(Text{value: "test1".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}),
@@ -1199,7 +1199,7 @@ fn test_position(#[case] node: Node, #[case] expected: Option<Position>) {
     Node::TableCell(TableCell{column: 1, row: 0, values: Vec::new(), position: None})
 ], position: None}), 1, Some(Node::TableCell(TableCell{column: 1, row: 0, values: Vec::new(), position: None})))]
 #[case(Node::Text(Text{value: "plain text".to_string(), position: None}), 0, None)]
-#[case(Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), 0, None)]
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), 0, None)]
 #[case(Node::Html(Html{value: "<div>".to_string(), position: None}), 0, None)]
 fn test_find_at_index(#[case] node: Node, #[case] index: usize, #[case] expected: Option<Node>) {
     assert_eq!(node.find_at_index(index), expected);
@@ -1218,11 +1218,11 @@ fn test_find_at_index(#[case] node: Node, #[case] index: usize, #[case] expected
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
 #[case(Node::Strong(Strong{values: vec!["test".to_string().into()], position: None}),
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
-#[case(Node::Link(Link{url: Url(attr_keys::URL.to_string()), title: None, values: vec!["test".to_string().into()], position: None}),
+#[case(Node::from(Link {url: Url(attr_keys::URL.to_string()), title: None, values: vec!["test".to_string().into()], position: None}),
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
-#[case(Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec!["test".to_string().into()], label: None, position: None}),
+#[case(Node::from(LinkRef {ident: "id".to_string(), values: vec!["test".to_string().into()], label: None, position: None}),
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
-#[case(Node::Footnote(Footnote{ident: "id".to_string(), values: vec!["test".to_string().into()], position: None}),
+#[case(Node::from(Footnote {ident: "id".to_string(), values: vec!["test".to_string().into()], position: None}),
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
 #[case(Node::TableCell(TableCell{column: 0, row: 0, values: vec!["test".to_string().into()], position: None}),
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
@@ -1232,9 +1232,9 @@ fn test_find_at_index(#[case] node: Node, #[case] index: usize, #[case] expected
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}),
        Node::Empty)]
-#[case(Node::Code(Code{value: "test".to_string(), lang: None, fence: true, meta: None, position: None}),
+#[case(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None}),
        Node::Empty)]
-#[case(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
+#[case(Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
        Node::Empty)]
 #[case(Node::Empty, Node::Empty)]
 fn test_to_fragment(#[case] node: Node, #[case] expected: Node) {
@@ -1261,12 +1261,12 @@ fn test_to_fragment(#[case] node: Node, #[case] expected: Node) {
 #[case::list_mixed(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 0, checked: None, ordered: false, values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], position: None}), "kept")]
 #[case::strong_all_empty(Node::Strong(Strong{values: vec![Node::Empty, Node::Empty], position: None}), "")]
 #[case::strong_mixed(Node::Strong(Strong{values: vec![Node::Text(Text{value: "kept".to_string(), position: None}), Node::Empty], position: None}), "kept")]
-#[case::link_all_empty(Node::Link(Link{url: Url(attr_keys::URL.to_string()), title: None, values: vec![Node::Empty, Node::Empty], position: None}), "")]
-#[case::link_mixed(Node::Link(Link{url: Url(attr_keys::URL.to_string()), title: None, values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], position: None}), "kept")]
-#[case::link_ref_all_empty(Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![Node::Empty, Node::Empty], label: None, position: None}), "")]
-#[case::link_ref_mixed(Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], label: None, position: None}), "kept")]
-#[case::footnote_all_empty(Node::Footnote(Footnote{ident: "id".to_string(), values: vec![Node::Empty, Node::Empty], position: None}), "")]
-#[case::footnote_mixed(Node::Footnote(Footnote{ident: "id".to_string(), values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], position: None}), "kept")]
+#[case::link_all_empty(Node::from(Link {url: Url(attr_keys::URL.to_string()), title: None, values: vec![Node::Empty, Node::Empty], position: None}), "")]
+#[case::link_mixed(Node::from(Link {url: Url(attr_keys::URL.to_string()), title: None, values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], position: None}), "kept")]
+#[case::link_ref_all_empty(Node::from(LinkRef {ident: "id".to_string(), values: vec![Node::Empty, Node::Empty], label: None, position: None}), "")]
+#[case::link_ref_mixed(Node::from(LinkRef {ident: "id".to_string(), values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], label: None, position: None}), "kept")]
+#[case::footnote_all_empty(Node::from(Footnote {ident: "id".to_string(), values: vec![Node::Empty, Node::Empty], position: None}), "")]
+#[case::footnote_mixed(Node::from(Footnote {ident: "id".to_string(), values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], position: None}), "kept")]
 #[case::table_cell_all_empty(Node::TableCell(TableCell{column: 0, row: 0, values: vec![Node::Empty, Node::Empty], position: None}), "")]
 #[case::table_cell_mixed(Node::TableCell(TableCell{column: 0, row: 0, values: vec![Node::Empty, Node::Text(Text{value: "kept".to_string(), position: None})], position: None}), "kept")]
 fn test_to_fragment_then_render_skips_non_matching(#[case] node: Node, #[case] expected: &str) {
@@ -1341,35 +1341,35 @@ fn test_to_fragment_then_render_skips_non_matching(#[case] node: Node, #[case] e
     ], position: None})
 )]
 #[case(
-    &mut Node::Link(Link{url: Url(attr_keys::URL.to_string()), title: None, values: vec![
+    &mut Node::from(Link {url: Url(attr_keys::URL.to_string()), title: None, values: vec![
         Node::Text(Text{value: "old".to_string(), position: None})
     ], position: None}),
     Node::Fragment(Fragment{values: vec![
         Node::Text(Text{value: "new".to_string(), position: None})
     ]}),
-    Node::Link(Link{url: Url(attr_keys::URL.to_string()), title: None, values: vec![
+    Node::from(Link {url: Url(attr_keys::URL.to_string()), title: None, values: vec![
         Node::Text(Text{value: "new".to_string(), position: None})
     ], position: None})
 )]
 #[case(
-    &mut Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![
+    &mut Node::from(LinkRef {ident: "id".to_string(), values: vec![
         Node::Text(Text{value: "old".to_string(), position: None})
     ], label: None, position: None}),
     Node::Fragment(Fragment{values: vec![
         Node::Text(Text{value: "new".to_string(), position: None})
     ]}),
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![
         Node::Text(Text{value: "new".to_string(), position: None})
     ], label: None, position: None})
 )]
 #[case(
-    &mut Node::Footnote(Footnote{ident: "id".to_string(), values: vec![
+    &mut Node::from(Footnote {ident: "id".to_string(), values: vec![
         Node::Text(Text{value: "old".to_string(), position: None})
     ], position: None}),
     Node::Fragment(Fragment{values: vec![
         Node::Text(Text{value: "new".to_string(), position: None})
     ]}),
-    Node::Footnote(Footnote{ident: "id".to_string(), values: vec![
+    Node::from(Footnote {ident: "id".to_string(), values: vec![
         Node::Text(Text{value: "new".to_string(), position: None})
     ], position: None})
 )]
@@ -1459,27 +1459,27 @@ fn test_apply_fragment(#[case] node: &mut Node, #[case] fragment: Node, #[case] 
 #[case(Node::Text(Text{value: "test".to_string(), position: None}),
    Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
    Node::Text(Text{value: "test".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
-#[case(Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: None}),
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}),
    Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}},
-   Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}})}))]
+   Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}})}))]
 #[case(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 1, checked: None, ordered: false, values: vec![], position: None}),
    Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
    Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 1, checked: None, ordered: false, values: vec![], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
-#[case(Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
+#[case(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
    Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}},
-   Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
+   Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
 #[case(Node::Delete(Delete{values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
     Node::Delete(Delete{values: vec![Node::Text(Text{value: "test".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
 #[case(Node::Emphasis(Emphasis{values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
     Node::Emphasis(Emphasis{values: vec![Node::Text(Text{value: "test".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
-#[case(Node::Footnote(Footnote{ident: "id".to_string(), values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}),
+#[case(Node::from(Footnote {ident: "id".to_string(), values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
-    Node::Footnote(Footnote{ident: "id".to_string(), values: vec![Node::Text(Text{value: "test".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
-#[case(Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(Footnote {ident: "id".to_string(), values: vec![Node::Text(Text{value: "test".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
+#[case(Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
+    Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
 #[case(Node::Html(Html{value: "<div>test</div>".to_string(), position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 15}},
     Node::Html(Html{value: "<div>test</div>".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 15}})}))]
@@ -1489,24 +1489,24 @@ fn test_apply_fragment(#[case] node: &mut Node, #[case] fragment: Node, #[case] 
 #[case(Node::Toml(Toml{value: "key = \"value\"".to_string(), position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 4}},
     Node::Toml(Toml{value: "key = \"value\"".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 4}})}))]
-#[case(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
+#[case(Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 12}},
-    Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 12}})}))]
-#[case(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: None, position: None}),
+    Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 12}})}))]
+#[case(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: None, position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}},
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
 #[case(Node::CodeInline(CodeInline{value: "code".into(), position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 7}},
     Node::CodeInline(CodeInline{value: "code".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 7}})}))]
 #[case(Node::MathInline(MathInline{value: "x^2".into(), position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
     Node::MathInline(MathInline{value: "x^2".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
-#[case(Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![Node::Text(Text{value: "text".to_string(), position: None})], position: None}),
+#[case(Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![Node::Text(Text{value: "text".to_string(), position: None})], position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}},
-    Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![Node::Text(Text{value: "text".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
-#[case(Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![Node::Text(Text{value: "text".to_string(), position: None})], label: None, position: None}),
+    Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![Node::Text(Text{value: "text".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
+#[case(Node::from(LinkRef {ident: "id".to_string(), values: vec![Node::Text(Text{value: "text".to_string(), position: None})], label: None, position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}},
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![Node::Text(Text{value: "text".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})})], label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![Node::Text(Text{value: "text".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})})], label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
 #[case(Node::Math(Math{value: "x^2".to_string(), position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}},
     Node::Math(Math{value: "x^2".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}})}))]
@@ -1525,9 +1525,9 @@ fn test_apply_fragment(#[case] node: &mut Node, #[case] fragment: Node, #[case] 
 #[case(Node::MdxJsEsm(MdxJsEsm{value: "import React from 'react'".into(), position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 25}},
     Node::MdxJsEsm(MdxJsEsm{value: "import React from 'react'".into(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 25}})}))]
-#[case(Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "text".to_string(), position: None})], position: None}),
+#[case(Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "text".to_string(), position: None})], position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 20}},
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "text".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 20}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 20}})}))]
+    Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "text".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 20}})})], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 20}})}))]
 #[case(Node::Break(Break{position: None}),
     Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 2}},
     Node::Break(Break{position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 2}})}))]
@@ -1572,14 +1572,14 @@ fn test_apply_fragment(#[case] node: &mut Node, #[case] fragment: Node, #[case] 
                 Node::Text(Text{value: "cell".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})})
             ], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})})
         ], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 10}})}))]
-#[case(Node::MdxJsxFlowElement(MdxJsxFlowElement{
+#[case(Node::from(MdxJsxFlowElement {
         name: Some("div".to_string()),
         attributes: Vec::new(),
         children: vec![Node::Text(Text{value: "content".to_string(), position: None})],
         position: None
     }),
         Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 20}},
-        Node::MdxJsxFlowElement(MdxJsxFlowElement{
+        Node::from(MdxJsxFlowElement {
             name: Some("div".to_string()),
             attributes: Vec::new(),
             children: vec![Node::Text(Text{value: "content".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 20}})})],
@@ -1725,38 +1725,38 @@ fn test_is_empty_fragment(#[case] node: Node, #[case] expected: bool) {
 }
 
 #[rstest]
-#[case::footnote(Node::Footnote(Footnote{ident: "id".to_string(), values: Vec::new(), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
-#[case::footnote(Node::Footnote(Footnote{ident: "id".to_string(), values: Vec::new(), position: None}), "unknown", None)]
+#[case::footnote(Node::from(Footnote {ident: "id".to_string(), values: Vec::new(), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
+#[case::footnote(Node::from(Footnote {ident: "id".to_string(), values: Vec::new(), position: None}), "unknown", None)]
 #[case::html(Node::Html(Html{value: "<div>test</div>".to_string(), position: None}), attr_keys::VALUE, Some(AttrValue::String("<div>test</div>".to_string())))]
 #[case::html(Node::Html(Html{value: "<div>test</div>".to_string(), position: None}), "unknown", None)]
 #[case::text(Node::Text(Text{value: "text".to_string(), position: None}), attr_keys::VALUE, Some(AttrValue::String("text".to_string())))]
 #[case::text(Node::Text(Text{value: "text".to_string(), position: None}), "unknown", None)]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::VALUE, Some(AttrValue::String("code".to_string())))]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::LANG, Some(AttrValue::String("rust".to_string())))]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), "meta", Some(AttrValue::String("meta".to_string())))]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::FENCE, Some(AttrValue::Boolean(true)))]
-#[case::code(Node::Code(Code{value: "code".to_string(), lang: None, meta: None, fence: false, position: None}), attr_keys::FENCE, Some(AttrValue::Boolean(false)))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::VALUE, Some(AttrValue::String("code".to_string())))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::LANG, Some(AttrValue::String("rust".to_string())))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), "meta", Some(AttrValue::String("meta".to_string())))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::FENCE, Some(AttrValue::Boolean(true)))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: None, meta: None, fence: false, position: None}), attr_keys::FENCE, Some(AttrValue::Boolean(false)))]
 #[case::code_inline(Node::CodeInline(CodeInline{value: "inline".into(), position: None}), attr_keys::VALUE, Some(AttrValue::String("inline".to_string())))]
 #[case::math_inline(Node::MathInline(MathInline{value: "math".into(), position: None}), attr_keys::VALUE, Some(AttrValue::String("math".to_string())))]
 #[case::math(Node::Math(Math{value: "math".to_string(), position: None}), attr_keys::VALUE, Some(AttrValue::String("math".to_string())))]
 #[case::yaml(Node::Yaml(Yaml{value: "yaml".to_string(), position: None}), attr_keys::VALUE, Some(AttrValue::String("yaml".to_string())))]
 #[case::toml(Node::Toml(Toml{value: "toml".to_string(), position: None}), attr_keys::VALUE, Some(AttrValue::String("toml".to_string())))]
-#[case::image(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), attr_keys::ALT, Some(AttrValue::String(attr_keys::ALT.to_string())))]
-#[case::image(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), attr_keys::URL, Some(AttrValue::String(attr_keys::URL.to_string())))]
-#[case::image(Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), attr_keys::TITLE, Some(AttrValue::String(attr_keys::TITLE.to_string())))]
-#[case::image_ref(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::ALT, Some(AttrValue::String(attr_keys::ALT.to_string())))]
-#[case::image_ref(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
-#[case::image_ref(Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
-#[case::link(Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), values: Vec::new(), position: None}), attr_keys::URL, Some(AttrValue::String(attr_keys::URL.to_string())))]
-#[case::link(Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), values: Vec::new(), position: None}), attr_keys::TITLE, Some(AttrValue::String(attr_keys::TITLE.to_string())))]
-#[case::link_ref(Node::LinkRef(LinkRef{ident: "id".to_string(), values: Vec::new(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
-#[case::link_ref(Node::LinkRef(LinkRef{ident: "id".to_string(), values: Vec::new(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
-#[case::footnote_ref(Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
-#[case::footnote_ref(Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
-#[case::definition(Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
-#[case::definition(Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::URL, Some(AttrValue::String(attr_keys::URL.to_string())))]
-#[case::definition(Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::TITLE, Some(AttrValue::String(attr_keys::TITLE.to_string())))]
-#[case::definition(Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
+#[case::image(Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), attr_keys::ALT, Some(AttrValue::String(attr_keys::ALT.to_string())))]
+#[case::image(Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), attr_keys::URL, Some(AttrValue::String(attr_keys::URL.to_string())))]
+#[case::image(Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}), attr_keys::TITLE, Some(AttrValue::String(attr_keys::TITLE.to_string())))]
+#[case::image_ref(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::ALT, Some(AttrValue::String(attr_keys::ALT.to_string())))]
+#[case::image_ref(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
+#[case::image_ref(Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
+#[case::link(Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), values: Vec::new(), position: None}), attr_keys::URL, Some(AttrValue::String(attr_keys::URL.to_string())))]
+#[case::link(Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), values: Vec::new(), position: None}), attr_keys::TITLE, Some(AttrValue::String(attr_keys::TITLE.to_string())))]
+#[case::link_ref(Node::from(LinkRef {ident: "id".to_string(), values: Vec::new(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
+#[case::link_ref(Node::from(LinkRef {ident: "id".to_string(), values: Vec::new(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
+#[case::footnote_ref(Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
+#[case::footnote_ref(Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
+#[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::IDENT, Some(AttrValue::String("id".to_string())))]
+#[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::URL, Some(AttrValue::String(attr_keys::URL.to_string())))]
+#[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::TITLE, Some(AttrValue::String(attr_keys::TITLE.to_string())))]
+#[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), attr_keys::LABEL, Some(AttrValue::String(attr_keys::LABEL.to_string())))]
 #[case::heading(Node::Heading(Heading{depth: HeadingDepth::H3, values: Vec::new(), position: None}), "depth", Some(AttrValue::Integer(3)))]
 #[case::list(Node::List(List{ marker: None,start: None, spread: false, index: 2, level: 1, checked: Some(true), ordered: true, values: Vec::new(), position: None}), "index", Some(AttrValue::Integer(2)))]
 #[case::list(Node::List(List{ marker: None,start: None, spread: false, index: 2, level: 1, checked: Some(true), ordered: true, values: Vec::new(), position: None}), "level", Some(AttrValue::Integer(1)))]
@@ -1768,8 +1768,8 @@ fn test_is_empty_fragment(#[case] node: Node, #[case] expected: bool) {
 #[case::mdx_flow_expression(Node::MdxFlowExpression(MdxFlowExpression{value: "expr".into(), position: None}), attr_keys::VALUE, Some(AttrValue::String("expr".to_string())))]
 #[case::mdx_flow_expression(Node::MdxTextExpression(MdxTextExpression{value: "expr".into(), position: None}), attr_keys::VALUE, Some(AttrValue::String("expr".to_string())))]
 #[case::mdx_js_esm(Node::MdxJsEsm(MdxJsEsm{value: "esm".into(), position: None}), attr_keys::VALUE, Some(AttrValue::String("esm".to_string())))]
-#[case::mdx_jsx_flow_element(Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None}), attr_keys::NAME, Some(AttrValue::String("div".to_string())))]
-#[case::mdx_jsx_flow_element(Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None}), attr_keys::NAME, Some(AttrValue::String("span".to_string())))]
+#[case::mdx_jsx_flow_element(Node::from(MdxJsxFlowElement {name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None}), attr_keys::NAME, Some(AttrValue::String("div".to_string())))]
+#[case::mdx_jsx_flow_element(Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None}), attr_keys::NAME, Some(AttrValue::String("span".to_string())))]
 #[case::break_(Node::Break(Break{position: None}), attr_keys::VALUE, None)]
 #[case::horizontal_rule(Node::HorizontalRule(HorizontalRule{ marker: None,position: None}), attr_keys::VALUE, None)]
 #[case::fragment(Node::Fragment(Fragment{values: Vec::new()}), attr_keys::VALUE, Some(AttrValue::String("".to_string())))]
@@ -1809,7 +1809,7 @@ fn test_is_empty_fragment(#[case] node: Node, #[case] expected: bool) {
     Some(AttrValue::String("cell_value".to_string()))
 )]
 #[case::footnote(
-    Node::Footnote(Footnote {
+    Node::from(Footnote {
         ident: "id".to_string(),
         values: vec![Node::Text(Text {
             value: "footnote value".to_string(),
@@ -1821,7 +1821,7 @@ fn test_is_empty_fragment(#[case] node: Node, #[case] expected: bool) {
     Some(AttrValue::String("footnote value".to_string()))
 )]
 #[case::link(
-    Node::Link(Link {
+    Node::from(Link {
         url: Url::new("https://example.com".to_string()),
         title: Some(Title::new("Example".to_string())),
         values: vec![Node::Text(Text {
@@ -1903,7 +1903,7 @@ fn test_is_empty_fragment(#[case] node: Node, #[case] expected: bool) {
     ]))
     )]
 #[case::link(
-    Node::Link(Link {
+    Node::from(Link {
         url: Url::new(attr_keys::URL.to_string()),
         title: None,
         values: vec![
@@ -1986,7 +1986,7 @@ fn test_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Option<At
     Some(AttrValue::Integer(3))
 )]
 #[case::code_end_line(
-    Node::Code(Code {
+    Node::from(Code {
         value: "x".to_string(),
         lang: None,
         meta: None,
@@ -2038,14 +2038,14 @@ fn test_line_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Opti
     Node::Blockquote(Blockquote{values: vec![Node::Text(Text{value: "quote".to_string(), position: None})], position: None})
 )]
 #[case::link(
-    Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![], position: None}),
+    Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![], position: None}),
     vec![Node::Text(Text{value: "link".to_string(), position: None})],
-    Node::Link(Link{url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![Node::Text(Text{value: "link".to_string(), position: None})], position: None})
+    Node::from(Link {url: Url::new(attr_keys::URL.to_string()), title: None, values: vec![Node::Text(Text{value: "link".to_string(), position: None})], position: None})
 )]
 #[case::footnote(
-    Node::Footnote(Footnote{ident: "1".to_string(), values: vec![], position: None}),
+    Node::from(Footnote {ident: "1".to_string(), values: vec![], position: None}),
     vec![Node::Text(Text{value: "note".to_string(), position: None})],
-    Node::Footnote(Footnote{ident: "1".to_string(), values: vec![Node::Text(Text{value: "note".to_string(), position: None})], position: None})
+    Node::from(Footnote {ident: "1".to_string(), values: vec![Node::Text(Text{value: "note".to_string(), position: None})], position: None})
 )]
 #[case::table_cell(
     Node::TableCell(TableCell{column: 0, row: 0, values: vec![], position: None}),
@@ -2078,14 +2078,14 @@ fn test_line_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Opti
     Node::Fragment(Fragment{values: vec![Node::Text(Text{value: "frag".to_string(), position: None})]})
 )]
 #[case::mdx_jsx_flow_element(
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("div".to_string()), attributes: Vec::new(), children: vec![], position: None}),
+    Node::from(MdxJsxFlowElement {name: Some("div".to_string()), attributes: Vec::new(), children: vec![], position: None}),
     vec![Node::Text(Text{value: "mdx".to_string(), position: None})],
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("div".to_string()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "mdx".to_string(), position: None})], position: None})
+    Node::from(MdxJsxFlowElement {name: Some("div".to_string()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "mdx".to_string(), position: None})], position: None})
 )]
 #[case::mdx_jsx_text_element(
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: vec![], position: None}),
+    Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: vec![], position: None}),
     vec![Node::Text(Text{value: "mdx".to_string(), position: None})],
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "mdx".to_string(), position: None})], position: None})
+    Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: vec![Node::Text(Text{value: "mdx".to_string(), position: None})], position: None})
 )]
 #[case::leaf_node_is_noop(
     Node::Text(Text{value: "leaf".to_string(), position: None}),
@@ -2113,40 +2113,40 @@ fn test_set_children(#[case] mut node: Node, #[case] children: Vec<Node>, #[case
     Node::Text(Text{value: "new".to_string(), position: None})
 )]
 #[case(
-    Node::Code(Code{value: "old".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}),
+    Node::from(Code {value: "old".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}),
     attr_keys::VALUE,
     "new_code",
-    Node::Code(Code{value: "new_code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None})
+    Node::from(Code {value: "new_code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None})
 )]
 #[case(
-    Node::Code(Code{value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}),
+    Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}),
     attr_keys::LANG,
     "python",
-    Node::Code(Code{value: "code".to_string(), lang: Some("python".to_string()), fence: true, meta: None, position: None})
+    Node::from(Code {value: "code".to_string(), lang: Some("python".to_string()), fence: true, meta: None, position: None})
 )]
 #[case(
-    Node::Code(Code{value: "code".to_string(), lang: None, fence: false, meta: None, position: None}),
+    Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None}),
     attr_keys::FENCE,
     "true",
-    Node::Code(Code{value: "code".to_string(), lang: None, fence: true, meta: None, position: None})
+    Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None})
 )]
 #[case(
-    Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
+    Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
     attr_keys::ALT,
     "new_alt",
-    Node::Image(Image{alt: "new_alt".to_string(), url: attr_keys::URL.to_string(), title: None, position: None})
+    Node::from(Image {alt: "new_alt".to_string(), url: attr_keys::URL.to_string(), title: None, position: None})
 )]
 #[case(
-    Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
+    Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
     attr_keys::URL,
     "new_url",
-    Node::Image(Image{alt: attr_keys::ALT.to_string(), url: "new_url".to_string(), title: None, position: None})
+    Node::from(Image {alt: attr_keys::ALT.to_string(), url: "new_url".to_string(), title: None, position: None})
 )]
 #[case(
-    Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}),
+    Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some(attr_keys::TITLE.to_string()), position: None}),
     attr_keys::TITLE,
     "new_title",
-    Node::Image(Image{alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some("new_title".to_string()), position: None})
+    Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: Some("new_title".to_string()), position: None})
 )]
 #[case(
     Node::Heading(Heading{depth: HeadingDepth::H2, values: vec![], position: None}),
@@ -2179,100 +2179,100 @@ fn test_set_children(#[case] mut node: Node, #[case] children: Vec<Node>, #[case
     Node::TableCell(TableCell{column: 1, row: 5, values: vec![], position: None})
 )]
 #[case(
-    Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
+    Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
     attr_keys::IDENT,
     "new_id",
-    Node::Definition(Definition{ident: "new_id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None})
+    Node::from(Definition {ident: "new_id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None})
 )]
 #[case(
-    Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
+    Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
     attr_keys::URL,
     "new_url",
-    Node::Definition(Definition{ident: "id".to_string(), url: Url::new("new_url".to_string()), title: None, label: None, position: None})
+    Node::from(Definition {ident: "id".to_string(), url: Url::new("new_url".to_string()), title: None, label: None, position: None})
 )]
 #[case(
-    Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
+    Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
     attr_keys::LABEL,
     "new_label",
-    Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: Some("new_label".to_string()), position: None})
+    Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: Some("new_label".to_string()), position: None})
 )]
 #[case(
-    Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
+    Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: None, position: None}),
     attr_keys::TITLE,
     "new_title",
-    Node::Definition(Definition{ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new("new_title".to_string())), label: None, position: None})
+    Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new("new_title".to_string())), label: None, position: None})
 )]
 #[case(
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
     attr_keys::ALT,
     "new_alt",
-    Node::ImageRef(ImageRef{alt: "new_alt".to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
+    Node::from(ImageRef {alt: "new_alt".to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
 )]
 #[case(
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
     attr_keys::IDENT,
     "new_id",
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "new_id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "new_id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
 )]
 #[case(
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
     attr_keys::LABEL,
     "new_label",
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
 )]
 #[case(
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: None, position: None}),
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: None, position: None}),
     attr_keys::LABEL,
     "new_label",
-    Node::ImageRef(ImageRef{alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
+    Node::from(ImageRef {alt: attr_keys::ALT.to_string(), ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
 )]
 #[case(
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None}),
     attr_keys::IDENT,
     "new_id",
-    Node::LinkRef(LinkRef{ident: "new_id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None})
+    Node::from(LinkRef {ident: "new_id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None})
 )]
 #[case(
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None}),
     attr_keys::LABEL,
     "new_label",
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![], label: Some("new_label".to_string()), position: None})
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![], label: Some("new_label".to_string()), position: None})
 )]
 #[case(
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![], label: None, position: None}),
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![], label: None, position: None}),
     attr_keys::LABEL,
     "new_label",
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![], label: Some("new_label".to_string()), position: None})
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![], label: Some("new_label".to_string()), position: None})
 )]
 #[case(
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None}),
     "unknown",
     "ignored",
-    Node::LinkRef(LinkRef{ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None})
+    Node::from(LinkRef {ident: "id".to_string(), values: vec![], label: Some(attr_keys::LABEL.to_string()), position: None})
 )]
 #[case(
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
     attr_keys::IDENT,
     "new_id",
-    Node::FootnoteRef(FootnoteRef{ident: "new_id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
+    Node::from(FootnoteRef {ident: "new_id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
 )]
 #[case(
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
     attr_keys::LABEL,
     "new_label",
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
+    Node::from(FootnoteRef {ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
 )]
 #[case(
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: None, position: None}),
+    Node::from(FootnoteRef {ident: "id".to_string(), label: None, position: None}),
     attr_keys::LABEL,
     "new_label",
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
+    Node::from(FootnoteRef {ident: "id".to_string(), label: Some("new_label".to_string()), position: None})
 )]
 #[case(
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
+    Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None}),
     "unknown",
     "ignored",
-    Node::FootnoteRef(FootnoteRef{ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
+    Node::from(FootnoteRef {ident: "id".to_string(), label: Some(attr_keys::LABEL.to_string()), position: None})
 )]
 #[case(Node::Empty, attr_keys::VALUE, "ignored", Node::Empty)]
 #[case(
@@ -2330,40 +2330,40 @@ fn test_set_children(#[case] mut node: Node, #[case] children: Vec<Node>, #[case
     Node::MdxJsEsm(MdxJsEsm{value: "import x".into(), position: None})
 )]
 #[case(
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None}),
+    Node::from(MdxJsxFlowElement {name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None}),
     attr_keys::NAME,
     "section",
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("section".to_string()), attributes: Vec::new(), children: Vec::new(), position: None})
+    Node::from(MdxJsxFlowElement {name: Some("section".to_string()), attributes: Vec::new(), children: Vec::new(), position: None})
 )]
 #[case(
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: None, attributes: Vec::new(), children: Vec::new(), position: None}),
+    Node::from(MdxJsxFlowElement {name: None, attributes: Vec::new(), children: Vec::new(), position: None}),
     attr_keys::NAME,
     "main",
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("main".to_string()), attributes: Vec::new(), children: Vec::new(), position: None})
+    Node::from(MdxJsxFlowElement {name: Some("main".to_string()), attributes: Vec::new(), children: Vec::new(), position: None})
 )]
 #[case(
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None}),
+    Node::from(MdxJsxFlowElement {name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None}),
     "unknown",
     "ignored",
-    Node::MdxJsxFlowElement(MdxJsxFlowElement{name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None})
+    Node::from(MdxJsxFlowElement {name: Some("div".to_string()), attributes: Vec::new(), children: Vec::new(), position: None})
 )]
 #[case(
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None}),
+    Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None}),
     attr_keys::NAME,
     "b",
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("b".into()), attributes: Vec::new(), children: Vec::new(), position: None})
+    Node::from(MdxJsxTextElement {name: Some("b".into()), attributes: Vec::new(), children: Vec::new(), position: None})
 )]
 #[case(
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: None, attributes: Vec::new(), children: Vec::new(), position: None}),
+    Node::from(MdxJsxTextElement {name: None, attributes: Vec::new(), children: Vec::new(), position: None}),
     attr_keys::NAME,
     "i",
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("i".into()), attributes: Vec::new(), children: Vec::new(), position: None})
+    Node::from(MdxJsxTextElement {name: Some("i".into()), attributes: Vec::new(), children: Vec::new(), position: None})
 )]
 #[case(
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None}),
+    Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None}),
     "unknown",
     "ignored",
-    Node::MdxJsxTextElement(MdxJsxTextElement{name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None})
+    Node::from(MdxJsxTextElement {name: Some("span".into()), attributes: Vec::new(), children: Vec::new(), position: None})
 )]
 fn test_set_attr(#[case] mut node: Node, #[case] attr: &str, #[case] value: &str, #[case] expected: Node) {
     let _ = node.set_attr(attr, value);
@@ -2405,33 +2405,33 @@ fn test_attr_value_as_i64(#[case] value: AttrValue, #[case] expected: Option<i64
 #[rstest]
 // basic render
 #[case(
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None,
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None,
         values: vec![Node::Text(Text { value: "content".to_string(), position: None })],
         position: None }),
     "> [!NOTE]\n> content"
 )]
 // with title
 #[case(
-    Node::Callout(Callout { fold: None, kind: "WARNING".to_string(), title: Some("Heads up".to_string()),
+    Node::from(Callout { fold: None, kind: "WARNING".to_string(), title: Some("Heads up".to_string()),
         values: vec![Node::Text(Text { value: "watch out".to_string(), position: None })],
         position: None }),
     "> [!WARNING] Heads up\n> watch out"
 )]
 // empty body
 #[case(
-    Node::Callout(Callout { fold: None, kind: "TIP".to_string(), title: None, values: vec![], position: None }),
+    Node::from(Callout { fold: None, kind: "TIP".to_string(), title: None, values: vec![], position: None }),
     "> [!TIP]"
 )]
 // multiline body: single Text with embedded '\n': each line prefixed with "> "
 #[case(
-    Node::Callout(Callout { fold: None, kind: "INFO".to_string(), title: None,
+    Node::from(Callout { fold: None, kind: "INFO".to_string(), title: None,
         values: vec![Node::Text(Text { value: "line one\nline two".to_string(), position: None })],
         position: None }),
     "> [!INFO]\n> line one\n> line two"
 )]
 // two separate position-less Text values are paragraphs: the inline nodes of one never are two Texts
 #[case(
-    Node::Callout(Callout { fold: None, kind: "INFO".to_string(), title: None,
+    Node::from(Callout { fold: None, kind: "INFO".to_string(), title: None,
         values: vec![
             Node::Text(Text { value: "part a".to_string(), position: None }),
             Node::Text(Text { value: "part b".to_string(), position: None }),
@@ -2445,11 +2445,11 @@ fn test_callout_render(#[case] node: Node, #[case] expected: &str) {
 
 #[cfg(feature = "callout")]
 #[rstest]
-#[case(Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }), "kind", Some(AttrValue::String("NOTE".to_string())))]
-#[case(Node::Callout(Callout { fold: None, kind: "WARNING".to_string(), title: Some("Title".to_string()), values: vec![], position: None }), "title", Some(AttrValue::String("Title".to_string())))]
-#[case(Node::Callout(Callout { fold: None, kind: "TIP".to_string(), title: None, values: vec![], position: None }), "title", None)]
-#[case(Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![Node::Text(Text { value: "body".to_string(), position: None })], position: None }), "value", Some(AttrValue::String("body".to_string())))]
-#[case(Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![Node::Text(Text { value: "body".to_string(), position: None })], position: None }), "children", Some(AttrValue::Array(vec![Node::Text(Text { value: "body".to_string(), position: None })])))]
+#[case(Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }), "kind", Some(AttrValue::String("NOTE".to_string())))]
+#[case(Node::from(Callout { fold: None, kind: "WARNING".to_string(), title: Some("Title".to_string()), values: vec![], position: None }), "title", Some(AttrValue::String("Title".to_string())))]
+#[case(Node::from(Callout { fold: None, kind: "TIP".to_string(), title: None, values: vec![], position: None }), "title", None)]
+#[case(Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![Node::Text(Text { value: "body".to_string(), position: None })], position: None }), "value", Some(AttrValue::String("body".to_string())))]
+#[case(Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![Node::Text(Text { value: "body".to_string(), position: None })], position: None }), "children", Some(AttrValue::Array(vec![Node::Text(Text { value: "body".to_string(), position: None })])))]
 fn test_callout_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Option<AttrValue>) {
     assert_eq!(node.attr(attr), expected);
 }
@@ -2457,26 +2457,26 @@ fn test_callout_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: O
 #[cfg(feature = "callout")]
 #[rstest]
 #[case(
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
     "kind", "WARNING",
-    Node::Callout(Callout { fold: None, kind: "WARNING".to_string(), title: None, values: vec![], position: None })
+    Node::from(Callout { fold: None, kind: "WARNING".to_string(), title: None, values: vec![], position: None })
 )]
 // set_attr stores kind as-is without case conversion
 #[case(
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
     "kind", "tip",
-    Node::Callout(Callout { fold: None, kind: "tip".to_string(), title: None, values: vec![], position: None })
+    Node::from(Callout { fold: None, kind: "tip".to_string(), title: None, values: vec![], position: None })
 )]
 #[case(
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }),
     "title", "My title",
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: Some("My title".to_string()), values: vec![], position: None })
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: Some("My title".to_string()), values: vec![], position: None })
 )]
 // empty string clears title
 #[case(
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: Some("old".to_string()), values: vec![], position: None }),
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: Some("old".to_string()), values: vec![], position: None }),
     "title", "",
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None })
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None })
 )]
 fn test_callout_set_attr(#[case] mut node: Node, #[case] attr: &str, #[case] value: &str, #[case] expected: Node) {
     let _ = node.set_attr(attr, value);
@@ -2487,11 +2487,11 @@ fn test_callout_set_attr(#[case] mut node: Node, #[case] attr: &str, #[case] val
 #[rstest]
 // with_value changes first body node
 #[case(
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None,
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None,
         values: vec![Node::Text(Text { value: "old".to_string(), position: None })],
         position: None }),
     "new",
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None,
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None,
         values: vec![Node::Text(Text { value: "new".to_string(), position: None })],
         position: None })
 )]
@@ -2502,7 +2502,7 @@ fn test_callout_with_value(#[case] node: Node, #[case] value: &str, #[case] expe
 
 #[cfg(feature = "callout")]
 #[rstest]
-#[case(Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }), "callout")]
+#[case(Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }), "callout")]
 fn test_callout_name(#[case] node: Node, #[case] expected: &str) {
     assert_eq!(node.name(), expected);
 }
@@ -2510,7 +2510,7 @@ fn test_callout_name(#[case] node: Node, #[case] expected: &str) {
 #[cfg(feature = "callout")]
 #[rstest]
 #[case(
-    Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None,
+    Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None,
         values: vec![Node::Text(Text { value: "body".to_string(), position: None })],
         position: None }),
     "body"
@@ -2521,7 +2521,7 @@ fn test_callout_value(#[case] node: Node, #[case] expected: &str) {
 
 #[cfg(feature = "callout")]
 #[rstest]
-#[case(Node::Callout(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }), true)]
+#[case(Node::from(Callout { fold: None, kind: "NOTE".to_string(), title: None, values: vec![], position: None }), true)]
 #[case(Node::Blockquote(Blockquote { values: vec![], position: None }), false)]
 #[case(Node::Text(Text { value: "test".to_string(), position: None }), false)]
 fn test_is_callout(#[case] node: Node, #[case] expected: bool) {
@@ -2556,17 +2556,17 @@ fn test_callout_end_to_end() {
 #[rstest]
 // plain embed renders without display
 #[case(
-    Node::Embed(Embed { target: "note.md".to_string(), display: None, position: None }),
+    Node::from(Embed { target: "note.md".to_string(), display: None, position: None }),
     "![[note.md]]"
 )]
 // embed with display hint
 #[case(
-    Node::Embed(Embed { target: "image.png".to_string(), display: Some("400".to_string()), position: None }),
+    Node::from(Embed { target: "image.png".to_string(), display: Some("400".to_string()), position: None }),
     "![[image.png|400]]"
 )]
 // embed with section reference
 #[case(
-    Node::Embed(Embed { target: "note#Intro".to_string(), display: None, position: None }),
+    Node::from(Embed { target: "note#Intro".to_string(), display: None, position: None }),
     "![[note#Intro]]"
 )]
 fn test_embed_render(#[case] node: Node, #[case] expected: &str) {
@@ -2575,15 +2575,15 @@ fn test_embed_render(#[case] node: Node, #[case] expected: &str) {
 
 #[cfg(feature = "embed")]
 #[rstest]
-#[case(Node::Embed(Embed { target: "note".to_string(), display: None, position: None }), "url", Some(AttrValue::String("note".to_string())))]
+#[case(Node::from(Embed { target: "note".to_string(), display: None, position: None }), "url", Some(AttrValue::String("note".to_string())))]
 // value returns target when no display
-#[case(Node::Embed(Embed { target: "note".to_string(), display: None, position: None }), "value", Some(AttrValue::String("note".to_string())))]
+#[case(Node::from(Embed { target: "note".to_string(), display: None, position: None }), "value", Some(AttrValue::String("note".to_string())))]
 // url always returns target regardless of display
-#[case(Node::Embed(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }), "url", Some(AttrValue::String("note".to_string())))]
+#[case(Node::from(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }), "url", Some(AttrValue::String("note".to_string())))]
 // value returns display when present
-#[case(Node::Embed(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }), "value", Some(AttrValue::String("400".to_string())))]
+#[case(Node::from(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }), "value", Some(AttrValue::String("400".to_string())))]
 // unknown attr returns None
-#[case(Node::Embed(Embed { target: "note".to_string(), display: None, position: None }), "unknown", None)]
+#[case(Node::from(Embed { target: "note".to_string(), display: None, position: None }), "unknown", None)]
 fn test_embed_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Option<AttrValue>) {
     assert_eq!(node.attr(attr), expected);
 }
@@ -2592,21 +2592,21 @@ fn test_embed_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Opt
 #[rstest]
 // set url changes target
 #[case(
-    Node::Embed(Embed { target: "old".to_string(), display: None, position: None }),
+    Node::from(Embed { target: "old".to_string(), display: None, position: None }),
     "url", "new",
-    Node::Embed(Embed { target: "new".to_string(), display: None, position: None })
+    Node::from(Embed { target: "new".to_string(), display: None, position: None })
 )]
 // set value changes display
 #[case(
-    Node::Embed(Embed { target: "note".to_string(), display: None, position: None }),
+    Node::from(Embed { target: "note".to_string(), display: None, position: None }),
     "value", "800",
-    Node::Embed(Embed { target: "note".to_string(), display: Some("800".to_string()), position: None })
+    Node::from(Embed { target: "note".to_string(), display: Some("800".to_string()), position: None })
 )]
 // empty value clears display
 #[case(
-    Node::Embed(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }),
+    Node::from(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }),
     "value", "",
-    Node::Embed(Embed { target: "note".to_string(), display: None, position: None })
+    Node::from(Embed { target: "note".to_string(), display: None, position: None })
 )]
 fn test_embed_set_attr(#[case] mut node: Node, #[case] attr: &str, #[case] value: &str, #[case] expected: Node) {
     let _ = node.set_attr(attr, value);
@@ -2617,15 +2617,15 @@ fn test_embed_set_attr(#[case] mut node: Node, #[case] attr: &str, #[case] value
 #[rstest]
 // no display: with_value sets target
 #[case(
-    Node::Embed(Embed { target: "old".to_string(), display: None, position: None }),
+    Node::from(Embed { target: "old".to_string(), display: None, position: None }),
     "new",
-    Node::Embed(Embed { target: "new".to_string(), display: None, position: None })
+    Node::from(Embed { target: "new".to_string(), display: None, position: None })
 )]
 // with display: with_value sets display
 #[case(
-    Node::Embed(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }),
+    Node::from(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }),
     "800",
-    Node::Embed(Embed { target: "note".to_string(), display: Some("800".to_string()), position: None })
+    Node::from(Embed { target: "note".to_string(), display: Some("800".to_string()), position: None })
 )]
 fn test_embed_with_value(#[case] node: Node, #[case] value: &str, #[case] expected: Node) {
     assert_eq!(node.clone().with_value(value), expected);
@@ -2634,7 +2634,7 @@ fn test_embed_with_value(#[case] node: Node, #[case] value: &str, #[case] expect
 
 #[cfg(feature = "embed")]
 #[rstest]
-#[case(Node::Embed(Embed { target: "note".to_string(), display: None, position: None }), "embed")]
+#[case(Node::from(Embed { target: "note".to_string(), display: None, position: None }), "embed")]
 fn test_embed_name(#[case] node: Node, #[case] expected: &str) {
     assert_eq!(node.name(), expected);
 }
@@ -2642,18 +2642,18 @@ fn test_embed_name(#[case] node: Node, #[case] expected: &str) {
 #[cfg(feature = "embed")]
 #[rstest]
 // value returns display when present
-#[case(Node::Embed(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }), "400")]
+#[case(Node::from(Embed { target: "note".to_string(), display: Some("400".to_string()), position: None }), "400")]
 // value returns target when no display
-#[case(Node::Embed(Embed { target: "note".to_string(), display: None, position: None }), "note")]
+#[case(Node::from(Embed { target: "note".to_string(), display: None, position: None }), "note")]
 fn test_embed_value(#[case] node: Node, #[case] expected: &str) {
     assert_eq!(node.value(), expected);
 }
 
 #[cfg(feature = "embed")]
 #[rstest]
-#[case(Node::Embed(Embed { target: "note".to_string(), display: None, position: None }), true)]
+#[case(Node::from(Embed { target: "note".to_string(), display: None, position: None }), true)]
 #[case(Node::Text(Text { value: "test".to_string(), position: None }), false)]
-#[case(Node::Image(Image { alt: "".to_string(), url: "img.png".to_string(), title: None, position: None }), false)]
+#[case(Node::from(Image { alt: "".to_string(), url: "img.png".to_string(), title: None, position: None }), false)]
 fn test_is_embed(#[case] node: Node, #[case] expected: bool) {
     assert_eq!(node.is_embed(), expected);
 }
@@ -2802,7 +2802,7 @@ fn test_link_ref_shortcut_vs_full(
     #[case] label: Option<String>,
     #[case] expected: &str,
 ) {
-    let node = Node::LinkRef(LinkRef {
+    let node = Node::from(LinkRef {
         ident: ident.to_string(),
         values: vec![text.to_string().into()],
         label,
@@ -2815,7 +2815,7 @@ fn test_link_ref_shortcut_vs_full(
 fn test_link_ref_display_escaping_does_not_leak_into_matching_label() {
     // The display text (first bracket) is escaped for safety; the matching key
     // (second bracket) must stay the definition-compatible, narrowly-escaped label.
-    let node = Node::LinkRef(LinkRef {
+    let node = Node::from(LinkRef {
         ident: "foo*bar".to_string(),
         values: vec![Node::Text(Text {
             value: "foo*bar".to_string(),
@@ -2834,7 +2834,7 @@ fn test_link_ref_display_escaping_does_not_leak_into_matching_label() {
 #[case::shortcut_kept_when_ident_matches("foo bar", "foo bar", "![foo bar]")]
 #[case::full_form_when_ident_differs("foo bar", "foo*bar*", "![foo bar][foo*bar*]")]
 fn test_image_ref_shortcut_vs_full(#[case] alt: &str, #[case] ident: &str, #[case] expected: &str) {
-    let node = Node::ImageRef(ImageRef {
+    let node = Node::from(ImageRef {
         alt: alt.to_string(),
         ident: ident.to_string(),
         label: None,
@@ -2923,7 +2923,7 @@ fn set_attr_clamps_heading_depth(#[case] value: AttrValue, #[case] expected: Hea
 #[case::unknown_attr(Node::Text(Text { value: "a".into(), position: None }), "lang", AttrValue::String("x".into()))]
 #[case::read_only(Node::Text(Text { value: "a".into(), position: None }), "line", AttrValue::Integer(1))]
 #[case::bad_integer(Node::Heading(Heading { depth: HeadingDepth::H1, values: Vec::new(), position: None }), "depth", AttrValue::String("deep".into()))]
-#[case::bad_bool(Node::Code(Code { value: "a".into(), lang: None, meta: None, fence: true, position: None }), "fence", AttrValue::String("yes".into()))]
+#[case::bad_bool(Node::from(Code { value: "a".into(), lang: None, meta: None, fence: true, position: None }), "fence", AttrValue::String("yes".into()))]
 #[case::negative_index(Node::List(List { values: Vec::new(), ordered: false, level: 0, index: 0, checked: None, marker: None, spread: false, start: None, position: None }), "index", AttrValue::Integer(-1))]
 #[case::float_beyond_usize(Node::List(List { values: Vec::new(), ordered: false, level: 0, index: 0, checked: None, marker: None, spread: false, start: None, position: None }), "index", AttrValue::Number(1e20))]
 #[case::float_beyond_usize_cell(Node::TableCell(TableCell { values: Vec::new(), row: 0, column: 0, position: None }), "row", AttrValue::Number(1e20))]
@@ -2934,7 +2934,7 @@ fn set_attr_rejects_invalid(#[case] mut node: Node, #[case] attr: &str, #[case] 
     assert_eq!(node, before);
 }
 
-fn list_node(index: usize, level: u8, ordered: bool, checked: Option<bool>) -> Node {
+fn list_node(index: u32, level: u8, ordered: bool, checked: Option<bool>) -> Node {
     Node::List(List {
         values: Vec::new(),
         ordered,
@@ -2948,7 +2948,7 @@ fn list_node(index: usize, level: u8, ordered: bool, checked: Option<bool>) -> N
     })
 }
 
-fn cell_node(row: usize, column: usize) -> Node {
+fn cell_node(row: u32, column: u32) -> Node {
     Node::TableCell(TableCell {
         values: Vec::new(),
         row,
@@ -2958,7 +2958,7 @@ fn cell_node(row: usize, column: usize) -> Node {
 }
 
 fn code_node(lang: Option<&str>, meta: Option<&str>, fence: bool) -> Node {
-    Node::Code(Code {
+    Node::from(Code {
         value: "a".into(),
         lang: lang.map(Into::into),
         meta: meta.map(Into::into),
@@ -2968,7 +2968,7 @@ fn code_node(lang: Option<&str>, meta: Option<&str>, fence: bool) -> Node {
 }
 
 fn link_node(url: &str, title: Option<&str>) -> Node {
-    Node::Link(Link {
+    Node::from(Link {
         url: Url::new(url.to_string()),
         title: title.map(|t| Title::new(t.to_string())),
         values: Vec::new(),
@@ -3114,24 +3114,6 @@ fn set_attr_invalid_value_error(#[case] mut node: Node, #[case] attr: &str, #[ca
     assert_eq!(node, before);
 }
 
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn set_attr_accepts_float_above_i64_max_within_usize() {
-    let mut node = Node::List(List {
-        values: Vec::new(),
-        ordered: false,
-        level: 0,
-        index: 0,
-        checked: None,
-        marker: None,
-        spread: false,
-        start: None,
-        position: None,
-    });
-    node.set_attr(attr_keys::INDEX, AttrValue::Number(1e19)).unwrap();
-    assert!(matches!(node, Node::List(List { index, .. }) if index == 10_000_000_000_000_000_000usize));
-}
-
 #[cfg(feature = "json")]
 #[test]
 fn heading_depth_is_a_number_in_json() {
@@ -3154,4 +3136,13 @@ fn heading_depth_compares_with_u8() {
     assert!(3u8 > HeadingDepth::H2);
     assert_eq!(usize::from(HeadingDepth::H3), 3);
     assert_eq!(i64::from(HeadingDepth::H3), 3);
+}
+
+#[test]
+fn node_is_64_bytes() {
+    assert!(
+        std::mem::size_of::<Node>() <= 64,
+        "Node grew to {} bytes; box the new payload instead of widening it",
+        std::mem::size_of::<Node>()
+    );
 }

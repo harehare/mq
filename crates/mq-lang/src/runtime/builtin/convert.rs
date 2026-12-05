@@ -215,7 +215,7 @@ impl Convert {
                 None,
             ),
             ConvertKind::Link(url) => RuntimeValue::Markdown(
-                Shared::new(mq_markdown::Node::Link(mq_markdown::Link {
+                Shared::new(mq_markdown::Node::from(mq_markdown::Link {
                     url: mq_markdown::Url::new(url.to_string()),
                     values: vec![text.into()],
                     title: None,

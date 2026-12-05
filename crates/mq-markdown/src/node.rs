@@ -459,7 +459,7 @@ pub struct List {
     /// The content of the item.
     pub values: Vec<Node>,
     /// Index of the item in its list.
-    pub index: usize,
+    pub index: u32,
     /// Nesting level of the list.
     pub level: Level,
     /// Whether the list is ordered.
@@ -490,9 +490,9 @@ pub struct TableCell {
     /// Child nodes.
     pub values: Vec<Node>,
     /// Index of the column.
-    pub column: usize,
+    pub column: u32,
     /// Index of the row.
-    pub row: usize,
+    pub row: u32,
     /// Where the node is in the source, if known.
     #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
     pub position: Option<Position>,
@@ -1232,12 +1232,12 @@ pub enum Node {
     Break(Break),
     /// An Obsidian-style callout.
     #[cfg(feature = "callout")]
-    Callout(Callout),
+    Callout(Box<Callout>),
     /// An Obsidian-style file embed.
     #[cfg(feature = "embed")]
-    Embed(Embed),
+    Embed(Box<Embed>),
     /// A link reference definition.
-    Definition(Definition),
+    Definition(Box<Definition>),
     /// Strikethrough text.
     Delete(Delete),
     /// A heading.
@@ -1245,9 +1245,9 @@ pub enum Node {
     /// Emphasized text.
     Emphasis(Emphasis),
     /// A footnote definition.
-    Footnote(Footnote),
+    Footnote(Box<Footnote>),
     /// A footnote reference.
-    FootnoteRef(FootnoteRef),
+    FootnoteRef(Box<FootnoteRef>),
     /// Raw HTML.
     Html(Html),
     /// YAML front matter.
@@ -1255,20 +1255,20 @@ pub enum Node {
     /// TOML front matter.
     Toml(Toml),
     /// An inline image.
-    Image(Image),
+    Image(Box<Image>),
     /// A reference-style image.
-    ImageRef(ImageRef),
+    ImageRef(Box<ImageRef>),
     /// Inline code.
     CodeInline(CodeInline),
     /// Inline math.
     MathInline(MathInline),
     /// An inline link.
-    Link(Link),
+    Link(Box<Link>),
     /// A reference-style link.
-    LinkRef(LinkRef),
+    LinkRef(Box<LinkRef>),
     /// An Obsidian-style wikilink.
     #[cfg(feature = "wikilink")]
-    WikiLink(WikiLink),
+    WikiLink(Box<WikiLink>),
     /// A math block.
     Math(Math),
     /// A list item.
@@ -1280,7 +1280,7 @@ pub enum Node {
     /// A table cell.
     TableCell(TableCell),
     /// A code block.
-    Code(Code),
+    Code(Box<Code>),
     /// Strongly emphasized text.
     Strong(Strong),
     /// A thematic break.
@@ -1288,9 +1288,9 @@ pub enum Node {
     /// A block-level MDX expression.
     MdxFlowExpression(MdxFlowExpression),
     /// A block-level JSX element.
-    MdxJsxFlowElement(MdxJsxFlowElement),
+    MdxJsxFlowElement(Box<MdxJsxFlowElement>),
     /// An inline JSX element.
-    MdxJsxTextElement(MdxJsxTextElement),
+    MdxJsxTextElement(Box<MdxJsxTextElement>),
     /// An inline MDX expression.
     MdxTextExpression(MdxTextExpression),
     /// MDX ESM `import` or `export`.
@@ -1371,6 +1371,39 @@ impl From<&str> for Node {
         })
     }
 }
+
+/// `From<T> for Node` for the variants stored in a `Box` to keep `Node` small.
+macro_rules! impl_from_boxed {
+    ($($(#[$attr:meta])* $variant:ident),* $(,)?) => {
+        $(
+            $(#[$attr])*
+            impl From<$variant> for Node {
+                fn from(value: $variant) -> Self {
+                    Self::$variant(Box::new(value))
+                }
+            }
+        )*
+    };
+}
+
+impl_from_boxed!(
+    #[cfg(feature = "callout")]
+    Callout,
+    #[cfg(feature = "embed")]
+    Embed,
+    #[cfg(feature = "wikilink")]
+    WikiLink,
+    Code,
+    Definition,
+    Footnote,
+    FootnoteRef,
+    Image,
+    ImageRef,
+    Link,
+    LinkRef,
+    MdxJsxFlowElement,
+    MdxJsxTextElement,
+);
 
 impl Display for Node {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1513,9 +1546,9 @@ impl Node {
     /// The children of a node that has them, which [`Self::set_children`] replaces.
     fn children_mut(&mut self) -> Option<&mut Vec<Node>> {
         match self {
-            Node::Footnote(Footnote { values, .. })
-            | Node::Link(Link { values, .. })
-            | Node::Heading(Heading { values, .. })
+            Node::Footnote(n) => Some(&mut n.values),
+            Node::Link(n) => Some(&mut n.values),
+            Node::Heading(Heading { values, .. })
             | Node::List(List { values, .. })
             | Node::TableCell(TableCell { values, .. })
             | Node::TableRow(TableRow { values, .. })
@@ -1525,9 +1558,9 @@ impl Node {
             | Node::Emphasis(Emphasis { values, .. })
             | Node::Fragment(Fragment { values }) => Some(values),
             #[cfg(feature = "callout")]
-            Node::Callout(Callout { values, .. }) => Some(values),
-            Node::MdxJsxFlowElement(MdxJsxFlowElement { children, .. })
-            | Node::MdxJsxTextElement(MdxJsxTextElement { children, .. }) => Some(children),
+            Node::Callout(n) => Some(&mut n.values),
+            Node::MdxJsxFlowElement(n) => Some(&mut n.children),
+            Node::MdxJsxTextElement(n) => Some(&mut n.children),
             _ => None,
         }
     }
@@ -1538,16 +1571,16 @@ impl Node {
             Node::List(List { values, .. })
             | Node::TableCell(TableCell { values, .. })
             | Node::TableRow(TableRow { values, .. })
-            | Node::Link(Link { values, .. })
-            | Node::Footnote(Footnote { values, .. })
-            | Node::LinkRef(LinkRef { values, .. })
             | Node::Heading(Heading { values, .. })
             | Node::Blockquote(Blockquote { values, .. })
             | Node::Delete(Delete { values, .. })
             | Node::Emphasis(Emphasis { values, .. })
             | Node::Strong(Strong { values, .. }) => Some(values),
+            Node::Link(n) => Some(&mut n.values),
+            Node::Footnote(n) => Some(&mut n.values),
+            Node::LinkRef(n) => Some(&mut n.values),
             #[cfg(feature = "callout")]
-            Node::Callout(Callout { values, .. }) => Some(values),
+            Node::Callout(n) => Some(&mut n.values),
             _ => None,
         }
     }
@@ -1562,12 +1595,12 @@ impl Node {
             | Node::List(List { values, .. })
             | Node::TableCell(TableCell { values, .. })
             | Node::Strong(Strong { values, .. })
-            | Node::LinkRef(LinkRef { values, .. })
             | Node::Heading(Heading { values, .. }) => Some(values),
+            Node::LinkRef(n) => Some(&mut n.values),
             #[cfg(feature = "callout")]
-            Node::Callout(Callout { values, .. }) => Some(values),
-            Node::MdxJsxFlowElement(MdxJsxFlowElement { children, .. })
-            | Node::MdxJsxTextElement(MdxJsxTextElement { children, .. }) => Some(children),
+            Node::Callout(n) => Some(&mut n.values),
+            Node::MdxJsxFlowElement(n) => Some(&mut n.children),
+            Node::MdxJsxTextElement(n) => Some(&mut n.children),
             _ => None,
         }
     }
@@ -2011,7 +2044,7 @@ impl Node {
 
     /// Returns `true` if this node is a block-level JSX element.
     pub fn is_mdx_jsx_flow_element(&self) -> bool {
-        matches!(self, Self::MdxJsxFlowElement(MdxJsxFlowElement { .. }))
+        matches!(self, Self::MdxJsxFlowElement(_))
     }
 
     /// Returns `true` if this node is an MDX ESM statement.
@@ -2051,7 +2084,7 @@ impl Node {
 
     /// Returns `true` if this node is an inline JSX element.
     pub fn is_mdx_jsx_text_element(&self) -> bool {
-        matches!(self, Self::MdxJsxTextElement(MdxJsxTextElement { .. }))
+        matches!(self, Self::MdxJsxTextElement(_))
     }
 
     /// Returns `true` if this node is a math block.
@@ -2076,7 +2109,8 @@ impl Node {
 
     /// Returns `true` if this node is a code block, of language `lang` when given.
     pub fn is_code(&self, lang: Option<SmolStr>) -> bool {
-        if let Self::Code(Code { lang: node_lang, .. }) = &self {
+        if let Self::Code(code) = &self {
+            let node_lang = &code.lang;
             if lang.is_none() {
                 true
             } else {
@@ -2243,22 +2277,12 @@ impl Node {
             Self::MdxJsxFlowElement(mut mdx) => {
                 Self::replace_value_at(&mut mdx.children, 0, value);
 
-                Self::MdxJsxFlowElement(MdxJsxFlowElement {
-                    name: mdx.name,
-                    attributes: mdx.attributes,
-                    children: mdx.children,
-                    ..mdx
-                })
+                Self::MdxJsxFlowElement(mdx)
             }
             Self::MdxJsxTextElement(mut mdx) => {
                 Self::replace_value_at(&mut mdx.children, 0, value);
 
-                Self::MdxJsxTextElement(MdxJsxTextElement {
-                    name: mdx.name,
-                    attributes: mdx.attributes,
-                    children: mdx.children,
-                    ..mdx
-                })
+                Self::MdxJsxTextElement(mdx)
             }
             node @ Self::Fragment(_) | node @ Self::Empty => node,
             #[cfg(feature = "wikilink")]

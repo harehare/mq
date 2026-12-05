@@ -145,7 +145,7 @@ impl Markdown {
         // Whether the last node written followed other content on its line.
         let mut previous_inline = false;
         let mut is_first = true;
-        let mut current_table_row: Option<usize> = None;
+        let mut current_table_row: Option<u32> = None;
         let mut in_table = false;
         let mut current_table: Option<TableLayout> = None;
         // Sibling list items only carry a `level`, not a parent link; reconstructs
@@ -172,16 +172,17 @@ impl Markdown {
                 row, column, values, ..
             }) = node
             {
+                let column = *column as usize;
                 let is_new_table = current_table.as_ref().is_none_or(|t| i >= t.end);
                 if is_new_table {
                     current_table = Some(TableLayout::compute(nodes, &self.options, i));
                 }
                 let table = current_table.as_ref().unwrap();
-                let align = table.align_for(*column);
-                let width = table.width_for(*column);
+                let align = table.align_for(column);
+                let width = table.width_for(column);
 
                 let value = render_cell_values(values, &self.options, theme);
-                let plain_width = table.plain_width_at(*row, *column);
+                let plain_width = table.plain_width_at(*row as usize, column);
 
                 let is_new_row = current_table_row != Some(*row);
 
@@ -273,7 +274,7 @@ impl Markdown {
                 }
                 let own_indent = list_indent_stack.last().copied().unwrap_or(0);
                 let delta = own_indent as isize - list.level as isize * 2;
-                let own_width = own_indent + list_own_prefix_width(list.ordered, list.index, list.start);
+                let own_width = own_indent + list_own_prefix_width(list.ordered, list.index as usize, list.start);
                 list_indent_stack.push(own_width);
                 reindent_all_lines(&node.render_with_theme(&self.options, theme), delta)
             } else if let Node::Code(code) = node
@@ -282,9 +283,9 @@ impl Markdown {
             {
                 // Fenced avoids its fixed 4-space indent colliding with the list's own.
                 list_indent_stack.clear();
-                Node::Code(Code {
+                Node::from(Code {
                     fence: true,
-                    ..code.clone()
+                    ..(**code).clone()
                 })
                 .render_with_theme(&self.options, theme)
             } else {

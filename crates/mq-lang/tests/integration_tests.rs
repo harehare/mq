@@ -316,7 +316,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
       | _: \"other\"
     end
     ",
-      vec![RuntimeValue::new_markdown(mq_markdown::Node::Code(mq_markdown::Code {
+      vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code {
           value: "fn main() {}".to_string(),
           lang: Some("rust".to_string()),
           position: None,
@@ -334,7 +334,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
       | _: \"other\"
     end
     ",
-      vec![RuntimeValue::new_markdown(mq_markdown::Node::Code(mq_markdown::Code {
+      vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code {
           value: "print(\"hi\")".to_string(),
           lang: Some("python".to_string()),
           position: None,
@@ -475,7 +475,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
       | _: \"other\"
     end
     ",
-      vec![RuntimeValue::new_markdown(mq_markdown::Node::Code(mq_markdown::Code {
+      vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code {
           value: "fn main() {}".to_string(),
           lang: Some("rust".to_string()),
           position: None,
@@ -678,10 +678,10 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
              Ok(vec!["v=3 w=AB".to_string().into()].into()))]
 #[case::nest(".link | update(\"test\")",
       vec![RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{ values: vec![
-           mq_markdown::Node::Link(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
-           mq_markdown::Node::Image(mq_markdown::Image{ alt: "".to_string(), url: "url".to_string(), title: None, position: None })
+           mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
+           mq_markdown::Node::from(mq_markdown::Image { alt: "".to_string(), url: "url".to_string(), title: None, position: None })
       ], position: None, depth: mq_markdown::HeadingDepth::H1 }))],
-      Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link { url: mq_markdown::Url::new("test".to_string()), title: None, values: Vec::new(), position: None }))].into()))]
+      Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("test".to_string()), title: None, values: Vec::new(), position: None }))].into()))]
 #[case::selector("nodes | .h",
       vec![
         RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{ values: vec![mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None }),], position: None, depth: mq_markdown::HeadingDepth::H1 })),
@@ -711,35 +711,35 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
       Ok(vec![RuntimeValue::Number(2.into())].into()))]
 #[case::sort_by("sort_by(get_title)",
       vec![RuntimeValue::Array(Shared::new(vec![
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
       ]))],
       Ok(vec![RuntimeValue::Array(Shared::new(vec![
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
       ]))].into()))]
 #[case::sort_by("sort_by(get_url)",
       vec![RuntimeValue::Array(Shared::new(vec![
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
       ]))],
       Ok(vec![RuntimeValue::Array(Shared::new(vec![
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang1".to_string()), title: Some(mq_markdown::Title::new("2".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
-          RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{ url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
+          RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("http://mqlang2".to_string()), title: Some(mq_markdown::Title::new("1".to_string())), values: vec![
             mq_markdown::Node::Text(mq_markdown::Text { value: "text".to_string(), position: None })
           ], position: None })),
       ]))].into()))]
@@ -1525,7 +1525,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             position: None,
           }))].into()))]
 #[case::is_code_true("is_code()",
-          vec![RuntimeValue::new_markdown(mq_markdown::Node::Code(mq_markdown::Code {
+          vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code {
             value: "let x = 1;".to_string(),
             position: None,
             fence: true,
@@ -1605,7 +1605,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
               position: None,
             }))].into()))]
 #[case::is_mdx_jsx_flow_element_true("is_mdx_jsx_flow_element()",
-            vec![RuntimeValue::new_markdown(mq_markdown::Node::MdxJsxFlowElement(mq_markdown::MdxJsxFlowElement {
+            vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::MdxJsxFlowElement {
               name: Some("Component".to_string()),
               attributes: vec![],
               children: vec![],
@@ -1625,7 +1625,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
               position: None,
             }))].into()))]
 #[case::is_mdx_jsx_text_element_true("is_mdx_jsx_text_element()",
-            vec![RuntimeValue::new_markdown(mq_markdown::Node::MdxJsxTextElement(mq_markdown::MdxJsxTextElement {
+            vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::MdxJsxTextElement {
               name: Some("InlineComponent".into()),
               attributes: vec![],
               children: vec![],
@@ -1848,7 +1848,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             Ok(vec![RuntimeValue::Number(2.into())].into()))]
 #[case::selector_attr(".code.lang",
             vec![
-              RuntimeValue::new_markdown(mq_markdown::Node::Code(mq_markdown::Code{ lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None })),
+              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None })),
             ],
             Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
               value: "rust".to_string(),
@@ -1856,7 +1856,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             }))].into()))]
 #[case::standalone_attr_selector_lang(".lang",
             vec![
-              RuntimeValue::new_markdown(mq_markdown::Node::Code(mq_markdown::Code{ lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None })),
+              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None })),
             ],
             Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
               value: "rust".to_string(),
@@ -1864,7 +1864,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             }))].into()))]
 #[case::standalone_attr_selector_set(".lang |= \"python\" | .lang",
             vec![
-              RuntimeValue::new_markdown(mq_markdown::Node::Code(mq_markdown::Code{ lang: Some("rust".to_string()), meta: None, fence: true, value: "".to_string(),  position: None })),
+              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "".to_string(),  position: None })),
             ],
             Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
               value: "python".to_string(),
@@ -1875,7 +1875,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
               RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{
                   values: vec![
                       mq_markdown::Node::Text(mq_markdown::Text { value: "hello".to_string(), position: None }),
-                      mq_markdown::Node::Link(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
+                      mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
                   ],
                   position: None,
                   depth: mq_markdown::HeadingDepth::H1,
@@ -1883,7 +1883,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             ],
             Ok(vec![
               RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text { value: "hello".to_string(), position: None })),
-              RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None })),
+              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None })),
             ].into()))]
 #[case::recursive_selector_leaf_node("nodes | ..",
             vec![
@@ -1920,7 +1920,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
               RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{
                   values: vec![
                       mq_markdown::Node::Text(mq_markdown::Text { value: "hello".to_string(), position: None }),
-                      mq_markdown::Node::Link(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
+                      mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
                   ],
                   position: None,
                   depth: mq_markdown::HeadingDepth::H1,
@@ -2767,8 +2767,8 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::set_children_simple(r##"to_markdown("# heading") | first() | set_children(["new"]) | to_text()"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("new".to_string()))].into()))]
 #[case::set_children_with_markdown_node(r##"to_markdown("# heading") | first() | set_children([to_strong("bold")]) | to_html()"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("<h1><strong>bold</strong></h1>".to_string()))].into()))]
 #[case::stderr_simple(r##"stderr("test stderr")"##, vec![RuntimeValue::String(Shared::new("val".to_string()))], Ok(vec![RuntimeValue::String(Shared::new("val".to_string()))].into()))]
-#[case::to_image_simple(r##"to_image("url", "alt", "title")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Image(mq_markdown::Image{url: "url".to_string(), alt: "alt".to_string(), title: Some("title".to_string()), position: None}))].into()))]
-#[case::to_link_simple(r##"to_link("url", "text", "title")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Link(mq_markdown::Link{url: mq_markdown::Url::new("url".to_string()), title: Some(mq_markdown::Title::new("title".to_string())), values: vec!["text".to_string().into()], position: None}))].into()))]
+#[case::to_image_simple(r##"to_image("url", "alt", "title")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Image {url: "url".to_string(), alt: "alt".to_string(), title: Some("title".to_string()), position: None}))].into()))]
+#[case::to_link_simple(r##"to_link("url", "text", "title")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Link {url: mq_markdown::Url::new("url".to_string()), title: Some(mq_markdown::Title::new("title".to_string())), values: vec!["text".to_string().into()], position: None}))].into()))]
 #[case::to_math_simple(r##"to_math("E=mc^2")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Math(mq_markdown::Math{value: "E=mc^2".to_string(), position: None}))].into()))]
 #[case::to_math_inline_simple(r##"to_math_inline("E=mc^2")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::MathInline(mq_markdown::MathInline{value: "E=mc^2".to_string().into(), position: None}))].into()))]
 #[case::to_md_list_simple(r##"to_md_list("item", 1)"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::List(mq_markdown::List{ marker: None, start: None, spread: false,values: vec!["item".to_string().into()], index: 0, ordered: false, level: 1, checked: None, position: None}))].into()))]
@@ -2779,10 +2779,10 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::to_md_table_cell_simple(r##"to_md_table_cell("val", 1, 2)"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::TableCell(mq_markdown::TableCell{row: 1, column: 2, values: vec!["val".to_string().into()], position: None}))].into()))]
 #[case::to_md_table_cell_row_beyond_u16(r#"to_md_table_cell("x", 65536, 0) | .row"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(65536.into())].into()))]
 #[case::to_md_name_simple(r##"to_markdown("# title") | first() | to_md_name()"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("h1".to_string()))].into()))]
-#[case::to_footnote_simple(r##"to_footnote("text", "1")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Footnote(mq_markdown::Footnote{ident: "1".to_string(), values: vec!["text".to_string().into()], position: None}))].into()))]
-#[case::to_footnote_ref_simple(r##"to_footnote_ref("1")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::FootnoteRef(mq_markdown::FootnoteRef{ident: "1".to_string(), label: Some("1".to_string()), position: None}))].into()))]
-#[case::to_definition_simple(r##"to_definition("url", "ex", "title")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Definition(mq_markdown::Definition{url: mq_markdown::Url::new("url".to_string()), title: Some(mq_markdown::Title::new("title".to_string())), ident: "ex".to_string(), label: Some("ex".to_string()), position: None}))].into()))]
-#[case::to_definition_empty_title(r##"to_definition("url", "ex", "")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Definition(mq_markdown::Definition{url: mq_markdown::Url::new("url".to_string()), title: None, ident: "ex".to_string(), label: Some("ex".to_string()), position: None}))].into()))]
+#[case::to_footnote_simple(r##"to_footnote("text", "1")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Footnote {ident: "1".to_string(), values: vec!["text".to_string().into()], position: None}))].into()))]
+#[case::to_footnote_ref_simple(r##"to_footnote_ref("1")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::FootnoteRef {ident: "1".to_string(), label: Some("1".to_string()), position: None}))].into()))]
+#[case::to_definition_simple(r##"to_definition("url", "ex", "title")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Definition {url: mq_markdown::Url::new("url".to_string()), title: Some(mq_markdown::Title::new("title".to_string())), ident: "ex".to_string(), label: Some("ex".to_string()), position: None}))].into()))]
+#[case::to_definition_empty_title(r##"to_definition("url", "ex", "")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Definition {url: mq_markdown::Url::new("url".to_string()), title: None, ident: "ex".to_string(), label: Some("ex".to_string()), position: None}))].into()))]
 #[case::to_md_html_simple(r##"to_md_html("<br>")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Html(mq_markdown::Html{value: "<br>".to_string(), position: None}))].into()))]
 #[case::to_break_simple("to_break()", vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Break(mq_markdown::Break{position: None}))].into()))]
 #[case::entries_simple(r##"entries({"a": 1})"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::String(Shared::new("a".to_string())), RuntimeValue::Number(1.into())]))]))].into()))]
@@ -3818,11 +3818,11 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::wikilink_select(
     r#"to_markdown("[[target]]") | first() | .wikilink"#,
     vec![RuntimeValue::None],
-    Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::WikiLink(mq_markdown::WikiLink { target: "target".to_string(), text: None, position: None }))].into()))]
+    Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::WikiLink { target: "target".to_string(), text: None, position: None }))].into()))]
 #[case::wikilink_with_text_select(
     r#"to_markdown("[[target|display]]") | first() | .wikilink"#,
     vec![RuntimeValue::None],
-    Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::WikiLink(mq_markdown::WikiLink { target: "target".to_string(), text: Some("display".to_string()), position: None }))].into()))]
+    Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::WikiLink { target: "target".to_string(), text: Some("display".to_string()), position: None }))].into()))]
 #[case::wikilink_url_attr(
     r#"to_markdown("[[My Notes]]") | first() | .wikilink | .url"#,
     vec![RuntimeValue::None],
@@ -3834,7 +3834,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::link_includes_wikilink(
     r#"to_markdown("[[target]]") | first() | .link"#,
     vec![RuntimeValue::None],
-    Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::WikiLink(mq_markdown::WikiLink { target: "target".to_string(), text: None, position: None }))].into()))]
+    Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::WikiLink { target: "target".to_string(), text: None, position: None }))].into()))]
 // callout selector
 #[case::callout_select_type(
     r#"to_markdown("> [!NOTE]\n> body") | first() | .callout | type"#,

@@ -265,7 +265,7 @@ pub(super) fn to_nodes(items: Vec<Item>, context: &Context<'_>) -> Vec<Node> {
                 finish(&mut current, &mut nodes);
                 let text = &src[start..end];
                 let position = Some(context.position(start, end));
-                nodes.push(Node::Link(crate::node::Link {
+                nodes.push(Node::from(crate::node::Link {
                     url: crate::node::Url(if prefixed {
                         format!("mailto:{text}")
                     } else {
@@ -308,7 +308,7 @@ pub(super) fn to_nodes(items: Vec<Item>, context: &Context<'_>) -> Vec<Node> {
 }
 
 fn text_element(context: &Context<'_>, tag: TextTag, children: Vec<Node>, end: usize) -> Node {
-    Node::MdxJsxTextElement(MdxJsxTextElement {
+    Node::from(MdxJsxTextElement {
         children,
         position: Some(context.position(tag.start, end)),
         name: tag.name.map(SmolStr::new),
@@ -514,7 +514,7 @@ impl Scanner<'_> {
         let node = if embed {
             #[cfg(feature = "embed")]
             {
-                Node::Embed(crate::node::Embed {
+                Node::from(crate::node::Embed {
                     target,
                     display: label,
                     position,
@@ -525,7 +525,7 @@ impl Scanner<'_> {
         } else {
             #[cfg(feature = "wikilink")]
             {
-                Node::WikiLink(crate::node::WikiLink {
+                Node::from(crate::node::WikiLink {
                     target,
                     text: label,
                     position,
@@ -762,7 +762,7 @@ impl Scanner<'_> {
         let pos = self.pos;
         if let Some(autolink) = html::autolink(src, pos) {
             let position = |start, end| Some(self.context.position(start, end));
-            let node = Node::Link(crate::node::Link {
+            let node = Node::from(crate::node::Link {
                 url: crate::node::Url(autolink.url),
                 title: None,
                 values: vec![Node::Text(Text {

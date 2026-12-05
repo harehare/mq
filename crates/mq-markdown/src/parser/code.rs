@@ -101,7 +101,7 @@ pub(super) fn fenced_code(
     let node = if fence.marker == b'$' {
         Node::Math(Math { value, position })
     } else {
-        Node::Code(Code {
+        Node::from(Code {
             value,
             lang: lang.map(inline::unescape),
             meta: meta.filter(|m| !m.is_empty()).map(inline::unescape),
@@ -171,7 +171,7 @@ pub(super) fn indented_code(lines: &[Line<'_>], start: usize, blocks: &mut Vec<B
         end: lines[last_code].end(),
     };
 
-    blocks.push(Block::Node(Node::Code(Code {
+    blocks.push(Block::Node(Node::from(Code {
         value,
         lang: None,
         meta: None,

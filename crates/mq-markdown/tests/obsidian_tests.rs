@@ -225,7 +225,7 @@ fn body_alone(body: &str) -> Vec<String> {
 /// The callout at the top, or in the first list item.
 fn find_callout(nodes: &[Node]) -> Option<&mq_markdown::Callout> {
     nodes.iter().find_map(|node| match node {
-        Node::Callout(c) => Some(c),
+        Node::Callout(c) => Some(&**c),
         Node::List(l) => find_callout(&l.values),
         _ => None,
     })

@@ -99,7 +99,7 @@ pub(super) fn extract(source: &InlineSource, lines: &[Position]) -> (Vec<Node>, 
         let first = source.line_index(pos);
         // The definition ends with its last line, trailing whitespace included.
         let last = source.line_index(parsed.end);
-        nodes.push(Node::Definition(Definition {
+        nodes.push(Node::from(Definition {
             position: Some(Position {
                 start: lines[first].start.clone(),
                 end: lines[last].end.clone(),

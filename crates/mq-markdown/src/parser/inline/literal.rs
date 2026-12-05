@@ -132,7 +132,7 @@ pub(super) fn url(scanner: &mut Scanner<'_>) {
     };
     let text = &src[pos..end];
     let position = Some(context.position(pos, end));
-    let node = Node::Link(Link {
+    let node = Node::from(Link {
         url: Url(if is_www {
             format!("http://{text}")
         } else {
