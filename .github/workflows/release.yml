@@ -63,6 +63,8 @@ jobs:
         uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-cyclonedx
+      # The freshly built mq cannot run on cross-compiled targets, so use a released one.
+      - uses: harehare/setup-mq@v1.1.7
       - name: Generate SBOM
         shell: bash
         # Cargo unifies features across workspace members, so generate the SBOM
@@ -71,7 +73,7 @@ jobs:
           src="$RUNNER_TEMP/sbom-src"
           mkdir -p "$src"
           git archive HEAD Cargo.toml Cargo.lock crates | tar -x -C "$src"
-          perl -0pi -e 's/^members = \[.*?^\]/members = ["crates\/mq-run"]/ms' "$src/Cargo.toml"
+          mq -I raw 'gsub("(?ms)^members = \\[.*?^\\]", "members = [\"crates/mq-run\"]")' Cargo.toml > "$src/Cargo.toml"
           grep -q '^members = \["crates/mq-run"\]$' "$src/Cargo.toml"
           cargo cyclonedx --manifest-path "$src/crates/mq-run/Cargo.toml" --target ${{ matrix.target }} --format json --spec-version 1.5 --override-filename mq-${{ matrix.asset_name }}
           mv "$src/crates/mq-run/mq-${{ matrix.asset_name }}.json" target/${{ matrix.target }}/release/mq-${{ matrix.asset_name }}.cdx.json
