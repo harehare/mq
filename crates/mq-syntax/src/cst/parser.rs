@@ -1345,7 +1345,7 @@ impl<'a> Parser<'a> {
                     node.kind = NodeKind::SelectorCall { args };
 
                     // `.list(0) .link.url`: descendant steps continue the chain.
-                    if ends_with_attr || !self.peek().is_some_and(|next| next.is_selector()) {
+                    if ends_with_attr || !self.peek_non_trivia().is_some_and(|next| next.is_selector()) {
                         return Ok(Shared::new(node));
                     }
                     let first_token = self.shared(token);
@@ -1449,7 +1449,7 @@ impl<'a> Parser<'a> {
 
     /// Parses descendant steps (`.code`, `.list(0)`) up to and including a final attribute.
     fn parse_descendant_steps(&mut self, nodes: &mut ArgList) -> Result<(), ParseError> {
-        while let Some(step_token) = self.peek() {
+        while let Some(step_token) = self.peek_non_trivia() {
             if !step_token.is_selector() {
                 break;
             }

@@ -8153,6 +8153,8 @@ fn test_junk_is_kept_in_error_node(#[case] code: &str, #[case] valid_literals: u
 #[case::list_selector_chain(".[0] .link.url")]
 #[case::list_selector_call_chain_in_let("let urls = .[0] .list(0) .link.url")]
 #[case::list_selector_call_chain_in_args("f(.[0] .list(0) .link.url, 1)")]
+#[case::list_selector_call_chain_newline_in_let("let urls = .[0] .list(0)\n  .link.url")]
+#[case::list_selector_call_chain_comment_in_let("let urls = .[0] .list(0) # c\n  .link.url")]
 #[case::list_selector_chain_attr_update(".[0] .list .link.url |= \"new\"")]
 #[case::list_selector_args_attr(".[](0).value")]
 #[case::list_selector_args_descendant(".[](0) .link")]
