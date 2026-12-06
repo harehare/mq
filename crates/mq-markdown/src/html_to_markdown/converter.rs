@@ -1098,6 +1098,10 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                 };
                 parts.push(collapsed);
             }
+            HtmlNode::Element(element) if element.tag_name == "code" => {
+                let raw_text = convert_children_to_string_impl(&element.children, false)?;
+                parts.push(wrap_code_span(&raw_text));
+            }
             HtmlNode::Element(element) => {
                 let link_text = convert_children_to_string_impl(&element.children, escape_text)?;
                 match element.tag_name.as_str() {
@@ -1138,10 +1142,6 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                         } else if !link_text.is_empty() {
                             parts.push(link_text);
                         }
-                    }
-                    "code" => {
-                        let raw_text = convert_children_to_string_impl(&element.children, false)?;
-                        parts.push(wrap_code_span(&raw_text));
                     }
                     "br" => parts.push("  \n".to_string()),
                     "img" => {

@@ -2029,3 +2029,10 @@ fn test_noise_class_on_body_does_not_drop_document() {
         "got: {md:?}"
     );
 }
+
+#[test]
+fn test_deeply_nested_code_converts() {
+    let html = format!("{}x", "<code>".repeat(40));
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert!(md.contains('x'), "got: {md:?}");
+}
