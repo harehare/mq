@@ -160,8 +160,8 @@ struct Compiler<R: ModuleResolver> {
     unresolved_call_names: FxHashSet<Ident>,
     /// Bare names in `try`/`catch` must remain runtime failures.
     try_depth: usize,
-    /// Counter making the temporaries of each `set_chain` expansion unique.
-    temp_count: usize,
+    /// Next id for compiler-generated bindings (`$operand<id>_<n>`, `set_chain` temporaries), so each expansion is unique.
+    next_synthetic_id: usize,
     /// Whether the chunk currently being compiled is lexically inside a `def`/`fn` body. A
     /// `try` body inherits this from its enclosing scope; a default-parameter expression does
     /// not (see the two call sites that toggle it). Gates `yield`.
@@ -1208,12 +1208,21 @@ fn program_contains_direct_yield(program: &[Shared<Node>]) -> bool {
     })
 }
 
+/// Name prefix of the temporaries that hold hoisted operands. The `$` keeps it out of user names.
+const OPERAND_TEMP_PREFIX: &str = "$operand";
+
+fn is_operand_temp(name: &Ident) -> bool {
+    name.to_string().starts_with(OPERAND_TEMP_PREFIX)
+}
+
+/// Whether `node` contains a `break` or `continue` anywhere, including nested loops and functions.
 fn node_contains_loop_flow(node: &Shared<Node>) -> bool {
     node_any(node, &|expr| {
         matches!(expr, Expr::Break(_) | Expr::Continue).then_some(true)
     })
 }
 
+/// Whether `node` contains a `break` or `continue` that targets the enclosing loop.
 fn node_contains_direct_loop_flow(node: &Shared<Node>) -> bool {
     node_any(node, &|expr| match expr {
         Expr::Break(_) | Expr::Continue => Some(true),
@@ -1224,6 +1233,7 @@ fn node_contains_direct_loop_flow(node: &Shared<Node>) -> bool {
     })
 }
 
+/// Rebuilds `expr` with `f` applied to its operands in evaluation order, or `None` if `expr` has no hoistable operands.
 fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> Option<Expr> {
     fn with_expr(node: &Shared<Node>, expr: Expr) -> Shared<Node> {
         Shared::new(Node {
@@ -1308,6 +1318,7 @@ fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) 
     })
 }
 
+/// Whether any node under `node` satisfies `stop`. `stop` returns `Some(result)` to end the walk at a node, `None` to descend.
 fn node_any(node: &Shared<Node>, stop: &impl Fn(&Expr) -> Option<bool>) -> bool {
     if let Some(found) = stop(&node.expr) {
         return found;
@@ -1402,7 +1413,7 @@ fn compile_program_impl<R: ModuleResolver>(
         prune_module_functions: true,
         unresolved_call_names: FxHashSet::default(),
         try_depth: 0,
-        temp_count: 0,
+        next_synthetic_id: 0,
         in_fn_body: false,
         self_dead: false,
         defer_undefined_identifiers: options.defer_undefined_identifiers,
@@ -1879,19 +1890,27 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok((new_index, upvalues))
     }
 
+    /// Binds each operand of `node` to a temporary when one of them can `break` or `continue`,
+    /// so the operands keep their evaluation order and the loop flow leaves no half-built value.
     fn hoist_loop_flow_operands(&mut self, node: &Shared<Node>) -> Option<Shared<Node>> {
-        if !self
+        let in_loop_frame = self
             .loops
             .last()
-            .is_some_and(|loop_ctx| loop_ctx.chunk_index == self.current)
-        {
+            .is_some_and(|loop_ctx| loop_ctx.chunk_index == self.current);
+
+        if !in_loop_frame {
             return None;
         }
+
         let token_id = node.token_id;
-        let id = self.temp_count;
+        let id = self.next_synthetic_id;
         let mut bindings = thin_vec![];
         let mut has_loop_flow = false;
+
+        // A call through a mutable binding is rewritten as a dynamic call so the callee is read
+        // in order with the other operands.
         let mut dynamic_call = None;
+
         if let Expr::Call(ident, args) = &node.expr
             && args.iter().any(node_contains_direct_loop_flow)
             && self.scope_mut().shadowed_builtin != Some(ident.name)
@@ -1901,6 +1920,7 @@ impl<R: ModuleResolver> Compiler<R> {
                 Some(Resolved::Upvalue { immutable, .. }) => !immutable,
                 None => false,
             };
+
             if mutable {
                 let callee = Shared::new(Node {
                     token_id,
@@ -1909,10 +1929,12 @@ impl<R: ModuleResolver> Compiler<R> {
                 dynamic_call = Some(Expr::CallDynamic(callee, args.clone()));
             }
         }
+
         let source = dynamic_call.as_ref().unwrap_or(&node.expr);
         let rebuilt = map_operands(source, &mut |operand| {
             has_loop_flow |= node_contains_direct_loop_flow(operand);
-            let name: Ident = format!("$operand{id}_{}", bindings.len()).as_str().into();
+
+            let name: Ident = format!("{OPERAND_TEMP_PREFIX}{id}_{}", bindings.len()).as_str().into();
             bindings.push(Shared::new(Node {
                 token_id,
                 expr: Expr::Let(
@@ -1920,27 +1942,35 @@ impl<R: ModuleResolver> Compiler<R> {
                     Shared::clone(operand),
                 ),
             }));
+
             Shared::new(Node {
                 token_id: operand.token_id,
                 expr: Expr::Ident(IdentWithToken { name, token: None }),
             })
         })?;
+
+        // The assigned value is not hoisted, so it runs after the keys. Loop flow in it still
+        // needs hoisting unless every key is already a constant or a temporary.
         if let Expr::PathAssign(_, keys, value) = &node.expr {
-            let spilled = |key: &Shared<Node>| match &key.expr {
+            let is_stable_key = |key: &Shared<Node>| match &key.expr {
                 Expr::Literal(_) => true,
-                Expr::Ident(ident) => ident.name.to_string().starts_with("$operand"),
+                Expr::Ident(ident) => is_operand_temp(&ident.name),
                 _ => false,
             };
-            has_loop_flow |= node_contains_direct_loop_flow(value) && !keys.iter().all(spilled);
+
+            has_loop_flow |= node_contains_direct_loop_flow(value) && !keys.iter().all(is_stable_key);
         }
+
         if !has_loop_flow {
             return None;
         }
-        self.temp_count += 1;
+
+        self.next_synthetic_id += 1;
         bindings.push(Shared::new(Node {
             token_id,
             expr: rebuilt,
         }));
+
         Some(Shared::new(Node {
             token_id,
             expr: Expr::Block(bindings),
@@ -3775,26 +3805,33 @@ impl<R: ModuleResolver> Compiler<R> {
             PathLeaf::Add(operand) => (operand, keys.len(), PathOp::Add),
         };
         let check = checked > 0 && !is_effect_free(operand);
-        let loop_in_frame = self
+        let in_loop_frame = self
             .loops
             .last()
             .is_some_and(|loop_ctx| loop_ctx.chunk_index == self.current);
-        if loop_in_frame && node_contains_direct_loop_flow(operand) {
+
+        // The operand may leave the loop, so evaluate it first and keep the old value intact.
+        if in_loop_frame && node_contains_direct_loop_flow(operand) {
             if check {
                 for key in keys.iter().take(checked) {
                     self.compile_expr(key)?;
                 }
+
                 self.emit_path_check(target, checked as u8, token_id);
+
                 for _ in 0..checked {
                     self.emit(OpCode::Pop);
                 }
             }
+
             let saved = self.scope_mut().declare_synthetic();
             self.compile_expr(operand)?;
             self.emit(OpCode::SetLocal(saved));
+
             for key in keys {
                 self.compile_expr(key)?;
             }
+
             self.emit(OpCode::GetLocal(saved));
             self.set_call_token_id(token_id);
             self.emit(match (target, op) {
@@ -3844,10 +3881,12 @@ impl<R: ModuleResolver> Compiler<R> {
         let token_id = self.current_token_id;
         let add_operand = path_add_operand(name, keys, value);
         let add = add_operand.is_some();
+
         // `break` and `continue` run no user code, so they must not force the chained form.
         let pure = !add
             || (keys.iter().all(|key| self.cannot_run_user_code(key))
                 && add_operand.is_some_and(|operand| self.cannot_run_user_code_or_loop_flow(operand)));
+
         let target = match self.resolve(name) {
             Some(Resolved::Local(slot)) => {
                 if self.scope_mut().is_immutable(slot) {
@@ -3870,8 +3909,8 @@ impl<R: ModuleResolver> Compiler<R> {
         let set_shadowed = self.set_is_shadowed();
         let target = target.filter(|_| !set_shadowed);
         let Some(target) = target else {
-            let id = self.temp_count;
-            self.temp_count += 1;
+            let id = self.next_synthetic_id;
+            self.next_synthetic_id += 1;
             return self.compile_expr(&set_chain(name, keys, value, token_id, id));
         };
         let key_refs = keys.iter().collect();
