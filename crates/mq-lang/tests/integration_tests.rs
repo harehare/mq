@@ -406,6 +406,25 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Number((0).into())].into()))]
+#[case::try_nested_path_add_keeps_saved_parent_when_operand_replaces_it("
+    var xs = [[1]] |
+    foreach(i, [0]): try: xs[0][0] += if (false): continue else: do xs[0] = 10 | 2 end catch: 0 end |
+    xs
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(3.into())]))]))].into()))]
+#[case::foreach_nested_path_add_appends_with_continue_branch("
+    var xs = [[[]]] |
+    foreach(i, range(0, 4, 1)): xs[0][0] += if (i == 1): continue else: [i] end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into()), RuntimeValue::Number(2.into()), RuntimeValue::Number(3.into()), RuntimeValue::Number(4.into())]))].into()))]
+#[case::foreach_invalid_leading_spread_errors_before_continue("
+    try: (foreach(i, [1]): [...5, if (i == 1): continue else: i];) catch: \"spread\"
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::String("spread".to_string().into())].into()))]
 #[case::loop_break_with_value_complex("
     var x = 0 |
     loop:

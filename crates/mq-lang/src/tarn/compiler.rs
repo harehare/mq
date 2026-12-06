@@ -3842,16 +3842,21 @@ impl<R: ModuleResolver> Compiler<R> {
         value: &Shared<Node>,
     ) -> CompileResult<()> {
         let token_id = self.current_token_id;
-        let add_operand =
-            path_add_operand(name, keys, value).filter(|operand| !node_contains_direct_loop_flow(operand));
+        let add_operand = path_add_operand(name, keys, value);
         let add = add_operand.is_some();
-        let pure = !add || (keys.iter().all(|key| self.cannot_run_user_code(key)) && self.cannot_run_user_code(value));
+        // `break` and `continue` run no user code, so they must not force the chained form.
+        let pure = !add
+            || (keys.iter().all(|key| self.cannot_run_user_code(key))
+                && add_operand.is_some_and(|operand| self.cannot_run_user_code_or_loop_flow(operand)));
         let target = match self.resolve(name) {
             Some(Resolved::Local(slot)) => {
                 if self.scope_mut().is_immutable(slot) {
                     return Err(CompileError::AssignToImmutable(name.to_string(), token_id));
                 }
-                (pure || !self.is_used_by_nested_function(name)).then_some(PathTarget::Local(slot))
+                // A loop-flow operand that can write must read the target first, as the chained form does.
+                let writes_with_flow = !pure && add_operand.is_some_and(node_contains_direct_loop_flow);
+                (pure || (!writes_with_flow && !self.is_used_by_nested_function(name)))
+                    .then_some(PathTarget::Local(slot))
             }
             Some(Resolved::Upvalue { index, immutable }) => {
                 if immutable {
@@ -3940,6 +3945,26 @@ impl<R: ModuleResolver> Compiler<R> {
         self.emit(OpCode::AddAssignUpvalue(index));
         self.emit(OpCode::GetLocal(SELF_SLOT));
         Ok(true)
+    }
+
+    /// Like `cannot_run_user_code`, but `if` and loop flow that only leave the operand early are fine.
+    fn cannot_run_user_code_or_loop_flow(&mut self, node: &Shared<Node>) -> bool {
+        match &node.expr {
+            Expr::Continue | Expr::Break(None) => true,
+            Expr::Break(Some(value)) => self.cannot_run_user_code_or_loop_flow(value),
+            Expr::If(branches) | Expr::Unless(branches) => branches.iter().all(|(condition, body)| {
+                condition
+                    .as_ref()
+                    .is_none_or(|condition| self.cannot_run_user_code_or_loop_flow(condition))
+                    && self.cannot_run_user_code_or_loop_flow(body)
+            }),
+            Expr::BinaryOp(_, a, b) | Expr::Index(a, b) => {
+                self.cannot_run_user_code_or_loop_flow(a) && self.cannot_run_user_code_or_loop_flow(b)
+            }
+            Expr::UnaryOp(_, operand) => self.cannot_run_user_code_or_loop_flow(operand),
+            Expr::Array(args) | Expr::Dict(args) => args.iter().all(|arg| self.cannot_run_user_code_or_loop_flow(arg)),
+            _ => self.cannot_run_user_code(node),
+        }
     }
 
     fn cannot_run_user_code(&mut self, node: &Shared<Node>) -> bool {
