@@ -27,6 +27,7 @@ Every recipe follows the same four parts:
 ## Working with sections
 
 - [Extract a section by its heading](extract-section-by-heading.md)
+- [Run a query on one section only](run-query-on-one-section.md)
 - [Keep only sections at a given heading level](filter-sections-by-level.md)
 - [Split a document into chunks at a heading level](split-document-by-heading.md)
 - [Delete a section by its heading](delete-section-by-heading.md)

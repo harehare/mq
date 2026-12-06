@@ -380,6 +380,12 @@ mq 'csv::csv_to_markdown_table' example.csv
 # Extract a section by title
 mq -A 'section::section("Installation")' README.md
 
+# Run a query on one section only (subsections included)
+mq --section Installation '.code' README.md
+
+# Edit one section and leave the rest unchanged
+mq -U --section Usage '.h2 | update("Quick start")' README.md
+
 # Filter sections by heading level (scalar or range)
 mq -A 'section::sections() | section::by_level(2)' README.md
 mq -A 'section::sections() | section::by_level(1..2)' README.md
