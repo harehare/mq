@@ -763,7 +763,10 @@ impl Formatter {
             .as_ref()
             .is_some_and(|t| matches!(t.kind, mq_syntax::TokenKind::DoubleDot))
         {
-            return false;
+            return current
+                .token
+                .as_ref()
+                .is_some_and(|t| matches!(t.kind, mq_syntax::TokenKind::Selector(_)));
         }
 
         match selector_of(current) {
