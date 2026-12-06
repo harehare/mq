@@ -741,6 +741,11 @@ mod tests {
     )]
     #[case::excessive_blank_lines("# Title\n\n\n\nParagraph", 2, "# Title\n\nParagraph\n")]
     #[case::three_blank_lines("Para 1\n\n\n\n\nPara 2", 2, "Para 1\n\nPara 2\n")]
+    #[case::blank_lines_inside_item_rest(
+        "- - - # h\n  - - ---\n    - <div>a</div>\n    <div>b</div>\n  \n  \n  ---\n",
+        4,
+        "- - - # h\n  ---\n  - <div>a</div>\n    <div>b</div>\n\n  ---\n"
+    )]
     // GFM autolink literal: link text is the same URL, must not nest on round-trip
     #[case::link_url_as_text(
         "[https://example.com](https://example.com)",
