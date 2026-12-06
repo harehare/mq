@@ -1231,28 +1231,38 @@ fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) 
             expr,
         })
     }
-    fn map_arg(arg: &Shared<Node>, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> Shared<Node> {
+    fn map_arg(
+        arg: &Shared<Node>,
+        validate: Option<fn(ast::Args) -> Expr>,
+        f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>,
+    ) -> Shared<Node> {
         match &arg.expr {
             Expr::Call(ident, inner) if ident.name == builtins::SPREAD.into() => {
-                with_expr(arg, Expr::Call(ident.clone(), inner.iter().map(&mut *f).collect()))
+                let inner = match validate {
+                    Some(wrap) => [f(&with_expr(arg, wrap([Shared::clone(arg)].into_iter().collect())))]
+                        .into_iter()
+                        .collect(),
+                    None => inner.iter().map(&mut *f).collect(),
+                };
+                with_expr(arg, Expr::Call(ident.clone(), inner))
             }
             _ => f(arg),
         }
     }
     fn map_args(args: &ast::Args, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> ast::Args {
-        args.iter().map(|arg| map_arg(arg, f)).collect()
+        args.iter().map(|arg| map_arg(arg, None, f)).collect()
     }
 
     Some(match expr {
         Expr::Call(ident, args) => Expr::Call(ident.clone(), map_args(args, f)),
         Expr::SelectorCall(selector, args) => Expr::SelectorCall(selector.clone(), map_args(args, f)),
-        Expr::Array(args) => Expr::Array(map_args(args, f)),
+        Expr::Array(args) => Expr::Array(args.iter().map(|arg| map_arg(arg, Some(Expr::Array), f)).collect()),
         Expr::Dict(entries) => Expr::Dict(
             entries
                 .iter()
                 .map(|entry| match &entry.expr {
                     Expr::Array(pair) => with_expr(entry, Expr::Array(map_args(pair, f))),
-                    _ => map_arg(entry, f),
+                    _ => map_arg(entry, Some(Expr::Dict), f),
                 })
                 .collect(),
         ),
@@ -1292,7 +1302,7 @@ fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) 
         }
         Expr::PathAssign(ident, keys, value) => {
             let keys = keys.iter().map(&mut *f).collect();
-            Expr::PathAssign(ident.clone(), keys, f(value))
+            Expr::PathAssign(ident.clone(), keys, Shared::clone(value))
         }
         _ => return None,
     })
@@ -1881,7 +1891,26 @@ impl<R: ModuleResolver> Compiler<R> {
         let id = self.temp_count;
         let mut bindings = thin_vec![];
         let mut has_loop_flow = false;
-        let rebuilt = map_operands(&node.expr, &mut |operand| {
+        let mut dynamic_call = None;
+        if let Expr::Call(ident, args) = &node.expr
+            && args.iter().any(node_contains_direct_loop_flow)
+            && self.scope_mut().shadowed_builtin != Some(ident.name)
+        {
+            let mutable = match self.resolve(ident.name) {
+                Some(Resolved::Local(slot)) => !self.scope_mut().is_immutable(slot),
+                Some(Resolved::Upvalue { immutable, .. }) => !immutable,
+                None => false,
+            };
+            if mutable {
+                let callee = Shared::new(Node {
+                    token_id,
+                    expr: Expr::Ident(ident.clone()),
+                });
+                dynamic_call = Some(Expr::CallDynamic(callee, args.clone()));
+            }
+        }
+        let source = dynamic_call.as_ref().unwrap_or(&node.expr);
+        let rebuilt = map_operands(source, &mut |operand| {
             has_loop_flow |= node_contains_direct_loop_flow(operand);
             let name: Ident = format!("$operand{id}_{}", bindings.len()).as_str().into();
             bindings.push(Shared::new(Node {
@@ -1896,6 +1925,14 @@ impl<R: ModuleResolver> Compiler<R> {
                 expr: Expr::Ident(IdentWithToken { name, token: None }),
             })
         })?;
+        if let Expr::PathAssign(_, keys, value) = &node.expr {
+            let spilled = |key: &Shared<Node>| match &key.expr {
+                Expr::Literal(_) => true,
+                Expr::Ident(ident) => ident.name.to_string().starts_with("$operand"),
+                _ => false,
+            };
+            has_loop_flow |= node_contains_direct_loop_flow(value) && !keys.iter().all(spilled);
+        }
         if !has_loop_flow {
             return None;
         }
@@ -3738,6 +3775,31 @@ impl<R: ModuleResolver> Compiler<R> {
             PathLeaf::Add(operand) => (operand, keys.len(), PathOp::Add),
         };
         let check = checked > 0 && !is_effect_free(operand);
+        if node_contains_direct_loop_flow(operand) {
+            if check {
+                for key in keys.iter().take(checked) {
+                    self.compile_expr(key)?;
+                }
+                self.emit_path_check(target, checked as u8, token_id);
+                for _ in 0..checked {
+                    self.emit(OpCode::Pop);
+                }
+            }
+            let saved = self.scope_mut().declare_synthetic();
+            self.compile_expr(operand)?;
+            self.emit(OpCode::SetLocal(saved));
+            for key in keys {
+                self.compile_expr(key)?;
+            }
+            self.emit(OpCode::GetLocal(saved));
+            self.set_call_token_id(token_id);
+            self.emit(match (target, op) {
+                (PathTarget::Local(slot), PathOp::Add) => OpCode::AddAssignPathLocal { slot, depth },
+                (PathTarget::Local(slot), _) => OpCode::SetPathLocal { slot, depth },
+                (PathTarget::Upvalue(index), op) => OpCode::PathUpvalue { index, depth, op },
+            });
+            return Ok(());
+        }
         for (position, key) in keys.into_iter().enumerate() {
             if check && position == checked {
                 self.emit_path_check(target, checked as u8, token_id);

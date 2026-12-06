@@ -293,6 +293,28 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Number(5.into())].into()))]
+#[case::foreach_continue_after_invalid_array_spread("
+    try: (foreach(i, [1, 0]): [...(if (i == 1): 5 else: [0]), if (i == 1): continue else: i];) catch: \"err\";
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::String("err".to_string().into())].into()))]
+#[case::foreach_continue_after_invalid_dict_spread("
+    try: (foreach(i, [1, 0]): {...(if (i == 1): 5 else: {}), \"a\": if (i == 1): continue else: i};) catch: \"err\";
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::String("err".to_string().into())].into()))]
+#[case::foreach_path_assign_checks_prefix_before_loop_flow_value("
+    var n = 0 | var xs = 5 |
+    try: (foreach(i, [0]): xs[0][0] = if (false): continue else: do n += 1 | 1 end;) catch: n;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number(0.into())].into()))]
+#[case::foreach_call_reads_mutable_callee_before_loop_flow_arg("
+    var f = fn(x): 1 end |
+    foreach(i, [0, 1]): f(if (i == 1): break else: do f = fn(x): 2 end | 0 end);
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into())]))].into()))]
 #[case::loop_break_with_value_complex("
     var x = 0 |
     loop:
