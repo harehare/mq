@@ -1483,6 +1483,11 @@ fn test_format_with_sort(#[case] code: &str, #[case] expected: &str) {
     "def foo(x):\n  select(\"h1\") | upcase() | add_class(\"title\")\n  | trim() | to_text() | replace(\"a\", \"b\")\n  | join(\",\");\n"
 )]
 #[case::keeps_short_pipeline_inline("select(\"h1\") | upcase()", 80, "select(\"h1\") | upcase()")]
+#[case::keeps_match_arms_inline(
+    "g(match (-100): | :bool: (-100) | _: (d) end)",
+    20,
+    "g(match (-100): | :bool: (-100) | _: (d) end)"
+)]
 fn test_format_with_max_width(#[case] code: &str, #[case] max_width: usize, #[case] expected: &str) {
     let config = FormatterConfig {
         max_width: Some(max_width),
