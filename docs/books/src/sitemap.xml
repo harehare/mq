@@ -133,6 +133,10 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://mqlang.org/book/cookbook/run-query-on-one-section</loc>
+    <priority>1.0</priority>
+  </url>
+  <url>
     <loc>https://mqlang.org/book/cookbook/filter-sections-by-level</loc>
     <priority>1.0</priority>
   </url>

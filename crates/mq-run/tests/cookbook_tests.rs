@@ -359,6 +359,29 @@ fn cookbook_extract_section_by_heading() {
 }
 
 #[test]
+fn cookbook_run_query_on_one_section() {
+    let path = write_temp(
+        "cookbook_run_query_on_one_section.md",
+        "# Project\n\n## Installation\n\nInstall with cargo.\n\n```bash\ncargo install mq-run\n```\n\n### From source\n\n```bash\ngit clone https://github.com/harehare/mq\n```\n\n## Usage\n\n```bash\nmq . README.md\n```\n\n- Run it\n- Check output\n",
+    );
+    let out = run(&["--section", "Installation", ".code", path.to_str().unwrap()]);
+    assert_eq!(
+        out.trim(),
+        "```bash\ncargo install mq-run\n```\n```bash\ngit clone https://github.com/harehare/mq\n```"
+    );
+    let out = run(&[
+        "-U",
+        "--section",
+        "Usage",
+        r#".h2 | update("Quick start")"#,
+        path.to_str().unwrap(),
+    ]);
+    assert!(out.contains("## Quick start\n"));
+    assert!(out.contains("## Installation\n"));
+    assert!(!out.contains("## Usage"));
+}
+
+#[test]
 fn cookbook_extract_table_row() {
     let path = write_temp(
         "cookbook_extract_table_row.md",

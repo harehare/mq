@@ -31,6 +31,7 @@
   - [Extract footnote definitions](cookbook/extract-footnote-definitions.md)
   - [Find raw HTML blocks](cookbook/find-raw-html-blocks.md)
   - [Extract a section by its heading](cookbook/extract-section-by-heading.md)
+  - [Run a query on one section only](cookbook/run-query-on-one-section.md)
   - [Keep only sections at a given heading level](cookbook/filter-sections-by-level.md)
   - [Split a document into chunks at a heading level](cookbook/split-document-by-heading.md)
   - [Delete a section by its heading](cookbook/delete-section-by-heading.md)
