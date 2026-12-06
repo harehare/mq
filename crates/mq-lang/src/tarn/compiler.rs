@@ -3775,7 +3775,11 @@ impl<R: ModuleResolver> Compiler<R> {
             PathLeaf::Add(operand) => (operand, keys.len(), PathOp::Add),
         };
         let check = checked > 0 && !is_effect_free(operand);
-        if node_contains_direct_loop_flow(operand) {
+        let loop_in_frame = self
+            .loops
+            .last()
+            .is_some_and(|loop_ctx| loop_ctx.chunk_index == self.current);
+        if loop_in_frame && node_contains_direct_loop_flow(operand) {
             if check {
                 for key in keys.iter().take(checked) {
                     self.compile_expr(key)?;
@@ -3838,7 +3842,9 @@ impl<R: ModuleResolver> Compiler<R> {
         value: &Shared<Node>,
     ) -> CompileResult<()> {
         let token_id = self.current_token_id;
-        let add = path_add_operand(name, keys, value).is_some();
+        let add_operand =
+            path_add_operand(name, keys, value).filter(|operand| !node_contains_direct_loop_flow(operand));
+        let add = add_operand.is_some();
         let pure = !add || (keys.iter().all(|key| self.cannot_run_user_code(key)) && self.cannot_run_user_code(value));
         let target = match self.resolve(name) {
             Some(Resolved::Local(slot)) => {
@@ -3864,7 +3870,7 @@ impl<R: ModuleResolver> Compiler<R> {
             return self.compile_expr(&set_chain(name, keys, value, token_id, id));
         };
         let key_refs = keys.iter().collect();
-        let leaf = match path_add_operand(name, keys, value) {
+        let leaf = match add_operand {
             Some(operand) => PathLeaf::Add(operand),
             None => PathLeaf::Set(value),
         };

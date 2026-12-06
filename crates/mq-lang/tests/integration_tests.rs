@@ -315,6 +315,28 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into())]))].into()))]
+#[case::try_path_assign_evaluates_keys_once_with_loop_flow_value("
+    var xs = [[0], [0]] | var k = -1 |
+    foreach(i, [0]): try: xs[do k += 1 | k end][0] = if (false): continue else: 7 catch: 0 end |
+    [k, xs]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![
+          RuntimeValue::Number(0.into()),
+          RuntimeValue::Array(Shared::new(vec![
+              RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(7.into())])),
+              RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into())])),
+          ])),
+      ]))].into()))]
+#[case::foreach_path_add_reads_target_before_loop_flow_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): xs[0][0] += if (false): continue else: do xs[0][0] = 10 | 2 end;
+    xs
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![
+          RuntimeValue::Number(3.into()),
+      ]))]))].into()))]
 #[case::loop_break_with_value_complex("
     var x = 0 |
     loop:
