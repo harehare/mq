@@ -1203,7 +1203,32 @@ impl<'a> Parser<'a> {
             TokenKind::DoubleDot => {
                 // `..h` and `.."key"` are one expression, as in the AST parser.
                 if !self.peek().is_some_and(|next| Self::is_recursive_name(&next.kind)) {
-                    return Ok(Shared::new(node));
+                    let selector_follows = !self.in_selector_tail
+                        && self.peek_non_trivia().is_some_and(|next| {
+                            next.is_selector() && !matches!(&next.kind, TokenKind::Selector(s) if s == ".")
+                        });
+                    if !selector_follows {
+                        return Ok(Shared::new(node));
+                    }
+
+                    self.in_selector_tail = true;
+                    let tail_leading_trivia = self.parse_leading_trivia();
+                    let tail = self.parse_selector(tail_leading_trivia);
+                    self.in_selector_tail = false;
+
+                    let marker = Shared::new(Token {
+                        kind: TokenKind::Selector(SmolStr::new("..")),
+                        range: token.range,
+                        module_id: token.module_id,
+                    });
+                    return Ok(Shared::new(Node {
+                        token: Some(marker),
+                        leading_trivia: std::mem::take(&mut node.leading_trivia),
+                        trailing_trivia: node.trailing_trivia.clone(),
+                        kind: NodeKind::Block {
+                            program: thin_vec![Shared::new(node), tail?],
+                        },
+                    }));
                 }
 
                 let name_kind = if matches!(self.peek().map(|t| &t.kind), Some(TokenKind::StringLiteral(_))) {
