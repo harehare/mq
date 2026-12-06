@@ -8,7 +8,23 @@ readonly MQ_REPO="harehare/mq"
 readonly MQ_BIN_DIR="${MQ_HOME:-${XDG_DATA_HOME:-$HOME/.local}/bin}"
 
 # Installation options
-INSTALL_DEBUG=false
+readonly AVAILABLE_TOOLS=(mq mq-dbg mq-lsp mq-check mq-crawl mq-fmt)
+SELECTED_TOOLS=(mq)
+SELECT_INTERACTIVE=false
+
+TOOLS_EXPLICIT=false
+
+# One-line description of a tool (no associative arrays, macOS ships bash 3.2)
+tool_description() {
+    case "$1" in
+        mq) echo "Markdown query tool" ;;
+        mq-dbg) echo "Debugger for mq queries" ;;
+        mq-lsp) echo "Language server" ;;
+        mq-check) echo "Type checker" ;;
+        mq-crawl) echo "Web crawler" ;;
+        mq-fmt) echo "Formatter" ;;
+    esac
+}
 
 # Colors for output
 readonly RED='\033[0;31m'
@@ -212,19 +228,19 @@ verify_checksum() {
     fi
 }
 
-# Download and install mq-dbg
-install_mq_dbg() {
-    local version="$1"
-    local os="$2"
-    local arch="$3"
-    local download_url
-    local binary_name="mq-dbg"
+# Download and install a tool from the release
+install_tool() {
+    local tool="$1"
+    local version="$2"
+    local os="$3"
+    local arch="$4"
+    local binary_name="$tool"
     local ext=""
     local target=""
 
     if [[ "$os" == "windows" ]]; then
         ext=".exe"
-        binary_name="mq-dbg.exe"
+        binary_name="${tool}.exe"
         target="${arch}-pc-windows-msvc"
     elif [[ "$os" == "darwin" ]]; then
         target="${arch}-apple-darwin"
@@ -232,101 +248,170 @@ install_mq_dbg() {
         target="${arch}-unknown-linux-gnu"
     fi
 
-    download_url="https://github.com/$MQ_REPO/releases/download/$version/mq-dbg-${target}${ext}"
+    local release_binary_name="${tool}-${target}${ext}"
+    local download_url="https://github.com/$MQ_REPO/releases/download/$version/$release_binary_name"
 
-    log "Downloading mq-dbg $version for $os/$arch..."
+    log "Downloading $tool $version for $os/$arch..."
     log "Download URL: $download_url"
 
-    # Download checksums file
     local checksums_file
     checksums_file=$(download_checksums "$version")
 
-    # Download the binary
-    local temp_file
-    temp_file=$(mktemp)
-
-    if ! curl -L --progress-bar "$download_url" -o "$temp_file"; then
-        error "Failed to download mq-dbg binary"
-    fi
-
-    # Verify checksum
-    local release_binary_name="mq-dbg-${target}${ext}"
-    if [[ -n "$checksums_file" && -f "$checksums_file" ]]; then
-        if ! verify_checksum "$temp_file" "$checksums_file" "$release_binary_name"; then
-            rm -f "$checksums_file"
-            rm -f "$temp_file"
-            error "Checksum verification failed for mq-dbg, aborting installation"
-        fi
-        rm -f "$checksums_file"
-    else
-        error "Checksums file not available for mq-dbg verification"
-    fi
-
-    # Move and make executable
-    mv "$temp_file" "$MQ_BIN_DIR/$binary_name"
-    chmod +x "$MQ_BIN_DIR/$binary_name"
-
-    log "mq-dbg installed successfully to $MQ_BIN_DIR/$binary_name"
-}
-
-# Download and install mq
-install_mq() {
-    local version="$1"
-    local os="$2"
-    local arch="$3"
-    local download_url
-    local binary_name="mq"
-    local ext=""
-    local target=""
-
-    if [[ "$os" == "windows" ]]; then
-        ext=".exe"
-        binary_name="mq.exe"
-        target="${arch}-pc-windows-msvc"
-    elif [[ "$os" == "darwin" ]]; then
-        target="${arch}-apple-darwin"
-    else
-        target="${arch}-unknown-linux-gnu"
-    fi
-
-    download_url=$(get_download_url "$version" "$os" "$arch")
-
-    log "Downloading mq $version for $os/$arch..."
-    log "Download URL: $download_url"
-
-    # Download checksums file
-    local checksums_file
-    checksums_file=$(download_checksums "$version")
-
-    # Create installation directory
     mkdir -p "$MQ_BIN_DIR"
 
-    # Download the binary
     local temp_file
     temp_file=$(mktemp)
 
-    if ! curl -L --progress-bar "$download_url" -o "$temp_file"; then
-        error "Failed to download mq binary"
+    if ! curl -fL --progress-bar "$download_url" -o "$temp_file"; then
+        rm -f "$temp_file" "$checksums_file"
+        error "Failed to download $tool binary"
     fi
 
-    # Verify checksum
-    local release_binary_name="mq-${target}${ext}"
     if [[ -n "$checksums_file" && -f "$checksums_file" ]]; then
         if ! verify_checksum "$temp_file" "$checksums_file" "$release_binary_name"; then
-            rm -f "$checksums_file"
-            rm -f "$temp_file"
-            error "Checksum verification failed, aborting installation"
+            rm -f "$checksums_file" "$temp_file"
+            error "Checksum verification failed for $tool, aborting installation"
         fi
         rm -f "$checksums_file"
     else
-        error "Checksums file not available"
+        rm -f "$temp_file"
+        error "Checksums file not available for $tool verification"
     fi
 
-    # Move and make executable
     mv "$temp_file" "$MQ_BIN_DIR/$binary_name"
     chmod +x "$MQ_BIN_DIR/$binary_name"
 
-    log "mq installed successfully to $MQ_BIN_DIR/$binary_name"
+    log "$tool installed successfully to $MQ_BIN_DIR/$binary_name"
+}
+
+# Whether a tool is in the selection
+is_selected() {
+    local tool="$1" t
+    for t in "${SELECTED_TOOLS[@]}"; do
+        [[ "$t" == "$tool" ]] && return 0
+    done
+    return 1
+}
+
+# Add a tool to the selection after validating it
+select_tool() {
+    local tool="$1" t
+    for t in "${AVAILABLE_TOOLS[@]}"; do
+        if [[ "$t" == "$tool" ]]; then
+            is_selected "$tool" || SELECTED_TOOLS+=("$tool")
+            return 0
+        fi
+    done
+    error "Unknown tool: $tool (available: ${AVAILABLE_TOOLS[*]})"
+}
+
+# Parse a comma-separated tool list
+select_tools_from_list() {
+    local list="$1" tool
+    if [[ "$TOOLS_EXPLICIT" != "true" ]]; then
+        TOOLS_EXPLICIT=true
+        SELECTED_TOOLS=()
+    fi
+    local -a items
+    IFS=',' read -r -a items <<< "$list"
+    for tool in "${items[@]}"; do
+        tool="${tool// /}"
+        [[ -n "$tool" ]] && select_tool "$tool"
+    done
+}
+
+# Draw the selection menu. $1 is the cursor index.
+draw_menu() {
+    local cursor="$1" i=0 tool box pointer name desc
+    for tool in "${AVAILABLE_TOOLS[@]}"; do
+        if is_selected "$tool"; then
+            box="${GREEN}◉${NC}"
+        else
+            box="${BLUE}○${NC}"
+        fi
+        name=$(printf '%-9s' "$tool")
+        desc="${BLUE}$(tool_description "$tool")${NC}"
+        if [[ $i -eq $cursor ]]; then
+            pointer="${CYAN}❯${NC}"
+            name="${BOLD}${CYAN}${name}${NC}"
+        else
+            pointer=" "
+        fi
+        echo -e "\033[2K  $pointer $box $name $desc" > /dev/tty
+        i=$((i + 1))
+    done
+}
+
+# Choose tools with the keyboard. Reads from the terminal so it works with `curl | bash`.
+prompt_tools() {
+    if ! { : < /dev/tty; } 2> /dev/null; then
+        warn "No terminal available for --select, installing: ${SELECTED_TOOLS[*]}"
+        return 0
+    fi
+
+    local count=${#AVAILABLE_TOOLS[@]} cursor=0 key rest tool
+    local saved_stty
+    saved_stty=$(stty -g < /dev/tty)
+    restore_tty() {
+        stty "$saved_stty" < /dev/tty
+        printf '\033[?25h' > /dev/tty
+    }
+    trap 'restore_tty' EXIT
+    trap 'restore_tty; echo "" > /dev/tty; exit 130' INT TERM
+
+    echo "" > /dev/tty
+    echo -e "${BOLD}Select tools to install${NC} ${BLUE}(up/down: move, space: toggle, a: all, enter: confirm)${NC}" > /dev/tty
+    printf '\033[?25l' > /dev/tty
+    draw_menu "$cursor"
+
+    while true; do
+        IFS= read -rsn1 key < /dev/tty || break
+        case "$key" in
+            $'\033')
+                rest=""
+                IFS= read -rsn2 -t 1 rest < /dev/tty || true
+                case "$rest" in
+                    '[A') cursor=$(( (cursor + count - 1) % count )) ;;
+                    '[B') cursor=$(( (cursor + 1) % count )) ;;
+                esac
+                ;;
+            k) cursor=$(( (cursor + count - 1) % count )) ;;
+            j) cursor=$(( (cursor + 1) % count )) ;;
+            ' ')
+                tool="${AVAILABLE_TOOLS[$cursor]}"
+                if is_selected "$tool"; then
+                    local -a kept=()
+                    local t
+                    for t in "${SELECTED_TOOLS[@]}"; do
+                        [[ "$t" != "$tool" ]] && kept+=("$t")
+                    done
+                    SELECTED_TOOLS=("${kept[@]}")
+                else
+                    SELECTED_TOOLS+=("$tool")
+                fi
+                ;;
+            a|A) SELECTED_TOOLS=("${AVAILABLE_TOOLS[@]}") ;;
+            '') # Enter
+                if [[ ${#SELECTED_TOOLS[@]} -eq 0 ]]; then
+                    continue
+                fi
+                break
+                ;;
+        esac
+        printf '\033[%dA' "$count" > /dev/tty
+        draw_menu "$cursor"
+    done
+
+    restore_tty
+    trap - EXIT INT TERM
+    echo "" > /dev/tty
+
+    # Keep install order stable regardless of toggle order
+    local -a ordered=()
+    for tool in "${AVAILABLE_TOOLS[@]}"; do
+        is_selected "$tool" && ordered+=("$tool")
+    done
+    SELECTED_TOOLS=("${ordered[@]}")
 }
 
 # Add mq to PATH by updating shell profile
@@ -380,41 +465,21 @@ update_shell_profile() {
 
 # Verify installation
 verify_installation() {
-    local mq_installed=false
-    local mq_dbg_installed=false
-
-    # Check mq installation
-    if [[ -x "$MQ_BIN_DIR/mq" ]] || [[ -x "$MQ_BIN_DIR/mq.exe" ]]; then
-        mq_installed=true
-        log "✓ mq installation verified"
-    else
-        error "mq installation verification failed"
-    fi
-
-    # Check mq-dbg installation if it was requested
-    if [[ "$INSTALL_DEBUG" == "true" ]]; then
-        if [[ -x "$MQ_BIN_DIR/mq-dbg" ]] || [[ -x "$MQ_BIN_DIR/mq-dbg.exe" ]]; then
-            mq_dbg_installed=true
-            log "✓ mq-dbg installation verified"
+    local tool
+    for tool in "${SELECTED_TOOLS[@]}"; do
+        if [[ -x "$MQ_BIN_DIR/$tool" ]] || [[ -x "$MQ_BIN_DIR/$tool.exe" ]]; then
+            log "✓ $tool installation verified"
         else
-            error "mq-dbg installation verification failed"
+            error "$tool installation verification failed"
         fi
-    fi
-
-    if [[ "$mq_installed" == "true" ]] && { [[ "$INSTALL_DEBUG" != "true" ]] || [[ "$mq_dbg_installed" == "true" ]]; }; then
-        log "Installation verification successful!"
-        return 0
-    else
-        error "Installation verification failed"
-    fi
+    done
+    log "Installation verification successful!"
 }
 
 # Show post-installation instructions
 show_post_install() {
-    local installed_tools="mq"
-    if [[ "$INSTALL_DEBUG" == "true" ]]; then
-        installed_tools="mq and mq-dbg"
-    fi
+    local installed_tools="${SELECTED_TOOLS[*]}"
+    installed_tools="${installed_tools// /, }"
 
     echo ""
     echo -e "${PURPLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
@@ -427,21 +492,18 @@ show_post_install() {
     echo -e "     ${CYAN}source ~/.bashrc${NC} ${BLUE}(or your shell's profile)${NC}"
     echo ""
     echo -e "  ${YELLOW}2.${NC} Verify the installation:"
-    echo -e "     ${CYAN}mq --version${NC}"
-    if [[ "$INSTALL_DEBUG" == "true" ]]; then
-        echo -e "     ${CYAN}mq-dbg --version${NC}"
-    fi
+    local tool
+    for tool in "${SELECTED_TOOLS[@]}"; do
+        echo -e "     ${CYAN}$tool --version${NC}"
+    done
     echo ""
     echo -e "  ${YELLOW}3.${NC} Get help:"
-    echo -e "     ${CYAN}mq --help${NC}"
-    if [[ "$INSTALL_DEBUG" == "true" ]]; then
-        echo -e "     ${CYAN}mq-dbg --help${NC}"
-    fi
+    echo -e "     ${CYAN}${SELECTED_TOOLS[0]} --help${NC}"
     echo ""
     echo -e "${BOLD}${CYAN}⚡ Quick Examples:${NC}"
     echo -e "  ${GREEN}▶${NC} ${CYAN}echo '# Hello World' | mq '.h'${NC}"
     echo -e "  ${GREEN}▶${NC} ${CYAN}mq 'select(.code.lang == \"rust\")' README.md${NC}"
-    if [[ "$INSTALL_DEBUG" == "true" ]]; then
+    if is_selected mq-dbg; then
         echo ""
         echo -e "${BOLD}${CYAN}🐛 Debug Mode:${NC}"
         echo -e "  ${GREEN}▶${NC} Use ${CYAN}mq-dbg${NC} for debugging with additional output"
@@ -475,13 +537,14 @@ main() {
     version=$(get_latest_version)
     log "Latest version: $version"
 
-    # Install mq
-    install_mq "$version" "$os" "$arch"
-
-    # Install mq-dbg if requested
-    if [[ "$INSTALL_DEBUG" == "true" ]]; then
-        install_mq_dbg "$version" "$os" "$arch"
+    if [[ "$SELECT_INTERACTIVE" == "true" ]]; then
+        prompt_tools
     fi
+
+    local tool
+    for tool in "${SELECTED_TOOLS[@]}"; do
+        install_tool "$tool" "$version" "$os" "$arch"
+    done
 
     # Update shell profile
     update_shell_profile
@@ -504,15 +567,35 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --help, -h        Show this help message"
             echo "  --version, -v     Show version and exit"
-            echo "  --with-debug      Also install mq-dbg (debug binary)"
+            echo "  --tools LIST      Comma-separated tools to install, replaces the default (default: mq)"
+            echo "  --all             Install all tools"
+            echo "  --select          Choose tools with the keyboard (mq preselected)"
+            echo "  --with-debug      Also install mq-dbg (same as adding it to --tools)"
+            echo ""
+            echo "Tools: ${AVAILABLE_TOOLS[*]}"
             exit 0
             ;;
         --version|-v)
             echo "mq installer v1.0.0"
             exit 0
             ;;
+        --tools)
+            [[ -n "${2:-}" ]] || error "--tools requires a value"
+            select_tools_from_list "$2"
+            shift
+            ;;
+        --tools=*)
+            select_tools_from_list "${1#--tools=}"
+            ;;
+        --all)
+            TOOLS_EXPLICIT=true
+            SELECTED_TOOLS=("${AVAILABLE_TOOLS[@]}")
+            ;;
+        --select)
+            SELECT_INTERACTIVE=true
+            ;;
         --with-debug)
-            INSTALL_DEBUG=true
+            select_tool mq-dbg
             ;;
         *)
             error "Unknown option: $1"
