@@ -6,10 +6,17 @@
 curl -sSL https://mqlang.org/install.sh | bash
 # Install the debugger
 curl -sSL https://mqlang.org/install.sh | bash -s -- --with-debug
+# Choose tools: mq, mq-dbg, mq-lsp, mq-check, mq-crawl, mq-fmt
+curl -sSL https://mqlang.org/install.sh | bash -s -- --tools mq,mq-lsp,mq-fmt
+curl -sSL https://mqlang.org/install.sh | bash -s -- --all
+# Pick with arrow keys and space (mq is preselected)
+curl -sSL https://mqlang.org/install.sh | bash -s -- --select
 ```
 
+`--tools` replaces the default selection, so include `mq` when you want it.
+
 The installer will:
-- Download the latest mq binary for your platform
+- Download the latest binaries of the selected tools (default: mq) for your platform
 - Install it to `~/.local/bin/`
 - Update your shell profile to add mq to your PATH
 
