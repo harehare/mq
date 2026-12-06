@@ -90,6 +90,9 @@ pub(super) enum DeferredContinuation {
     /// `try` body: success behaves like `Push`. `break`/`continue` rewrites the parent's
     /// accumulator/`ip` directly; any other error spawns a `catch` frame.
     TryBody(TryBody),
+    /// `catch` body of a `try` that can leave a loop: success behaves like `Push`. `break`/`continue`
+    /// is handled as in [`DeferredContinuation::TryBody`]; any other error propagates.
+    CatchBody(LoopFlow),
     /// Default-parameter value expression: store the result and resume binding on success;
     /// recycle the unbound callee's locals and propagate on error.
     ResumeBindParams(PendingCall),
@@ -105,6 +108,12 @@ impl Continuation {
 pub(super) struct TryBody {
     pub(super) catch_closure: Shared<Closure>,
     pub(super) has_binder: bool,
+    pub(super) flow: LoopFlow,
+}
+
+/// Where a `break` or `continue` raised inside a `try` or its `catch` lands in the parent frame.
+#[derive(Clone, Copy)]
+pub(super) struct LoopFlow {
     pub(super) break_acc_slot: Option<u16>,
     pub(super) break_completed_iteration_slot: Option<u16>,
     pub(super) break_offset: Option<i32>,

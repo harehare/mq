@@ -1813,12 +1813,15 @@ impl<R: ModuleResolver> Compiler<R> {
 
         self.emit_closure(try_chunk, try_upvalues);
         self.emit_closure(catch_chunk, catch_upvalues);
-        // Only a `try` whose body can break or continue gets the unwind edges to the loop: the
+        // Only a `try` whose body or `catch` can break or continue gets the unwind edges to the loop: the
         // edges assume nothing else is on the operand stack, which fails for `[x, try: ...]`.
         let (break_acc_slot, break_completed_iteration_slot) = self
             .loops
             .last()
-            .filter(|loop_ctx| loop_ctx.chunk_index == self.current && node_contains_loop_flow(body))
+            .filter(|loop_ctx| {
+                loop_ctx.chunk_index == self.current
+                    && (node_contains_loop_flow(body) || node_contains_loop_flow(catch))
+            })
             .map(|loop_ctx| (Some(loop_ctx.acc_slot), loop_ctx.completed_iteration_slot))
             .unwrap_or((None, None));
         let try_catch = self.emit(OpCode::TryCatch(Box::new(TryCatchInfo {

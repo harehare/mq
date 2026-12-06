@@ -253,6 +253,22 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(3.into())]))].into()))]
+#[case::foreach_break_from_catch("
+    foreach(a, [1, 2, 3]): try: (if (a == 2): error(\"x\") else: a) catch: break;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into())]))].into()))]
+#[case::foreach_continue_from_catch("
+    foreach(a, [1, 2, 3]): try: (if (a == 2): error(\"x\") else: a) catch: continue;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(3.into())]))].into()))]
+#[case::loop_break_with_value_from_catch("
+    loop:
+      try: error(\"x\") catch: break: 5;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number(5.into())].into()))]
 #[case::loop_break_with_value_complex("
     var x = 0 |
     loop:
