@@ -1254,8 +1254,10 @@ impl Formatter {
             self.append_indent(indent_level);
             self.output.push('|');
             self.append_space();
-        } else {
+        } else if pipe.has_new_line() {
             self.format_node(pipe, 0);
+        } else {
+            self.output.push_str(" | ");
         }
 
         self.format_node(pattern, 0);
