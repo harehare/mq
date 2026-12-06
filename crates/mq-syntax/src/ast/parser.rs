@@ -2948,6 +2948,16 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             }
         }
 
+        if matches!(&token.kind, TokenKind::Selector(s) if s == ".")
+            && self.is_next_token(|kind| matches!(kind, TokenKind::LBracket))
+        {
+            let base_node = self.parse_selector_direct(token)?;
+            if self.is_next_token(|kind| matches!(kind, TokenKind::Selector(s) if s != ".")) {
+                return self.parse_selector_tail(token, base_node);
+            }
+            return Ok(base_node);
+        }
+
         self.parse_selector_direct(token)
     }
 

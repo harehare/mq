@@ -8148,6 +8148,16 @@ fn test_junk_is_kept_in_error_node(#[case] code: &str, #[case] valid_literals: u
 #[case::recursive_chain(".. .code")]
 #[case::recursive_chain_in_parens("(.. .emphasis)")]
 #[case::recursive_chain_attr(".. .code.lang")]
+#[case::table_selector_attr(".[0][0].row")]
+#[case::list_selector_attr("(.[0].value)")]
+#[case::list_selector_chain(".[0] .link.url")]
+#[case::list_selector_call_chain_in_let("let urls = .[0] .list(0) .link.url")]
+#[case::list_selector_call_chain_in_args("f(.[0] .list(0) .link.url, 1)")]
+#[case::list_selector_call_chain_newline_in_let("let urls = .[0] .list(0)\n  .link.url")]
+#[case::list_selector_call_chain_comment_in_let("let urls = .[0] .list(0) # c\n  .link.url")]
+#[case::list_selector_chain_attr_update(".[0] .list .link.url |= \"new\"")]
+#[case::list_selector_args_attr(".[](0).value")]
+#[case::list_selector_args_descendant(".[](0) .link")]
 #[case::nested_chain_in_selector_args(".value .code(.value .h)")]
 #[case::recursive_name_piped("..h | ..code")]
 #[case::recursive_key("..\"key\"")]
@@ -8192,6 +8202,7 @@ fn test_statements_need_no_separator(#[case] code: &str) {
 #[case::pipe_assign_to_self(". |= 42")]
 #[case::pipe_assign_to_variable("x |= 1")]
 #[case::pipe_assign_to_literal("1 |= 2")]
+#[case::pipe_assign_to_chain_without_attr(".[0] .list .link |= \"x\"")]
 #[case::slice_assignment("a[0:1] = 2")]
 #[case::attribute_assignment("a.url = 2")]
 #[case::call_assignment("f(x) = 2")]
@@ -8222,7 +8233,6 @@ fn test_statements_need_no_separator(#[case] code: &str) {
 #[case::nodes_as_operand("nodes || 2")]
 #[case::attribute_after_chain_end(".h .value .level")]
 #[case::three_attributes(".value .value .value")]
-#[case::list_selector_with_tail(".[0] .code")]
 fn test_invalid_programs_are_errors(#[case] code: &str) {
     let (nodes, errors) = crate::parse_recovery(code);
 

@@ -1192,13 +1192,35 @@ impl<'a> Parser<'a> {
                 // [][]
                 if token.kind == TokenKind::LBracket {
                     self.parse_selector_bracket(&mut children)?;
-                } else {
-                    node.kind = NodeKind::Selector { items: children };
+                }
+
+                // `.[](0)`: explicit arguments follow the brackets.
+                if self.try_next_token(|kind| matches!(kind, TokenKind::LParen)) {
+                    children.extend(self.parse_args()?);
+                }
+                node.kind = NodeKind::Selector { items: children };
+
+                let tail_follows = !self.in_selector_tail
+                    && self.peek_non_trivia().is_some_and(|next| {
+                        next.is_selector() && !matches!(&next.kind, TokenKind::Selector(s) if s == ".")
+                    });
+                if !tail_follows {
                     return Ok(Shared::new(node));
                 }
 
-                node.kind = NodeKind::Selector { items: children };
-                Ok(Shared::new(node))
+                self.in_selector_tail = true;
+                let tail_leading_trivia = self.parse_leading_trivia();
+                let tail = self.parse_selector(tail_leading_trivia);
+                self.in_selector_tail = false;
+
+                Ok(Shared::new(Node {
+                    token: node.token.clone(),
+                    leading_trivia: std::mem::take(&mut node.leading_trivia),
+                    trailing_trivia: node.trailing_trivia.clone(),
+                    kind: NodeKind::Block {
+                        program: thin_vec![Shared::new(node), tail?],
+                    },
+                }))
             }
             TokenKind::DoubleDot => {
                 // `..h` and `.."key"` are one expression, as in the AST parser.
@@ -1306,6 +1328,7 @@ impl<'a> Parser<'a> {
                 if self.try_next_token(|kind| matches!(kind, TokenKind::LParen)) {
                     let mut args: ArgList = self.parse_args()?;
                     // Check for attribute access after SelectorCall: `.h(1).level`
+                    let mut ends_with_attr = false;
                     if let Some(peek_token) = self.peek()
                         && peek_token.is_selector()
                         && Selector::try_from(peek_token)
@@ -1317,9 +1340,24 @@ impl<'a> Parser<'a> {
                             NodeKind::Selector { items: ArgList::new() },
                         )?;
                         args.push(attr_child);
+                        ends_with_attr = true;
                     }
                     node.kind = NodeKind::SelectorCall { args };
-                    return Ok(Shared::new(node));
+
+                    // `.list(0) .link.url`: descendant steps continue the chain.
+                    if ends_with_attr || !self.peek_non_trivia().is_some_and(|next| next.is_selector()) {
+                        return Ok(Shared::new(node));
+                    }
+                    let first_token = self.shared(token);
+                    let block_leading = std::mem::take(&mut node.leading_trivia);
+                    let mut nodes = thin_vec![Shared::new(node)];
+                    self.parse_descendant_steps(&mut nodes)?;
+                    return Ok(Shared::new(Node {
+                        kind: NodeKind::Block { program: nodes },
+                        token: Some(first_token),
+                        leading_trivia: block_leading,
+                        trailing_trivia: TriviaList::new(),
+                    }));
                 }
 
                 // Handle chained property selectors: .a.b.c → Block([Selector(.a), Selector(.b), Selector(.c)])
@@ -1394,39 +1432,7 @@ impl<'a> Parser<'a> {
                     let block_leading = std::mem::take(&mut node.leading_trivia);
                     let mut nodes = thin_vec![Shared::new(node)];
 
-                    while let Some(step_token) = self.peek() {
-                        if !step_token.is_selector() {
-                            break;
-                        }
-
-                        match Selector::try_from(step_token) {
-                            Ok(sel) if sel.is_attribute_selector() => {
-                                nodes.push(self.next_node(
-                                    |kind| matches!(kind, TokenKind::Selector(_)),
-                                    NodeKind::Selector { items: ArgList::new() },
-                                )?);
-                                break;
-                            }
-                            Ok(_) => {
-                                let leading_trivia = self.parse_leading_trivia();
-                                let step_src_token = self.next_token(|kind| matches!(kind, TokenKind::Selector(_)))?;
-                                let trailing_trivia = self.parse_trailing_trivia();
-                                let mut step_node = Node {
-                                    kind: NodeKind::Selector { items: ArgList::new() },
-                                    token: Some(Shared::clone(&step_src_token)),
-                                    leading_trivia,
-                                    trailing_trivia,
-                                };
-                                if self.try_next_token(|kind| matches!(kind, TokenKind::LParen)) {
-                                    step_node.kind = NodeKind::SelectorCall {
-                                        args: self.parse_args()?,
-                                    };
-                                }
-                                nodes.push(Shared::new(step_node));
-                            }
-                            Err(_) => break,
-                        }
-                    }
+                    self.parse_descendant_steps(&mut nodes)?;
 
                     return Ok(Shared::new(Node {
                         kind: NodeKind::Block { program: nodes },
@@ -1439,6 +1445,44 @@ impl<'a> Parser<'a> {
                 Ok(Shared::new(node))
             }
         }
+    }
+
+    /// Parses descendant steps (`.code`, `.list(0)`) up to and including a final attribute.
+    fn parse_descendant_steps(&mut self, nodes: &mut ArgList) -> Result<(), ParseError> {
+        while let Some(step_token) = self.peek_non_trivia() {
+            if !step_token.is_selector() {
+                break;
+            }
+
+            match Selector::try_from(step_token) {
+                Ok(sel) if sel.is_attribute_selector() => {
+                    nodes.push(self.next_node(
+                        |kind| matches!(kind, TokenKind::Selector(_)),
+                        NodeKind::Selector { items: ArgList::new() },
+                    )?);
+                    break;
+                }
+                Ok(_) => {
+                    let leading_trivia = self.parse_leading_trivia();
+                    let step_src_token = self.next_token(|kind| matches!(kind, TokenKind::Selector(_)))?;
+                    let trailing_trivia = self.parse_trailing_trivia();
+                    let mut step_node = Node {
+                        kind: NodeKind::Selector { items: ArgList::new() },
+                        token: Some(Shared::clone(&step_src_token)),
+                        leading_trivia,
+                        trailing_trivia,
+                    };
+                    if self.try_next_token(|kind| matches!(kind, TokenKind::LParen)) {
+                        step_node.kind = NodeKind::SelectorCall {
+                            args: self.parse_args()?,
+                        };
+                    }
+                    nodes.push(Shared::new(step_node));
+                }
+                Err(_) => break,
+            }
+        }
+        Ok(())
     }
 
     fn build_list_selector_node(&mut self) -> Result<Shared<Node>, ParseError> {
@@ -2904,7 +2948,11 @@ impl<'a> Parser<'a> {
             NodeKind::Ident { attr } | NodeKind::Self_ { attr } => attr.is_some(),
             NodeKind::SelfAttr => true,
             NodeKind::Call { args } | NodeKind::SelectorCall { args } => args.last().is_some_and(is_attribute),
-            NodeKind::Selector { items } => items.last().is_some_and(is_attribute),
+            // A descendant chain ends in a bare attribute selector such as `.url`.
+            NodeKind::Selector { items } => {
+                items.last().is_some_and(is_attribute)
+                    || (items.is_empty() && node.token.as_deref().is_some_and(Self::is_attribute_token))
+            }
             NodeKind::Block { program } => program.last().is_some_and(|last| Self::ends_with_attribute(last)),
             // `|=` binds to the last operand: `.a + b.url |= v` sets `b.url`.
             NodeKind::BinaryOp { rhs, .. } | NodeKind::Assign { rhs, .. } => Self::ends_with_attribute(rhs),
