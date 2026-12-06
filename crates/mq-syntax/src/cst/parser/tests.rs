@@ -8148,6 +8148,9 @@ fn test_junk_is_kept_in_error_node(#[case] code: &str, #[case] valid_literals: u
 #[case::recursive_chain(".. .code")]
 #[case::recursive_chain_in_parens("(.. .emphasis)")]
 #[case::recursive_chain_attr(".. .code.lang")]
+#[case::table_selector_attr(".[0][0].row")]
+#[case::list_selector_attr("(.[0].value)")]
+#[case::list_selector_chain(".[0] .link.url")]
 #[case::nested_chain_in_selector_args(".value .code(.value .h)")]
 #[case::recursive_name_piped("..h | ..code")]
 #[case::recursive_key("..\"key\"")]
@@ -8222,7 +8225,6 @@ fn test_statements_need_no_separator(#[case] code: &str) {
 #[case::nodes_as_operand("nodes || 2")]
 #[case::attribute_after_chain_end(".h .value .level")]
 #[case::three_attributes(".value .value .value")]
-#[case::list_selector_with_tail(".[0] .code")]
 fn test_invalid_programs_are_errors(#[case] code: &str) {
     let (nodes, errors) = crate::parse_recovery(code);
 

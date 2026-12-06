@@ -1192,13 +1192,30 @@ impl<'a> Parser<'a> {
                 // [][]
                 if token.kind == TokenKind::LBracket {
                     self.parse_selector_bracket(&mut children)?;
-                } else {
-                    node.kind = NodeKind::Selector { items: children };
+                }
+                node.kind = NodeKind::Selector { items: children };
+
+                let tail_follows = !self.in_selector_tail
+                    && self.peek_non_trivia().is_some_and(|next| {
+                        next.is_selector() && !matches!(&next.kind, TokenKind::Selector(s) if s == ".")
+                    });
+                if !tail_follows {
                     return Ok(Shared::new(node));
                 }
 
-                node.kind = NodeKind::Selector { items: children };
-                Ok(Shared::new(node))
+                self.in_selector_tail = true;
+                let tail_leading_trivia = self.parse_leading_trivia();
+                let tail = self.parse_selector(tail_leading_trivia);
+                self.in_selector_tail = false;
+
+                Ok(Shared::new(Node {
+                    token: node.token.clone(),
+                    leading_trivia: std::mem::take(&mut node.leading_trivia),
+                    trailing_trivia: node.trailing_trivia.clone(),
+                    kind: NodeKind::Block {
+                        program: thin_vec![Shared::new(node), tail?],
+                    },
+                }))
             }
             TokenKind::DoubleDot => {
                 // `..h` and `.."key"` are one expression, as in the AST parser.

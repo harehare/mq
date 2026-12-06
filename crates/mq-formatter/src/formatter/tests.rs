@@ -1159,6 +1159,8 @@ end
 #[case::recursive_chain_in_parens("(.. .emphasis)", "(.. .emphasis)")]
 #[case::recursive_chain_attr(".. .code.lang", ".. .code.lang")]
 #[case::recursive_attr(".. .value", ".. .value")]
+#[case::table_selector_attr(".[0][0] .row", ".[0][0].row")]
+#[case::list_selector_chain(".[0] .link.url", ".[0] .link.url")]
 #[case::index_assign_string_key("dict[\"key\"]=\"value\"", "dict[\"key\"] = \"value\"")]
 #[case::index_compound_assign("arr[0]+=1", "arr[0] += 1")]
 #[case::selector_call_heading_single_arg(".h(1)", ".h(1)")]
