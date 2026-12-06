@@ -1198,61 +1198,70 @@ fn node_is_straight_line(node: &Shared<Node>, bindings: bool) -> bool {
 /// `def`/`fn`) directly contains a `yield`, i.e. whether it makes its enclosing function a
 /// generator.
 fn program_contains_direct_yield(program: &[Shared<Node>]) -> bool {
-    program.iter().any(node_contains_direct_yield)
+    program.iter().any(|node| {
+        node_any(node, &|expr| match expr {
+            Expr::Yield(_) => Some(true),
+            // A nested function's `yield` makes only that function a generator.
+            Expr::Def(_, _, _) | Expr::Fn(_, _) => Some(false),
+            _ => None,
+        })
+    })
 }
 
-fn node_contains_direct_yield(node: &Shared<Node>) -> bool {
+/// Whether `node` contains a `break` or `continue` anywhere, nested loops and functions included,
+/// so it may need to reach the enclosing loop.
+fn node_contains_loop_flow(node: &Shared<Node>) -> bool {
+    node_any(node, &|expr| {
+        matches!(expr, Expr::Break(_) | Expr::Continue).then_some(true)
+    })
+}
+
+/// Whether `stop` returns `Some(true)` for `node` or a node below it. Where `stop` returns
+/// `Some`, the walk does not go below that node.
+fn node_any(node: &Shared<Node>, stop: &impl Fn(&Expr) -> Option<bool>) -> bool {
+    if let Some(found) = stop(&node.expr) {
+        return found;
+    }
+    let any = |node: &Shared<Node>| node_any(node, stop);
+    let all = |program: &[Shared<Node>]| program.iter().any(any);
     match &node.expr {
-        Expr::Yield(_) => true,
-        // A nested function's `yield` makes only that function a generator.
-        Expr::Def(_, _, _) | Expr::Fn(_, _) => false,
+        Expr::Yield(value) | Expr::Break(value) => value.as_ref().is_some_and(any),
+        Expr::Def(_, _, body) | Expr::Fn(_, body) => all(body),
         Expr::As(_, value)
         | Expr::Let(_, value)
         | Expr::Var(_, value)
         | Expr::Assign(_, value)
-        | Expr::Paren(value) => node_contains_direct_yield(value),
-        Expr::IndexAssign(_, index, value) => node_contains_direct_yield(index) || node_contains_direct_yield(value),
-        Expr::PathAssign(_, keys, value) => {
-            keys.iter().any(node_contains_direct_yield) || node_contains_direct_yield(value)
-        }
-        Expr::Block(body) | Expr::Loop(body) => program_contains_direct_yield(body),
+        | Expr::Paren(value) => any(value),
+        Expr::IndexAssign(_, index, value) => any(index) || any(value),
+        Expr::PathAssign(_, keys, value) => all(keys) || any(value),
+        Expr::Block(body) | Expr::Loop(body) => all(body),
         // Inline modules only declare names in their enclosing scope; their initializer code is
         // not part of the enclosing function body. A nested module checks its own boundary when
-        // it is compiled below.
+        // it is compiled.
         Expr::Module(_, _) => false,
-        Expr::Call(_, args) | Expr::Array(args) | Expr::Dict(args) => args.iter().any(node_contains_direct_yield),
-        Expr::SelectorCall(_, args) => args.iter().any(node_contains_direct_yield),
-        Expr::CallDynamic(callee, args) => {
-            node_contains_direct_yield(callee) || args.iter().any(node_contains_direct_yield)
-        }
-        Expr::And(operands) | Expr::Or(operands) => operands.iter().any(node_contains_direct_yield),
-        Expr::BinaryOp(_, lhs, rhs) => node_contains_direct_yield(lhs) || node_contains_direct_yield(rhs),
-        Expr::UnaryOp(_, operand) => node_contains_direct_yield(operand),
-        Expr::Index(target, index) => node_contains_direct_yield(target) || node_contains_direct_yield(index),
-        Expr::Slice(target, start, end) => {
-            node_contains_direct_yield(target)
-                || node_contains_direct_yield(start)
-                || end.as_ref().is_some_and(node_contains_direct_yield)
-        }
+        Expr::Call(_, args) | Expr::Array(args) | Expr::Dict(args) | Expr::SelectorCall(_, args) => all(args),
+        Expr::CallDynamic(callee, args) => any(callee) || all(args),
+        Expr::And(operands) | Expr::Or(operands) => all(operands),
+        Expr::BinaryOp(_, lhs, rhs) => any(lhs) || any(rhs),
+        Expr::UnaryOp(_, operand) => any(operand),
+        Expr::Index(target, index) => any(target) || any(index),
+        Expr::Slice(target, start, end) => any(target) || any(start) || end.as_ref().is_some_and(any),
         Expr::InterpolatedString(segments) => segments
             .iter()
-            .any(|segment| matches!(segment, StringSegment::Expr(expr) if node_contains_direct_yield(expr))),
-        Expr::While(condition, body) | Expr::Until(condition, body) => {
-            node_contains_direct_yield(condition) || program_contains_direct_yield(body)
-        }
-        Expr::Foreach(_, iterable, body) => node_contains_direct_yield(iterable) || program_contains_direct_yield(body),
-        Expr::If(branches) | Expr::Unless(branches) => branches.iter().any(|(condition, body)| {
-            condition.as_ref().is_some_and(node_contains_direct_yield) || node_contains_direct_yield(body)
-        }),
+            .any(|segment| matches!(segment, StringSegment::Expr(expr) if any(expr))),
+        Expr::While(condition, body) | Expr::Until(condition, body) => any(condition) || all(body),
+        Expr::Foreach(_, iterable, body) => any(iterable) || all(body),
+        Expr::If(branches) | Expr::Unless(branches) => branches
+            .iter()
+            .any(|(condition, body)| condition.as_ref().is_some_and(any) || any(body)),
         Expr::Match(subject, arms) => {
-            node_contains_direct_yield(subject)
-                || arms.iter().any(|arm| {
-                    arm.guard.as_ref().is_some_and(node_contains_direct_yield) || node_contains_direct_yield(&arm.body)
-                })
+            any(subject)
+                || arms
+                    .iter()
+                    .any(|arm| arm.guard.as_ref().is_some_and(any) || any(&arm.body))
         }
-        Expr::QualifiedAccess(_, AccessTarget::Call(_, args)) => args.iter().any(node_contains_direct_yield),
-        Expr::Try(body, _, catch) => node_contains_direct_yield(body) || node_contains_direct_yield(catch),
-        Expr::Break(value) => value.as_ref().is_some_and(node_contains_direct_yield),
+        Expr::QualifiedAccess(_, AccessTarget::Call(_, args)) => all(args),
+        Expr::Try(body, _, catch) => any(body) || any(catch),
         Expr::Literal(_)
         | Expr::Selector(_)
         | Expr::Include(_)
@@ -1804,10 +1813,12 @@ impl<R: ModuleResolver> Compiler<R> {
 
         self.emit_closure(try_chunk, try_upvalues);
         self.emit_closure(catch_chunk, catch_upvalues);
+        // Only a `try` whose body can break or continue gets the unwind edges to the loop: the
+        // edges assume nothing else is on the operand stack, which fails for `[x, try: ...]`.
         let (break_acc_slot, break_completed_iteration_slot) = self
             .loops
             .last()
-            .filter(|loop_ctx| loop_ctx.chunk_index == self.current)
+            .filter(|loop_ctx| loop_ctx.chunk_index == self.current && node_contains_loop_flow(body))
             .map(|loop_ctx| (Some(loop_ctx.acc_slot), loop_ctx.completed_iteration_slot))
             .unwrap_or((None, None));
         let try_catch = self.emit(OpCode::TryCatch(Box::new(TryCatchInfo {

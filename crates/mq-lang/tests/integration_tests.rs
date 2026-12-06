@@ -237,6 +237,22 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Number(42.into())].into()))]
+// a try with no break/continue inside an operand position in a loop
+#[case::foreach_try_in_array_literal("
+    foreach(a, [1, 2]): [try: a catch: 0];
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into())])), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(2.into())]))]))].into()))]
+#[case::foreach_try_as_operand("
+    foreach(a, [1, 2]): 10 + (try: a catch: 0);
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(11.into()), RuntimeValue::Number(12.into())]))].into()))]
+#[case::foreach_continue_through_try_catch("
+    foreach(a, [1, 2, 3]): try: (if (a == 2): continue else: a) catch: 0;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(3.into())]))].into()))]
 #[case::loop_break_with_value_complex("
     var x = 0 |
     loop:
