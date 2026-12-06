@@ -337,6 +337,75 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
       Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![
           RuntimeValue::Number(3.into()),
       ]))]))].into()))]
+#[case::try_path_assign_break_evaluates_keys_once("
+    var k = -1 | var xs = [[0], [0]] |
+    foreach(i, [0]): try: xs[do k += 1 | k end][0] = if (false): break else: 7 catch: 0 end |
+    [k, xs[0][0], xs[1][0]]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into()), RuntimeValue::Number(7.into()), RuntimeValue::Number(0.into())]))].into()))]
+#[case::path_assign_final_key_runs_before_continue("
+    var n = 0 | var xs = [[0]] |
+    foreach(i, [0, 1]): xs[0][do n += 1 | 0 end] = if (i == 1): continue else: 7 end |
+    n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((2).into())].into()))]
+#[case::try_path_assign_final_key_runs_before_continue("
+    var n = 0 | var xs = [[0]] |
+    foreach(i, [0, 1]): try: xs[0][do n += 1 | 0 end] = if (i == 1): continue else: 7 catch: 0 end |
+    n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((2).into())].into()))]
+#[case::try_path_add_reads_target_before_loop_flow_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): try: xs[0][0] += if (false): continue else: do xs[0][0] = 10 | 2 end catch: 0 end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((3).into())].into()))]
+#[case::foreach_path_add_reads_target_before_break_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): xs[0][0] += if (false): break else: do xs[0][0] = 10 | 2 end end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((3).into())].into()))]
+#[case::foreach_single_key_add_reads_target_before_loop_flow_operand("
+    var xs = [1] |
+    foreach(i, [0]): xs[0] += if (false): continue else: do xs[0] = 10 | 2 end end |
+    xs[0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((3).into())].into()))]
+#[case::foreach_path_sub_reads_target_before_loop_flow_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): xs[0][0] -= if (false): continue else: do xs[0][0] = 10 | 2 end end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((-1).into())].into()))]
+#[case::foreach_path_add_continue_keeps_previous_value("
+    var xs = [[1]] |
+    foreach(i, [0, 1, 2]): xs[0][0] += if (i == 1): continue else: 2 end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((5).into())].into()))]
+#[case::foreach_array_spread_before_continue_runs_earlier_effects("
+    var n = 0 |
+    foreach(i, [0, 1]): [...[1], if (i == 1): continue else: do n += 1 | i end] end |
+    n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((1).into())].into()))]
+#[case::foreach_invalid_spread_stops_before_later_effects("
+    var n = 0 |
+    try: (foreach(i, [1, 0]): [...(if (i == 1): 5 else: [0]), if (i == 1): continue else: do n += 1 | i end];) catch: n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((0).into())].into()))]
 #[case::loop_break_with_value_complex("
     var x = 0 |
     loop:
