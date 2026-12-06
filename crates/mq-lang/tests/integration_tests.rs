@@ -237,7 +237,6 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Number(42.into())].into()))]
-// a try with no break/continue inside an operand position in a loop
 #[case::foreach_try_in_array_literal("
     foreach(a, [1, 2]): [try: a catch: 0];
     ",
@@ -266,6 +265,31 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::loop_break_with_value_from_catch("
     loop:
       try: error(\"x\") catch: break: 5;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number(5.into())].into()))]
+#[case::foreach_continue_in_array_literal("
+    foreach(a, [1, 2, 3]): [a, if (a == 2): continue else: a];
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(1.into())])), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(3.into()), RuntimeValue::Number(3.into())]))]))].into()))]
+#[case::foreach_continue_in_call_arg("
+    foreach(a, [1, 2, 3]): add(a, if (a == 2): continue else: a);
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(2.into()), RuntimeValue::Number(6.into())]))].into()))]
+#[case::foreach_try_with_continue_in_array_literal("
+    foreach(a, [1, 2, 3]): [9, try: (if (a == 2): continue else: a) catch: 0];
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(9.into()), RuntimeValue::Number(1.into())])), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(9.into()), RuntimeValue::Number(3.into())]))]))].into()))]
+#[case::while_continue_in_array_literal("
+    var i = 0 | while (i < 3): i += 1 | [i, if (i == 2): continue else: i] end
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(3.into()), RuntimeValue::Number(3.into())]))].into()))]
+#[case::foreach_break_with_value_in_operand("
+    foreach(a, [1, 2, 3]): 1 + [a, if (a == 2): break: 5 else: a][0];
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Number(5.into())].into()))]

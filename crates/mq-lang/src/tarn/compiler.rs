@@ -161,7 +161,7 @@ struct Compiler<R: ModuleResolver> {
     /// Bare names in `try`/`catch` must remain runtime failures.
     try_depth: usize,
     /// Counter making the temporaries of each `set_chain` expansion unique.
-    path_chain_count: usize,
+    temp_count: usize,
     /// Whether the chunk currently being compiled is lexically inside a `def`/`fn` body. A
     /// `try` body inherits this from its enclosing scope; a default-parameter expression does
     /// not (see the two call sites that toggle it). Gates `yield`.
@@ -1208,16 +1208,96 @@ fn program_contains_direct_yield(program: &[Shared<Node>]) -> bool {
     })
 }
 
-/// Whether `node` contains a `break` or `continue` anywhere, nested loops and functions included,
-/// so it may need to reach the enclosing loop.
 fn node_contains_loop_flow(node: &Shared<Node>) -> bool {
     node_any(node, &|expr| {
         matches!(expr, Expr::Break(_) | Expr::Continue).then_some(true)
     })
 }
 
-/// Whether `stop` returns `Some(true)` for `node` or a node below it. Where `stop` returns
-/// `Some`, the walk does not go below that node.
+fn node_contains_direct_loop_flow(node: &Shared<Node>) -> bool {
+    node_any(node, &|expr| match expr {
+        Expr::Break(_) | Expr::Continue => Some(true),
+        Expr::Loop(_) | Expr::Def(_, _, _) | Expr::Fn(_, _) => Some(false),
+        Expr::While(condition, _) | Expr::Until(condition, _) => Some(node_contains_direct_loop_flow(condition)),
+        Expr::Foreach(_, iterable, _) => Some(node_contains_direct_loop_flow(iterable)),
+        _ => None,
+    })
+}
+
+fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> Option<Expr> {
+    fn with_expr(node: &Shared<Node>, expr: Expr) -> Shared<Node> {
+        Shared::new(Node {
+            token_id: node.token_id,
+            expr,
+        })
+    }
+    fn map_arg(arg: &Shared<Node>, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> Shared<Node> {
+        match &arg.expr {
+            Expr::Call(ident, inner) if ident.name == builtins::SPREAD.into() => {
+                with_expr(arg, Expr::Call(ident.clone(), inner.iter().map(&mut *f).collect()))
+            }
+            _ => f(arg),
+        }
+    }
+    fn map_args(args: &ast::Args, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> ast::Args {
+        args.iter().map(|arg| map_arg(arg, f)).collect()
+    }
+
+    Some(match expr {
+        Expr::Call(ident, args) => Expr::Call(ident.clone(), map_args(args, f)),
+        Expr::SelectorCall(selector, args) => Expr::SelectorCall(selector.clone(), map_args(args, f)),
+        Expr::Array(args) => Expr::Array(map_args(args, f)),
+        Expr::Dict(entries) => Expr::Dict(
+            entries
+                .iter()
+                .map(|entry| match &entry.expr {
+                    Expr::Array(pair) => with_expr(entry, Expr::Array(map_args(pair, f))),
+                    _ => map_arg(entry, f),
+                })
+                .collect(),
+        ),
+        Expr::CallDynamic(callee, args) => {
+            let callee = f(callee);
+            Expr::CallDynamic(callee, map_args(args, f))
+        }
+        Expr::QualifiedAccess(path, AccessTarget::Call(name, args)) => Expr::QualifiedAccess(
+            path.clone(),
+            AccessTarget::Call(name.clone(), Box::new(map_args(args, f))),
+        ),
+        Expr::BinaryOp(op, lhs, rhs) => {
+            let lhs = f(lhs);
+            Expr::BinaryOp(*op, lhs, f(rhs))
+        }
+        Expr::Index(target, index) => {
+            let target = f(target);
+            Expr::Index(target, f(index))
+        }
+        Expr::Slice(target, start, end) => {
+            let target = f(target);
+            let start = f(start);
+            Expr::Slice(target, start, end.as_ref().map(&mut *f))
+        }
+        Expr::InterpolatedString(segments) => Expr::InterpolatedString(
+            segments
+                .iter()
+                .map(|segment| match segment {
+                    StringSegment::Expr(expr) => StringSegment::Expr(f(expr)),
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        Expr::IndexAssign(ident, index, value) => {
+            let index = f(index);
+            Expr::IndexAssign(ident.clone(), index, f(value))
+        }
+        Expr::PathAssign(ident, keys, value) => {
+            let keys = keys.iter().map(&mut *f).collect();
+            Expr::PathAssign(ident.clone(), keys, f(value))
+        }
+        _ => return None,
+    })
+}
+
 fn node_any(node: &Shared<Node>, stop: &impl Fn(&Expr) -> Option<bool>) -> bool {
     if let Some(found) = stop(&node.expr) {
         return found;
@@ -1312,7 +1392,7 @@ fn compile_program_impl<R: ModuleResolver>(
         prune_module_functions: true,
         unresolved_call_names: FxHashSet::default(),
         try_depth: 0,
-        path_chain_count: 0,
+        temp_count: 0,
         in_fn_body: false,
         self_dead: false,
         defer_undefined_identifiers: options.defer_undefined_identifiers,
@@ -1789,6 +1869,47 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok((new_index, upvalues))
     }
 
+    fn hoist_loop_flow_operands(&mut self, node: &Shared<Node>) -> Option<Shared<Node>> {
+        if !self
+            .loops
+            .last()
+            .is_some_and(|loop_ctx| loop_ctx.chunk_index == self.current)
+        {
+            return None;
+        }
+        let token_id = node.token_id;
+        let id = self.temp_count;
+        let mut bindings = thin_vec![];
+        let mut has_loop_flow = false;
+        let rebuilt = map_operands(&node.expr, &mut |operand| {
+            has_loop_flow |= node_contains_direct_loop_flow(operand);
+            let name: Ident = format!("$operand{id}_{}", bindings.len()).as_str().into();
+            bindings.push(Shared::new(Node {
+                token_id,
+                expr: Expr::Let(
+                    Pattern::Ident(IdentWithToken { name, token: None }),
+                    Shared::clone(operand),
+                ),
+            }));
+            Shared::new(Node {
+                token_id: operand.token_id,
+                expr: Expr::Ident(IdentWithToken { name, token: None }),
+            })
+        })?;
+        if !has_loop_flow {
+            return None;
+        }
+        self.temp_count += 1;
+        bindings.push(Shared::new(Node {
+            token_id,
+            expr: rebuilt,
+        }));
+        Some(Shared::new(Node {
+            token_id,
+            expr: Expr::Block(bindings),
+        }))
+    }
+
     fn compile_try(
         &mut self,
         body: &Shared<Node>,
@@ -1813,8 +1934,6 @@ impl<R: ModuleResolver> Compiler<R> {
 
         self.emit_closure(try_chunk, try_upvalues);
         self.emit_closure(catch_chunk, catch_upvalues);
-        // Only a `try` whose body or `catch` can break or continue gets the unwind edges to the loop: the
-        // edges assume nothing else is on the operand stack, which fails for `[x, try: ...]`.
         let (break_acc_slot, break_completed_iteration_slot) = self
             .loops
             .last()
@@ -2976,6 +3095,9 @@ impl<R: ModuleResolver> Compiler<R> {
 
     #[inline(never)]
     fn compile_expr(&mut self, node: &Shared<Node>) -> CompileResult<()> {
+        if let Some(hoisted) = self.hoist_loop_flow_operands(node) {
+            return self.compile_expr(&hoisted);
+        }
         let self_dead = std::mem::take(&mut self.self_dead);
         if !self_dead && Self::writes_self(node) {
             let saved = self.scope_mut().declare_synthetic();
@@ -3675,8 +3797,8 @@ impl<R: ModuleResolver> Compiler<R> {
         let set_shadowed = self.set_is_shadowed();
         let target = target.filter(|_| !set_shadowed);
         let Some(target) = target else {
-            let id = self.path_chain_count;
-            self.path_chain_count += 1;
+            let id = self.temp_count;
+            self.temp_count += 1;
             return self.compile_expr(&set_chain(name, keys, value, token_id, id));
         };
         let key_refs = keys.iter().collect();

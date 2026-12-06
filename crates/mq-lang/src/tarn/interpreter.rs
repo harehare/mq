@@ -1280,10 +1280,6 @@ fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Sha
     locate(&chunks[caller.chunk_index as usize], caller.ip as usize, *inner)
 }
 
-/// Lands a `break` or `continue` from a `try` or `catch` frame in the loop of the parent frame.
-///
-/// Returns `None` when `e` is neither, `Some(false)` when `flow` has no target for it, and
-/// `Some(true)` once the parent's accumulator and `ip` are updated.
 fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<Option<bool>, (VmError, Locals)> {
     let (offset, value) = if let Some(value) = flow_break_value(e) {
         let (Some(_), Some(offset)) = (flow.break_acc_slot, flow.break_offset) else {
