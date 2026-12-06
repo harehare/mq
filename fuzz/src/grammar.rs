@@ -6,6 +6,8 @@
 
 use arbitrary::{Arbitrary, Result, Unstructured};
 
+use crate::markdown_tree::Document;
+
 const MAX_DEPTH: u32 = 5;
 const MAX_WIDTH: usize = 4;
 const VARS: &[&str] = &["a", "b", "c", "xs", "d"];
@@ -39,6 +41,52 @@ const CALLS: &[(&str, usize)] = &[
     ("replace", 3),
 ];
 const MATCH_TYPES: &[&str] = &["string", "number", "array", "dict", "bool", "none"];
+const SELECTORS: &[&str] = &[
+    ".h",
+    ".h1",
+    ".h2",
+    ".h6",
+    ".text",
+    ".code",
+    ".inline_code",
+    ".link",
+    ".image",
+    ".list",
+    ".[]",
+    ".[0]",
+    ".[1]",
+    ".[0][0]",
+    ".[1][]",
+    ".[][0]",
+    ".[][]",
+    ".table",
+    ".strong",
+    ".emphasis",
+    ".delete",
+    ".blockquote",
+    ".break",
+    ".html",
+    ".hr",
+    ".task",
+    ".todo",
+    ".done",
+    "..",
+];
+const ATTRS: &[&str] = &[
+    ".value",
+    ".url",
+    ".alt",
+    ".title",
+    ".depth",
+    ".lang",
+    ".children",
+    ".ordered",
+    ".checked",
+    ".row",
+    ".column",
+    ".kind",
+    ".line",
+];
 
 /// A generated mq expression.
 #[derive(Debug, Clone)]
@@ -63,6 +111,10 @@ pub enum Expr {
     Match(Box<Expr>, Vec<(usize, Expr)>, Box<Expr>),
     Try(Box<Expr>, Box<Expr>),
     Pipe(Box<Expr>, Box<Expr>),
+    /// A selector, then the descendant selectors and the attribute that narrow it.
+    Select(usize, Vec<usize>, Option<usize>),
+    /// `.h(from..to)`
+    HeadingRange(u8, u8),
 }
 
 fn ident(u: &mut Unstructured) -> Result<usize> {
@@ -87,12 +139,24 @@ impl Expr {
         };
         let leaf = depth >= MAX_DEPTH || u.ratio(1, 4)?;
         if leaf {
-            return Ok(match u.int_in_range(0..=4)? {
+            return Ok(match u.int_in_range(0..=6)? {
                 0 => Expr::Num(u.int_in_range(-100..=100)?),
                 1 => Expr::Str(string(u)?),
                 2 => Expr::Bool(u.arbitrary()?),
                 3 => Expr::Null,
-                _ => Expr::Var(ident(u)?),
+                4 => Expr::Var(ident(u)?),
+                5 => {
+                    let len = u.int_in_range(0..=2)?;
+                    let chain = (0..len)
+                        .map(|_| u.choose_index(SELECTORS.len()))
+                        .collect::<Result<_>>()?;
+                    let attr = u
+                        .arbitrary::<bool>()?
+                        .then(|| u.choose_index(ATTRS.len()))
+                        .transpose()?;
+                    Expr::Select(u.choose_index(SELECTORS.len())?, chain, attr)
+                }
+                _ => Expr::HeadingRange(u.int_in_range(1..=6)?, u.int_in_range(1..=6)?),
             });
         }
         Ok(match u.int_in_range(0..=13)? {
@@ -247,15 +311,35 @@ impl Expr {
                 body.render(out);
                 out.push_str(") catch: (");
                 handler.render(out);
-                out.push_str(");");
+                out.push(')');
             }
             Expr::Pipe(l, r) => {
-                out.push_str("((");
+                out.push_str("(do (");
                 l.render(out);
                 out.push_str(") | (");
                 r.render(out);
-                out.push_str("))");
+                out.push_str(") end)");
             }
+            Expr::Select(first, chain, attr) => {
+                let named = |i: usize| SELECTORS[i][1..].starts_with(|c: char| c.is_ascii_alphabetic());
+                out.push('(');
+                out.push_str(SELECTORS[*first]);
+                let mut last = *first;
+                if named(*first) || SELECTORS[*first] == ".." {
+                    for &selector in chain.iter().filter(|&&i| named(i)) {
+                        out.push(' ');
+                        out.push_str(SELECTORS[selector]);
+                        last = selector;
+                    }
+                }
+                if let Some(attr) = attr
+                    && named(last)
+                {
+                    out.push_str(ATTRS[*attr]);
+                }
+                out.push(')');
+            }
+            Expr::HeadingRange(from, to) => out.push_str(&format!("(.h({from}..{to}))")),
         }
     }
 
@@ -269,16 +353,19 @@ impl Expr {
     }
 }
 
-/// A well-formed mq program: bindings for the variable pool, then one generated expression.
+/// A well-formed mq program: bindings for the variable pool, then one generated expression, and
+/// the generated document it runs on.
 #[derive(Debug, Clone)]
 pub struct Program {
     expr: Expr,
+    document: Document,
 }
 
 impl Arbitrary<'_> for Program {
     fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
         Ok(Self {
             expr: Expr::generate(u, 0)?,
+            document: u.arbitrary()?,
         })
     }
 }
@@ -291,17 +378,64 @@ impl Program {
         self.expr.render(&mut source);
         source
     }
+
+    fn run(&self, source: &str, compiled: bool) -> Outcome {
+        let input = self.document.source();
+        let Ok(input) = mq_lang::parse_markdown_input(&input) else {
+            return Outcome::Failed;
+        };
+        let mut engine = new_engine();
+        let result = if compiled {
+            let mqc = engine
+                .precompile(source, &[])
+                .unwrap_or_else(|err| panic!("program is not compiled: {source}\n{err:?}"));
+            let again = new_engine()
+                .precompile(source, &[])
+                .expect("a program that compiled compiles again");
+            assert!(
+                mqc.as_bytes() == again.as_bytes(),
+                ".mqc output is not deterministic for {source}"
+            );
+            let Ok(loaded) = engine.load(&mqc) else {
+                return Outcome::Failed;
+            };
+            engine.eval_compiled(&loaded, input.into_iter())
+        } else {
+            engine.eval(source, input.into_iter())
+        };
+
+        match result {
+            Ok(values) => Outcome::Done(values.into_iter().map(|v| v.to_string()).collect()),
+            Err(err) => {
+                assert!(!err.is_compile_error(), "program is rejected: {source}\n{err:?}");
+                if err.is_timeout() {
+                    Outcome::TimedOut
+                } else {
+                    Outcome::Failed
+                }
+            }
+        }
+    }
 }
 
-/// Reads `source` as an mq program and runs it on a small document, once directly and once
+fn new_engine() -> mq_lang::DefaultEngine {
+    let mut engine = mq_lang::DefaultEngine::default();
+    engine.load_builtin_module();
+    engine.set_timeout(std::time::Duration::from_millis(100));
+    engine.set_max_call_stack_depth(64);
+    engine
+}
+
+/// Reads `source` as an mq program and runs it on the generated document, once directly and once
 /// through the `.mqc` path.
 ///
-/// A generated program is well-formed, so any lexer or parser error is a finding. When both
-/// paths finish, they must print the same result.
+/// A generated program is well-formed, so any lexer, parser or `.mqc` compile error is a finding. Compiling the
+/// same program twice must give the same `.mqc` bytes. When both runs finish, they must print the
+/// same result.
 pub fn run_program(program: &Program) {
     let source = program.source();
-    let direct = run(&source, false);
-    let compiled = run(&source, true);
+    let direct = program.run(&source, false);
+    let compiled = program.run(&source, true);
     if let (Outcome::Done(direct), Outcome::Done(compiled)) = (&direct, &compiled) {
         assert_eq!(direct, compiled, "direct and compiled runs differ for {source}");
     }
@@ -310,34 +444,47 @@ pub fn run_program(program: &Program) {
 enum Outcome {
     Done(Vec<String>),
     Failed,
+    TimedOut,
 }
 
-fn run(source: &str, compiled: bool) -> Outcome {
-    let mut engine = mq_lang::DefaultEngine::default();
-    engine.load_builtin_module();
-    engine.set_timeout(std::time::Duration::from_millis(100));
-    engine.set_max_call_stack_depth(64);
-    let input = mq_lang::parse_markdown_input("# a\n\ntext\n").unwrap();
+/// A generated program and the formatter settings to format it with.
+#[derive(Debug, Clone, Arbitrary)]
+pub struct FormatInput {
+    program: Program,
+    wide_indent: bool,
+    max_width: Option<u8>,
+}
 
-    let result = if compiled {
-        let Ok(mqc) = engine.precompile(source, &[]) else {
-            return Outcome::Failed;
-        };
-        let Ok(loaded) = engine.load(&mqc) else {
-            return Outcome::Failed;
-        };
-        engine.eval_compiled(&loaded, input.into_iter())
-    } else {
-        engine.eval(source, input.into_iter())
+/// Formats a generated program and checks the output.
+///
+/// The output must parse, formatting it again must not change it, and when both the program
+/// and the output finish, they must print the same result.
+pub fn check_format(input: &FormatInput) {
+    let source = input.program.source();
+    let config = mq_formatter::FormatterConfig {
+        indent_width: if input.wide_indent { 4 } else { 2 },
+        max_width: input.max_width.map(|width| usize::from(width).max(20)),
+        ..Default::default()
     };
+    let format = |code: &str| mq_formatter::Formatter::new(Some(config.clone())).format(code);
 
-    match result {
-        Ok(values) => Outcome::Done(values.into_iter().map(|v| v.to_string()).collect()),
-        Err(err) => {
-            let message = format!("{err:?}");
-            let syntax = ["cause: Parse", "cause: Lexer"].iter().any(|m| message.contains(m));
-            assert!(!syntax, "generated program is rejected: {source}\n{message}");
-            Outcome::Failed
+    let formatted = format(&source).unwrap_or_else(|err| panic!("program is not formatted: {source}\n{err:?}"));
+    let again =
+        format(&formatted).unwrap_or_else(|err| panic!("formatted program does not parse: {formatted}\n{err:?}"));
+    assert_eq!(formatted, again, "format is not idempotent for {source}");
+
+    let before = input.program.run(&source, false);
+    let after = input.program.run(&formatted, false);
+    match (&before, &after) {
+        (Outcome::Done(before), Outcome::Done(after)) => {
+            assert_eq!(
+                before, after,
+                "formatting changed the result of {source}\nformatted: {formatted}"
+            );
         }
+        (Outcome::Done(_), Outcome::Failed) | (Outcome::Failed, Outcome::Done(_)) => {
+            panic!("formatting changed whether {source} fails\nformatted: {formatted}");
+        }
+        _ => {}
     }
 }
