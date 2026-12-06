@@ -939,7 +939,7 @@ fn separate(
     if let Some(pos) = position {
         let new_line_count = pre_position
             .as_ref()
-            .map(|p: &Position| pos.start.line.saturating_sub(last_line(p, previous)))
+            .map(|p: &Position| pos.start.line.saturating_sub(last_line(p, previous)).min(2))
             .unwrap_or_default();
         let new_line_count = separated_from(new_line_count, previous, previous_inline, node, rendered);
         *pre_position = Some(pos);
