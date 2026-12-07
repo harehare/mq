@@ -616,6 +616,32 @@ mod tests {
                 prop_assert_eq!(dict.clone().into_iter().len(), model.len());
                 prop_assert_eq!(dict.clone().into_iter().count(), model.len());
             }
+
+            /// Iteration order is the insertion order, whatever order the keys were interned in.
+            #[test]
+            fn order_ignores_interning_order(
+                keys in proptest::collection::hash_set("[a-z]{1,6}", 1..16)
+                    .prop_map(|s| s.into_iter().collect::<Vec<_>>())
+                    .prop_shuffle(),
+                intern_first in proptest::collection::vec(any::<bool>(), 16),
+            ) {
+                let tag = "ord_intern_";
+                let names: Vec<String> = keys.iter().map(|k| format!("{tag}{k}")).collect();
+
+                for (i, name) in names.iter().enumerate().rev() {
+                    if intern_first[i % intern_first.len()] {
+                        Ident::new(name);
+                    }
+                }
+
+                let mut dict = DictMap::new();
+                for (i, name) in names.iter().enumerate() {
+                    dict.insert(name.as_str(), RuntimeValue::Number((i as i64).into()));
+                }
+
+                let actual: Vec<String> = dict.keys().map(|k| k.to_string()).collect();
+                prop_assert_eq!(actual, names);
+            }
         }
     }
 }
