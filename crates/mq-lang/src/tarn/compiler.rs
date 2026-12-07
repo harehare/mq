@@ -1233,36 +1233,41 @@ fn node_contains_direct_loop_flow(node: &Shared<Node>) -> bool {
     })
 }
 
+/// Clones `node`'s token id onto a new node holding `expr`.
+fn with_expr(node: &Shared<Node>, expr: Expr) -> Shared<Node> {
+    Shared::new(Node {
+        token_id: node.token_id,
+        expr,
+    })
+}
+
+/// Maps one argument. A spread argument is mapped through its inner expressions, or, when `wrap_spread`
+/// is given, as a single operand wrapped by it (so the spread is validated as a whole).
+fn map_arg(
+    arg: &Shared<Node>,
+    wrap_spread: Option<fn(ast::Args) -> Expr>,
+    f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>,
+) -> Shared<Node> {
+    match &arg.expr {
+        Expr::Call(ident, inner) if ident.name == builtins::SPREAD.into() => {
+            let inner = match wrap_spread {
+                Some(wrap) => [f(&with_expr(arg, wrap([Shared::clone(arg)].into_iter().collect())))]
+                    .into_iter()
+                    .collect(),
+                None => inner.iter().map(&mut *f).collect(),
+            };
+            with_expr(arg, Expr::Call(ident.clone(), inner))
+        }
+        _ => f(arg),
+    }
+}
+
+fn map_args(args: &ast::Args, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> ast::Args {
+    args.iter().map(|arg| map_arg(arg, None, f)).collect()
+}
+
 /// Rebuilds `expr` with `f` applied to its operands in evaluation order, or `None` if `expr` has no hoistable operands.
 fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> Option<Expr> {
-    fn with_expr(node: &Shared<Node>, expr: Expr) -> Shared<Node> {
-        Shared::new(Node {
-            token_id: node.token_id,
-            expr,
-        })
-    }
-    fn map_arg(
-        arg: &Shared<Node>,
-        validate: Option<fn(ast::Args) -> Expr>,
-        f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>,
-    ) -> Shared<Node> {
-        match &arg.expr {
-            Expr::Call(ident, inner) if ident.name == builtins::SPREAD.into() => {
-                let inner = match validate {
-                    Some(wrap) => [f(&with_expr(arg, wrap([Shared::clone(arg)].into_iter().collect())))]
-                        .into_iter()
-                        .collect(),
-                    None => inner.iter().map(&mut *f).collect(),
-                };
-                with_expr(arg, Expr::Call(ident.clone(), inner))
-            }
-            _ => f(arg),
-        }
-    }
-    fn map_args(args: &ast::Args, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> ast::Args {
-        args.iter().map(|arg| map_arg(arg, None, f)).collect()
-    }
-
     Some(match expr {
         Expr::Call(ident, args) => Expr::Call(ident.clone(), map_args(args, f)),
         Expr::SelectorCall(selector, args) => Expr::SelectorCall(selector.clone(), map_args(args, f)),
