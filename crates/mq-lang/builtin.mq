@@ -1136,7 +1136,9 @@ def take_while(arr, f):
     end
 end
 
-# Groups elements of an array by the result of applying a function to each element
+# Groups elements of an array by the result of applying a function to each element.
+# Group keys are the `to_string` of the function result, so `1` and `"1"` share a group.
+# `None` elements are grouped like any other value.
 #
 # Example:
 # ```
@@ -1154,7 +1156,7 @@ def group_by(arr, f):
     else:
       do
         var i = 0
-        | while (not(is_none(get(arr, i)))):
+        | while (i != len(arr)):
             let v = get(arr, i)
             | i += 1
             | let key = to_string(f(v))
