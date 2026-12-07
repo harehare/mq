@@ -237,6 +237,194 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     ",
       vec![RuntimeValue::Number(0.into())],
       Ok(vec![RuntimeValue::Number(42.into())].into()))]
+#[case::foreach_try_in_array_literal("
+    foreach(a, [1, 2]): [try: a catch: 0];
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into())])), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(2.into())]))]))].into()))]
+#[case::foreach_try_as_operand("
+    foreach(a, [1, 2]): 10 + (try: a catch: 0);
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(11.into()), RuntimeValue::Number(12.into())]))].into()))]
+#[case::foreach_continue_through_try_catch("
+    foreach(a, [1, 2, 3]): try: (if (a == 2): continue else: a) catch: 0;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(3.into())]))].into()))]
+#[case::foreach_break_from_catch("
+    foreach(a, [1, 2, 3]): try: (if (a == 2): error(\"x\") else: a) catch: break;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into())]))].into()))]
+#[case::foreach_continue_from_catch("
+    foreach(a, [1, 2, 3]): try: (if (a == 2): error(\"x\") else: a) catch: continue;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(3.into())]))].into()))]
+#[case::loop_break_with_value_from_catch("
+    loop:
+      try: error(\"x\") catch: break: 5;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number(5.into())].into()))]
+#[case::foreach_continue_in_array_literal("
+    foreach(a, [1, 2, 3]): [a, if (a == 2): continue else: a];
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(1.into())])), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(3.into()), RuntimeValue::Number(3.into())]))]))].into()))]
+#[case::foreach_continue_in_call_arg("
+    foreach(a, [1, 2, 3]): add(a, if (a == 2): continue else: a);
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(2.into()), RuntimeValue::Number(6.into())]))].into()))]
+#[case::foreach_try_with_continue_in_array_literal("
+    foreach(a, [1, 2, 3]): [9, try: (if (a == 2): continue else: a) catch: 0];
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(9.into()), RuntimeValue::Number(1.into())])), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(9.into()), RuntimeValue::Number(3.into())]))]))].into()))]
+#[case::while_continue_in_array_literal("
+    var i = 0 | while (i < 3): i += 1 | [i, if (i == 2): continue else: i] end
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(3.into()), RuntimeValue::Number(3.into())]))].into()))]
+#[case::foreach_break_with_value_in_operand("
+    foreach(a, [1, 2, 3]): 1 + [a, if (a == 2): break: 5 else: a][0];
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number(5.into())].into()))]
+#[case::foreach_continue_after_invalid_array_spread("
+    try: (foreach(i, [1, 0]): [...(if (i == 1): 5 else: [0]), if (i == 1): continue else: i];) catch: \"err\";
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::String("err".to_string().into())].into()))]
+#[case::foreach_continue_after_invalid_dict_spread("
+    try: (foreach(i, [1, 0]): {...(if (i == 1): 5 else: {}), \"a\": if (i == 1): continue else: i};) catch: \"err\";
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::String("err".to_string().into())].into()))]
+#[case::foreach_path_assign_checks_prefix_before_loop_flow_value("
+    var n = 0 | var xs = 5 |
+    try: (foreach(i, [0]): xs[0][0] = if (false): continue else: do n += 1 | 1 end;) catch: n;
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number(0.into())].into()))]
+#[case::foreach_call_reads_mutable_callee_before_loop_flow_arg("
+    var f = fn(x): 1 end |
+    foreach(i, [0, 1]): f(if (i == 1): break else: do f = fn(x): 2 end | 0 end);
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into())]))].into()))]
+#[case::try_path_assign_evaluates_keys_once_with_loop_flow_value("
+    var xs = [[0], [0]] | var k = -1 |
+    foreach(i, [0]): try: xs[do k += 1 | k end][0] = if (false): continue else: 7 catch: 0 end |
+    [k, xs]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![
+          RuntimeValue::Number(0.into()),
+          RuntimeValue::Array(Shared::new(vec![
+              RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(7.into())])),
+              RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into())])),
+          ])),
+      ]))].into()))]
+#[case::foreach_path_add_reads_target_before_loop_flow_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): xs[0][0] += if (false): continue else: do xs[0][0] = 10 | 2 end;
+    xs
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![
+          RuntimeValue::Number(3.into()),
+      ]))]))].into()))]
+#[case::try_path_assign_break_evaluates_keys_once("
+    var k = -1 | var xs = [[0], [0]] |
+    foreach(i, [0]): try: xs[do k += 1 | k end][0] = if (false): break else: 7 catch: 0 end |
+    [k, xs[0][0], xs[1][0]]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into()), RuntimeValue::Number(7.into()), RuntimeValue::Number(0.into())]))].into()))]
+#[case::path_assign_final_key_runs_before_continue("
+    var n = 0 | var xs = [[0]] |
+    foreach(i, [0, 1]): xs[0][do n += 1 | 0 end] = if (i == 1): continue else: 7 end |
+    n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((2).into())].into()))]
+#[case::try_path_assign_final_key_runs_before_continue("
+    var n = 0 | var xs = [[0]] |
+    foreach(i, [0, 1]): try: xs[0][do n += 1 | 0 end] = if (i == 1): continue else: 7 catch: 0 end |
+    n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((2).into())].into()))]
+#[case::try_path_add_reads_target_before_loop_flow_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): try: xs[0][0] += if (false): continue else: do xs[0][0] = 10 | 2 end catch: 0 end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((3).into())].into()))]
+#[case::foreach_path_add_reads_target_before_break_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): xs[0][0] += if (false): break else: do xs[0][0] = 10 | 2 end end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((3).into())].into()))]
+#[case::foreach_single_key_add_reads_target_before_loop_flow_operand("
+    var xs = [1] |
+    foreach(i, [0]): xs[0] += if (false): continue else: do xs[0] = 10 | 2 end end |
+    xs[0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((3).into())].into()))]
+#[case::foreach_path_sub_reads_target_before_loop_flow_operand("
+    var xs = [[1]] |
+    foreach(i, [0]): xs[0][0] -= if (false): continue else: do xs[0][0] = 10 | 2 end end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((-1).into())].into()))]
+#[case::foreach_path_add_continue_keeps_previous_value("
+    var xs = [[1]] |
+    foreach(i, [0, 1, 2]): xs[0][0] += if (i == 1): continue else: 2 end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((5).into())].into()))]
+#[case::foreach_array_spread_before_continue_runs_earlier_effects("
+    var n = 0 |
+    foreach(i, [0, 1]): [...[1], if (i == 1): continue else: do n += 1 | i end] end |
+    n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((1).into())].into()))]
+#[case::foreach_invalid_spread_stops_before_later_effects("
+    var n = 0 |
+    try: (foreach(i, [1, 0]): [...(if (i == 1): 5 else: [0]), if (i == 1): continue else: do n += 1 | i end];) catch: n
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Number((0).into())].into()))]
+#[case::try_nested_path_add_keeps_saved_parent_when_operand_replaces_it("
+    var xs = [[1]] |
+    foreach(i, [0]): try: xs[0][0] += if (false): continue else: do xs[0] = 10 | 2 end catch: 0 end |
+    xs
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(3.into())]))]))].into()))]
+#[case::foreach_nested_path_add_appends_with_continue_branch("
+    var xs = [[[]]] |
+    foreach(i, range(0, 4, 1)): xs[0][0] += if (i == 1): continue else: [i] end |
+    xs[0][0]
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into()), RuntimeValue::Number(2.into()), RuntimeValue::Number(3.into()), RuntimeValue::Number(4.into())]))].into()))]
+#[case::foreach_invalid_leading_spread_errors_before_continue("
+    try: (foreach(i, [1]): [...5, if (i == 1): continue else: i];) catch: \"spread\"
+    ",
+      vec![RuntimeValue::Number(0.into())],
+      Ok(vec![RuntimeValue::String("spread".to_string().into())].into()))]
 #[case::loop_break_with_value_complex("
     var x = 0 |
     loop:

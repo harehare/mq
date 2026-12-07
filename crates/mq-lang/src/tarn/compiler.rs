@@ -160,8 +160,8 @@ struct Compiler<R: ModuleResolver> {
     unresolved_call_names: FxHashSet<Ident>,
     /// Bare names in `try`/`catch` must remain runtime failures.
     try_depth: usize,
-    /// Counter making the temporaries of each `set_chain` expansion unique.
-    path_chain_count: usize,
+    /// Next id for compiler-generated bindings (`$operand<id>_<n>`, `set_chain` temporaries), so each expansion is unique.
+    next_synthetic_id: usize,
     /// Whether the chunk currently being compiled is lexically inside a `def`/`fn` body. A
     /// `try` body inherits this from its enclosing scope; a default-parameter expression does
     /// not (see the two call sites that toggle it). Gates `yield`.
@@ -1198,61 +1198,176 @@ fn node_is_straight_line(node: &Shared<Node>, bindings: bool) -> bool {
 /// `def`/`fn`) directly contains a `yield`, i.e. whether it makes its enclosing function a
 /// generator.
 fn program_contains_direct_yield(program: &[Shared<Node>]) -> bool {
-    program.iter().any(node_contains_direct_yield)
+    program.iter().any(|node| {
+        node_any(node, &|expr| match expr {
+            Expr::Yield(_) => Some(true),
+            // A nested function's `yield` makes only that function a generator.
+            Expr::Def(_, _, _) | Expr::Fn(_, _) => Some(false),
+            _ => None,
+        })
+    })
 }
 
-fn node_contains_direct_yield(node: &Shared<Node>) -> bool {
+/// Name prefix of the temporaries that hold hoisted operands. The `$` keeps it out of user names.
+const OPERAND_TEMP_PREFIX: &str = "$operand";
+
+fn is_operand_temp(name: &Ident) -> bool {
+    name.to_string().starts_with(OPERAND_TEMP_PREFIX)
+}
+
+/// Whether `node` contains a `break` or `continue` anywhere, including nested loops and functions.
+fn node_contains_loop_flow(node: &Shared<Node>) -> bool {
+    node_any(node, &|expr| {
+        matches!(expr, Expr::Break(_) | Expr::Continue).then_some(true)
+    })
+}
+
+/// Whether `node` contains a `break` or `continue` that targets the enclosing loop.
+fn node_contains_direct_loop_flow(node: &Shared<Node>) -> bool {
+    node_any(node, &|expr| match expr {
+        Expr::Break(_) | Expr::Continue => Some(true),
+        Expr::Loop(_) | Expr::Def(_, _, _) | Expr::Fn(_, _) => Some(false),
+        Expr::While(condition, _) | Expr::Until(condition, _) => Some(node_contains_direct_loop_flow(condition)),
+        Expr::Foreach(_, iterable, _) => Some(node_contains_direct_loop_flow(iterable)),
+        _ => None,
+    })
+}
+
+/// Clones `node`'s token id onto a new node holding `expr`.
+fn with_expr(node: &Shared<Node>, expr: Expr) -> Shared<Node> {
+    Shared::new(Node {
+        token_id: node.token_id,
+        expr,
+    })
+}
+
+/// Maps one argument. A spread argument is mapped through its inner expressions, or, when `wrap_spread`
+/// is given, as a single operand wrapped by it (so the spread is validated as a whole).
+fn map_arg(
+    arg: &Shared<Node>,
+    wrap_spread: Option<fn(ast::Args) -> Expr>,
+    f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>,
+) -> Shared<Node> {
+    match &arg.expr {
+        Expr::Call(ident, inner) if ident.name == builtins::SPREAD.into() => {
+            let inner = match wrap_spread {
+                Some(wrap) => [f(&with_expr(arg, wrap([Shared::clone(arg)].into_iter().collect())))]
+                    .into_iter()
+                    .collect(),
+                None => inner.iter().map(&mut *f).collect(),
+            };
+            with_expr(arg, Expr::Call(ident.clone(), inner))
+        }
+        _ => f(arg),
+    }
+}
+
+fn map_args(args: &ast::Args, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> ast::Args {
+    args.iter().map(|arg| map_arg(arg, None, f)).collect()
+}
+
+/// Rebuilds `expr` with `f` applied to its operands in evaluation order, or `None` if `expr` has no hoistable operands.
+fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) -> Option<Expr> {
+    Some(match expr {
+        Expr::Call(ident, args) => Expr::Call(ident.clone(), map_args(args, f)),
+        Expr::SelectorCall(selector, args) => Expr::SelectorCall(selector.clone(), map_args(args, f)),
+        Expr::Array(args) => Expr::Array(args.iter().map(|arg| map_arg(arg, Some(Expr::Array), f)).collect()),
+        Expr::Dict(entries) => Expr::Dict(
+            entries
+                .iter()
+                .map(|entry| match &entry.expr {
+                    Expr::Array(pair) => with_expr(entry, Expr::Array(map_args(pair, f))),
+                    _ => map_arg(entry, Some(Expr::Dict), f),
+                })
+                .collect(),
+        ),
+        Expr::CallDynamic(callee, args) => {
+            let callee = f(callee);
+            Expr::CallDynamic(callee, map_args(args, f))
+        }
+        Expr::QualifiedAccess(path, AccessTarget::Call(name, args)) => Expr::QualifiedAccess(
+            path.clone(),
+            AccessTarget::Call(name.clone(), Box::new(map_args(args, f))),
+        ),
+        Expr::BinaryOp(op, lhs, rhs) => {
+            let lhs = f(lhs);
+            Expr::BinaryOp(*op, lhs, f(rhs))
+        }
+        Expr::Index(target, index) => {
+            let target = f(target);
+            Expr::Index(target, f(index))
+        }
+        Expr::Slice(target, start, end) => {
+            let target = f(target);
+            let start = f(start);
+            Expr::Slice(target, start, end.as_ref().map(&mut *f))
+        }
+        Expr::InterpolatedString(segments) => Expr::InterpolatedString(
+            segments
+                .iter()
+                .map(|segment| match segment {
+                    StringSegment::Expr(expr) => StringSegment::Expr(f(expr)),
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        Expr::IndexAssign(ident, index, value) => {
+            let index = f(index);
+            Expr::IndexAssign(ident.clone(), index, f(value))
+        }
+        Expr::PathAssign(ident, keys, value) => {
+            let keys = keys.iter().map(&mut *f).collect();
+            Expr::PathAssign(ident.clone(), keys, Shared::clone(value))
+        }
+        _ => return None,
+    })
+}
+
+/// Whether any node under `node` satisfies `stop`. `stop` returns `Some(result)` to end the walk at a node, `None` to descend.
+fn node_any(node: &Shared<Node>, stop: &impl Fn(&Expr) -> Option<bool>) -> bool {
+    if let Some(found) = stop(&node.expr) {
+        return found;
+    }
+    let any_node = |node: &Shared<Node>| node_any(node, stop);
+    let any_in = |program: &[Shared<Node>]| program.iter().any(any_node);
     match &node.expr {
-        Expr::Yield(_) => true,
-        // A nested function's `yield` makes only that function a generator.
-        Expr::Def(_, _, _) | Expr::Fn(_, _) => false,
+        Expr::Yield(value) | Expr::Break(value) => value.as_ref().is_some_and(any_node),
+        Expr::Def(_, _, body) | Expr::Fn(_, body) => any_in(body),
         Expr::As(_, value)
         | Expr::Let(_, value)
         | Expr::Var(_, value)
         | Expr::Assign(_, value)
-        | Expr::Paren(value) => node_contains_direct_yield(value),
-        Expr::IndexAssign(_, index, value) => node_contains_direct_yield(index) || node_contains_direct_yield(value),
-        Expr::PathAssign(_, keys, value) => {
-            keys.iter().any(node_contains_direct_yield) || node_contains_direct_yield(value)
-        }
-        Expr::Block(body) | Expr::Loop(body) => program_contains_direct_yield(body),
+        | Expr::Paren(value) => any_node(value),
+        Expr::IndexAssign(_, index, value) => any_node(index) || any_node(value),
+        Expr::PathAssign(_, keys, value) => any_in(keys) || any_node(value),
+        Expr::Block(body) | Expr::Loop(body) => any_in(body),
         // Inline modules only declare names in their enclosing scope; their initializer code is
         // not part of the enclosing function body. A nested module checks its own boundary when
-        // it is compiled below.
+        // it is compiled.
         Expr::Module(_, _) => false,
-        Expr::Call(_, args) | Expr::Array(args) | Expr::Dict(args) => args.iter().any(node_contains_direct_yield),
-        Expr::SelectorCall(_, args) => args.iter().any(node_contains_direct_yield),
-        Expr::CallDynamic(callee, args) => {
-            node_contains_direct_yield(callee) || args.iter().any(node_contains_direct_yield)
-        }
-        Expr::And(operands) | Expr::Or(operands) => operands.iter().any(node_contains_direct_yield),
-        Expr::BinaryOp(_, lhs, rhs) => node_contains_direct_yield(lhs) || node_contains_direct_yield(rhs),
-        Expr::UnaryOp(_, operand) => node_contains_direct_yield(operand),
-        Expr::Index(target, index) => node_contains_direct_yield(target) || node_contains_direct_yield(index),
-        Expr::Slice(target, start, end) => {
-            node_contains_direct_yield(target)
-                || node_contains_direct_yield(start)
-                || end.as_ref().is_some_and(node_contains_direct_yield)
-        }
+        Expr::Call(_, args) | Expr::Array(args) | Expr::Dict(args) | Expr::SelectorCall(_, args) => any_in(args),
+        Expr::CallDynamic(callee, args) => any_node(callee) || any_in(args),
+        Expr::And(operands) | Expr::Or(operands) => any_in(operands),
+        Expr::BinaryOp(_, lhs, rhs) => any_node(lhs) || any_node(rhs),
+        Expr::UnaryOp(_, operand) => any_node(operand),
+        Expr::Index(target, index) => any_node(target) || any_node(index),
+        Expr::Slice(target, start, end) => any_node(target) || any_node(start) || end.as_ref().is_some_and(any_node),
         Expr::InterpolatedString(segments) => segments
             .iter()
-            .any(|segment| matches!(segment, StringSegment::Expr(expr) if node_contains_direct_yield(expr))),
-        Expr::While(condition, body) | Expr::Until(condition, body) => {
-            node_contains_direct_yield(condition) || program_contains_direct_yield(body)
-        }
-        Expr::Foreach(_, iterable, body) => node_contains_direct_yield(iterable) || program_contains_direct_yield(body),
-        Expr::If(branches) | Expr::Unless(branches) => branches.iter().any(|(condition, body)| {
-            condition.as_ref().is_some_and(node_contains_direct_yield) || node_contains_direct_yield(body)
-        }),
+            .any(|segment| matches!(segment, StringSegment::Expr(expr) if any_node(expr))),
+        Expr::While(condition, body) | Expr::Until(condition, body) => any_node(condition) || any_in(body),
+        Expr::Foreach(_, iterable, body) => any_node(iterable) || any_in(body),
+        Expr::If(branches) | Expr::Unless(branches) => branches
+            .iter()
+            .any(|(condition, body)| condition.as_ref().is_some_and(any_node) || any_node(body)),
         Expr::Match(subject, arms) => {
-            node_contains_direct_yield(subject)
-                || arms.iter().any(|arm| {
-                    arm.guard.as_ref().is_some_and(node_contains_direct_yield) || node_contains_direct_yield(&arm.body)
-                })
+            any_node(subject)
+                || arms
+                    .iter()
+                    .any(|arm| arm.guard.as_ref().is_some_and(any_node) || any_node(&arm.body))
         }
-        Expr::QualifiedAccess(_, AccessTarget::Call(_, args)) => args.iter().any(node_contains_direct_yield),
-        Expr::Try(body, _, catch) => node_contains_direct_yield(body) || node_contains_direct_yield(catch),
-        Expr::Break(value) => value.as_ref().is_some_and(node_contains_direct_yield),
+        Expr::QualifiedAccess(_, AccessTarget::Call(_, args)) => any_in(args),
+        Expr::Try(body, _, catch) => any_node(body) || any_node(catch),
         Expr::Literal(_)
         | Expr::Selector(_)
         | Expr::Include(_)
@@ -1303,7 +1418,7 @@ fn compile_program_impl<R: ModuleResolver>(
         prune_module_functions: true,
         unresolved_call_names: FxHashSet::default(),
         try_depth: 0,
-        path_chain_count: 0,
+        next_synthetic_id: 0,
         in_fn_body: false,
         self_dead: false,
         defer_undefined_identifiers: options.defer_undefined_identifiers,
@@ -1780,6 +1895,93 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok((new_index, upvalues))
     }
 
+    /// Binds each operand of `node` to a temporary when one of them can `break` or `continue`,
+    /// so the operands keep their evaluation order and the loop flow leaves no half-built value.
+    fn hoist_loop_flow_operands(&mut self, node: &Shared<Node>) -> Option<Shared<Node>> {
+        let in_loop_frame = self
+            .loops
+            .last()
+            .is_some_and(|loop_ctx| loop_ctx.chunk_index == self.current);
+
+        if !in_loop_frame {
+            return None;
+        }
+
+        let token_id = node.token_id;
+        let id = self.next_synthetic_id;
+        let mut bindings = thin_vec![];
+        let mut has_loop_flow = false;
+
+        // A call through a mutable binding is rewritten as a dynamic call so the callee is read
+        // in order with the other operands.
+        let mut dynamic_call = None;
+
+        if let Expr::Call(ident, args) = &node.expr
+            && args.iter().any(node_contains_direct_loop_flow)
+            && self.scope_mut().shadowed_builtin != Some(ident.name)
+        {
+            let mutable = match self.resolve(ident.name) {
+                Some(Resolved::Local(slot)) => !self.scope_mut().is_immutable(slot),
+                Some(Resolved::Upvalue { immutable, .. }) => !immutable,
+                None => false,
+            };
+
+            if mutable {
+                let callee = Shared::new(Node {
+                    token_id,
+                    expr: Expr::Ident(ident.clone()),
+                });
+                dynamic_call = Some(Expr::CallDynamic(callee, args.clone()));
+            }
+        }
+
+        let source = dynamic_call.as_ref().unwrap_or(&node.expr);
+        let rebuilt = map_operands(source, &mut |operand| {
+            has_loop_flow |= node_contains_direct_loop_flow(operand);
+
+            let name: Ident = format!("{OPERAND_TEMP_PREFIX}{id}_{}", bindings.len()).as_str().into();
+            bindings.push(Shared::new(Node {
+                token_id,
+                expr: Expr::Let(
+                    Pattern::Ident(IdentWithToken { name, token: None }),
+                    Shared::clone(operand),
+                ),
+            }));
+
+            Shared::new(Node {
+                token_id: operand.token_id,
+                expr: Expr::Ident(IdentWithToken { name, token: None }),
+            })
+        })?;
+
+        // The assigned value is not hoisted, so it runs after the keys. Loop flow in it still
+        // needs hoisting unless every key is already a constant or a temporary.
+        if let Expr::PathAssign(_, keys, value) = &node.expr {
+            let is_stable_key = |key: &Shared<Node>| match &key.expr {
+                Expr::Literal(_) => true,
+                Expr::Ident(ident) => is_operand_temp(&ident.name),
+                _ => false,
+            };
+
+            has_loop_flow |= node_contains_direct_loop_flow(value) && !keys.iter().all(is_stable_key);
+        }
+
+        if !has_loop_flow {
+            return None;
+        }
+
+        self.next_synthetic_id += 1;
+        bindings.push(Shared::new(Node {
+            token_id,
+            expr: rebuilt,
+        }));
+
+        Some(Shared::new(Node {
+            token_id,
+            expr: Expr::Block(bindings),
+        }))
+    }
+
     fn compile_try(
         &mut self,
         body: &Shared<Node>,
@@ -1807,7 +2009,10 @@ impl<R: ModuleResolver> Compiler<R> {
         let (break_acc_slot, break_completed_iteration_slot) = self
             .loops
             .last()
-            .filter(|loop_ctx| loop_ctx.chunk_index == self.current)
+            .filter(|loop_ctx| {
+                loop_ctx.chunk_index == self.current
+                    && (node_contains_loop_flow(body) || node_contains_loop_flow(catch))
+            })
             .map(|loop_ctx| (Some(loop_ctx.acc_slot), loop_ctx.completed_iteration_slot))
             .unwrap_or((None, None));
         let try_catch = self.emit(OpCode::TryCatch(Box::new(TryCatchInfo {
@@ -2962,6 +3167,9 @@ impl<R: ModuleResolver> Compiler<R> {
 
     #[inline(never)]
     fn compile_expr(&mut self, node: &Shared<Node>) -> CompileResult<()> {
+        if let Some(hoisted) = self.hoist_loop_flow_operands(node) {
+            return self.compile_expr(&hoisted);
+        }
         let self_dead = std::mem::take(&mut self.self_dead);
         if !self_dead && Self::writes_self(node) {
             let saved = self.scope_mut().declare_synthetic();
@@ -3602,6 +3810,42 @@ impl<R: ModuleResolver> Compiler<R> {
             PathLeaf::Add(operand) => (operand, keys.len(), PathOp::Add),
         };
         let check = checked > 0 && !is_effect_free(operand);
+        let in_loop_frame = self
+            .loops
+            .last()
+            .is_some_and(|loop_ctx| loop_ctx.chunk_index == self.current);
+
+        // The operand may leave the loop, so evaluate it first and keep the old value intact.
+        if in_loop_frame && node_contains_direct_loop_flow(operand) {
+            if check {
+                for key in keys.iter().take(checked) {
+                    self.compile_expr(key)?;
+                }
+
+                self.emit_path_check(target, checked as u8, token_id);
+
+                for _ in 0..checked {
+                    self.emit(OpCode::Pop);
+                }
+            }
+
+            let saved = self.scope_mut().declare_synthetic();
+            self.compile_expr(operand)?;
+            self.emit(OpCode::SetLocal(saved));
+
+            for key in keys {
+                self.compile_expr(key)?;
+            }
+
+            self.emit(OpCode::GetLocal(saved));
+            self.set_call_token_id(token_id);
+            self.emit(match (target, op) {
+                (PathTarget::Local(slot), PathOp::Add) => OpCode::AddAssignPathLocal { slot, depth },
+                (PathTarget::Local(slot), _) => OpCode::SetPathLocal { slot, depth },
+                (PathTarget::Upvalue(index), op) => OpCode::PathUpvalue { index, depth, op },
+            });
+            return Ok(());
+        }
         for (position, key) in keys.into_iter().enumerate() {
             if check && position == checked {
                 self.emit_path_check(target, checked as u8, token_id);
@@ -3640,14 +3884,23 @@ impl<R: ModuleResolver> Compiler<R> {
         value: &Shared<Node>,
     ) -> CompileResult<()> {
         let token_id = self.current_token_id;
-        let add = path_add_operand(name, keys, value).is_some();
-        let pure = !add || (keys.iter().all(|key| self.cannot_run_user_code(key)) && self.cannot_run_user_code(value));
+        let add_operand = path_add_operand(name, keys, value);
+        let add = add_operand.is_some();
+
+        // `break` and `continue` run no user code, so they must not force the chained form.
+        let pure = !add
+            || (keys.iter().all(|key| self.cannot_run_user_code(key))
+                && add_operand.is_some_and(|operand| self.cannot_run_user_code_or_loop_flow(operand)));
+
         let target = match self.resolve(name) {
             Some(Resolved::Local(slot)) => {
                 if self.scope_mut().is_immutable(slot) {
                     return Err(CompileError::AssignToImmutable(name.to_string(), token_id));
                 }
-                (pure || !self.is_used_by_nested_function(name)).then_some(PathTarget::Local(slot))
+                // A loop-flow operand that can write must read the target first, as the chained form does.
+                let writes_with_flow = !pure && add_operand.is_some_and(node_contains_direct_loop_flow);
+                (pure || (!writes_with_flow && !self.is_used_by_nested_function(name)))
+                    .then_some(PathTarget::Local(slot))
             }
             Some(Resolved::Upvalue { index, immutable }) => {
                 if immutable {
@@ -3661,12 +3914,12 @@ impl<R: ModuleResolver> Compiler<R> {
         let set_shadowed = self.set_is_shadowed();
         let target = target.filter(|_| !set_shadowed);
         let Some(target) = target else {
-            let id = self.path_chain_count;
-            self.path_chain_count += 1;
+            let id = self.next_synthetic_id;
+            self.next_synthetic_id += 1;
             return self.compile_expr(&set_chain(name, keys, value, token_id, id));
         };
         let key_refs = keys.iter().collect();
-        let leaf = match path_add_operand(name, keys, value) {
+        let leaf = match add_operand {
             Some(operand) => PathLeaf::Add(operand),
             None => PathLeaf::Set(value),
         };
@@ -3736,6 +3989,26 @@ impl<R: ModuleResolver> Compiler<R> {
         self.emit(OpCode::AddAssignUpvalue(index));
         self.emit(OpCode::GetLocal(SELF_SLOT));
         Ok(true)
+    }
+
+    /// Like `cannot_run_user_code`, but `if` and loop flow that only leave the operand early are fine.
+    fn cannot_run_user_code_or_loop_flow(&mut self, node: &Shared<Node>) -> bool {
+        match &node.expr {
+            Expr::Continue | Expr::Break(None) => true,
+            Expr::Break(Some(value)) => self.cannot_run_user_code_or_loop_flow(value),
+            Expr::If(branches) | Expr::Unless(branches) => branches.iter().all(|(condition, body)| {
+                condition
+                    .as_ref()
+                    .is_none_or(|condition| self.cannot_run_user_code_or_loop_flow(condition))
+                    && self.cannot_run_user_code_or_loop_flow(body)
+            }),
+            Expr::BinaryOp(_, a, b) | Expr::Index(a, b) => {
+                self.cannot_run_user_code_or_loop_flow(a) && self.cannot_run_user_code_or_loop_flow(b)
+            }
+            Expr::UnaryOp(_, operand) => self.cannot_run_user_code_or_loop_flow(operand),
+            Expr::Array(args) | Expr::Dict(args) => args.iter().all(|arg| self.cannot_run_user_code_or_loop_flow(arg)),
+            _ => self.cannot_run_user_code(node),
+        }
     }
 
     fn cannot_run_user_code(&mut self, node: &Shared<Node>) -> bool {

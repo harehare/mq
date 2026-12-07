@@ -47,7 +47,7 @@ use errors::{VmResult, error_dict, flow_break_value, flow_continue, is_uncatchab
 pub(crate) use frame::ExecutionPools;
 #[cfg(test)]
 pub(crate) use frame::MAX_NESTED_RESUMES;
-use frame::{Continuation, DeferredContinuation, ExecutionContext, ExecutionLimits, Frame, TryBody};
+use frame::{Continuation, DeferredContinuation, ExecutionContext, ExecutionLimits, Frame, LoopFlow, TryBody};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -1159,7 +1159,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
         let pending = match continuation {
             Continuation::Deferred(deferred) => match *deferred {
                 DeferredContinuation::ResumeBindParams(pending) => Some(pending),
-                DeferredContinuation::TryBody(_) => None,
+                DeferredContinuation::TryBody(_) | DeferredContinuation::CatchBody(_) => None,
             },
             Continuation::Push => None,
         };
@@ -1280,6 +1280,39 @@ fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Sha
     locate(&chunks[caller.chunk_index as usize], caller.ip as usize, *inner)
 }
 
+fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<Option<bool>, (VmError, Locals)> {
+    let (offset, value) = if let Some(value) = flow_break_value(e) {
+        let (Some(_), Some(offset)) = (flow.break_acc_slot, flow.break_offset) else {
+            return Ok(Some(false));
+        };
+        (offset, Some(value))
+    } else if flow_continue(e) {
+        let Some(offset) = flow.continue_offset else {
+            return Ok(Some(false));
+        };
+        (offset, None)
+    } else {
+        return Ok(None);
+    };
+    let Some(parent) = frames.last_mut() else {
+        return Err(empty_frame_stack_error());
+    };
+    if let (Some(value), Some(acc_slot)) = (value, flow.break_acc_slot) {
+        if let Some(value) = value {
+            parent.locals.set(acc_slot, StackValue::Value(value));
+            if let Some(slot) = flow.break_completed_iteration_slot {
+                parent.locals.set(slot, StackValue::Value(RuntimeValue::Boolean(true)));
+            }
+        } else if let Some(slot) = flow.break_completed_iteration_slot
+            && !matches!(parent.locals.get(slot), StackValue::Value(RuntimeValue::Boolean(true)))
+        {
+            parent.locals.set(acc_slot, StackValue::Value(RuntimeValue::None));
+        }
+    }
+    parent.ip = (parent.ip as i64 + offset as i64) as u32;
+    Ok(Some(true))
+}
+
 /// Pops frames until a `try` body catches `e` (`Ok(())`) or the stack empties (`Err`).
 #[cold]
 #[allow(
@@ -1332,44 +1365,20 @@ fn unwind_frames(
                 continue;
             }
             DeferredContinuation::TryBody(_) if is_uncatchable(&e) => continue,
+            DeferredContinuation::CatchBody(flow) => match land_loop_flow(&e, flow, frames)? {
+                Some(true) => return Ok(()),
+                Some(false) | None => continue,
+            },
             DeferredContinuation::TryBody(body) => {
                 let TryBody {
                     catch_closure,
                     has_binder,
-                    break_acc_slot,
-                    break_completed_iteration_slot,
-                    break_offset,
-                    continue_offset,
+                    flow,
                 } = body;
-                if let Some(value) = flow_break_value(&e) {
-                    let (Some(acc_slot), Some(offset)) = (break_acc_slot, break_offset) else {
-                        continue;
-                    };
-                    let Some(parent) = frames.last_mut() else {
-                        return Err(empty_frame_stack_error());
-                    };
-                    if let Some(value) = value {
-                        parent.locals.set(acc_slot, StackValue::Value(value));
-                        if let Some(slot) = break_completed_iteration_slot {
-                            parent.locals.set(slot, StackValue::Value(RuntimeValue::Boolean(true)));
-                        }
-                    } else if let Some(slot) = break_completed_iteration_slot
-                        && !matches!(parent.locals.get(slot), StackValue::Value(RuntimeValue::Boolean(true)))
-                    {
-                        parent.locals.set(acc_slot, StackValue::Value(RuntimeValue::None));
-                    }
-                    parent.ip = (parent.ip as i64 + offset as i64) as u32;
-                    return Ok(());
-                }
-                if flow_continue(&e) {
-                    let Some(offset) = continue_offset else {
-                        continue;
-                    };
-                    let Some(parent) = frames.last_mut() else {
-                        return Err(empty_frame_stack_error());
-                    };
-                    parent.ip = (parent.ip as i64 + offset as i64) as u32;
-                    return Ok(());
+                match land_loop_flow(&e, flow, frames)? {
+                    Some(true) => return Ok(()),
+                    Some(false) => continue,
+                    None => {}
                 }
                 let Some(parent) = frames.last() else {
                     return Err(empty_frame_stack_error());
@@ -1389,7 +1398,11 @@ fn unwind_frames(
                     catch_locals,
                     catch_closure.upvalues.clone(),
                     !catch_chunk.captures_local_slots(),
-                    Continuation::Push,
+                    if flow.break_offset.is_some() || flow.continue_offset.is_some() {
+                        Continuation::Deferred(Box::new(DeferredContinuation::CatchBody(flow)))
+                    } else {
+                        Continuation::Push
+                    },
                 );
                 match execution.limits.push_frame(
                     frames,
@@ -2753,10 +2766,12 @@ fn try_catch_from_stack(
         Continuation::Deferred(Box::new(DeferredContinuation::TryBody(TryBody {
             catch_closure,
             has_binder: info.has_binder,
-            break_acc_slot: info.break_acc_slot,
-            break_completed_iteration_slot: info.break_completed_iteration_slot,
-            break_offset: info.break_offset,
-            continue_offset: info.continue_offset,
+            flow: LoopFlow {
+                break_acc_slot: info.break_acc_slot,
+                break_completed_iteration_slot: info.break_completed_iteration_slot,
+                break_offset: info.break_offset,
+                continue_offset: info.continue_offset,
+            },
         }))),
     ))
 }
