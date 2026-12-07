@@ -796,6 +796,37 @@ mod tests {
         assert_eq!(env, vec![("PATH".to_string(), "/custom".to_string())]);
     }
 
+    #[rstest]
+    #[case::windows_system_root("SystemRoot", true)]
+    #[case::windows_mixed_case_path("Path", true)]
+    #[case::windows_temp("TEMP", true)]
+    #[case::windows_pathext("PATHEXT", true)]
+    #[case::locale_prefix("LC_CTYPE", true)]
+    #[case::unrelated_prefix_of_base_name("PATHS", false)]
+    #[case::secret("AWS_SECRET_ACCESS_KEY", false)]
+    fn test_child_env_base_set_is_case_insensitive(#[case] name: &str, #[case] kept: bool) {
+        let io = SandboxedIo::new(MemIo::default().with_env(name, "v"));
+        assert_eq!(io.child_env(&[]).iter().any(|(k, _)| k == name), kept);
+    }
+
+    #[cfg(all(feature = "process-io", windows))]
+    #[test]
+    fn test_execute_windows_child_gets_system_root_but_not_secrets() {
+        unsafe { std::env::set_var("MQ_SANDBOX_WIN_SECRET", "s3cret") };
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(true);
+        let run = |var: &str| {
+            io.execute(
+                "cmd",
+                &["/C".to_string(), format!("echo [%{var}%]")],
+                &ExecOptions::default(),
+            )
+            .unwrap()
+            .stdout
+        };
+        assert_ne!(run("SystemRoot").trim(), "[%SystemRoot%]");
+        assert_eq!(run("MQ_SANDBOX_WIN_SECRET").trim(), "[%MQ_SANDBOX_WIN_SECRET%]");
+    }
+
     #[cfg(all(feature = "process-io", unix))]
     #[rstest]
     #[case::env_denied(EnvAccess::Denied, "")]
