@@ -976,12 +976,21 @@ mod shell_round_trip {
 
     const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "fish"];
 
-    fn available_shells() -> Vec<&'static str> {
-        SHELLS
-            .iter()
-            .copied()
-            .filter(|s| Command::new(s).arg("-c").arg("true").output().is_ok())
-            .collect()
+    fn available_shells() -> &'static [&'static str] {
+        static AVAILABLE: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        AVAILABLE.get_or_init(|| {
+            SHELLS
+                .iter()
+                .copied()
+                .filter(|s| {
+                    Command::new(s)
+                        .arg("-c")
+                        .arg("printf %s ok")
+                        .output()
+                        .is_ok_and(|o| o.status.success() && o.stdout == b"ok")
+                })
+                .collect()
+        })
     }
 
     fn echoed(shell: &str, escaped: &str) -> Vec<u8> {
@@ -1001,7 +1010,7 @@ mod shell_round_trip {
             let RuntimeValue::String(escaped) = shell_escape(&input).unwrap() else {
                 unreachable!()
             };
-            for shell in available_shells() {
+            for &shell in available_shells() {
                 prop_assert_eq!(
                     echoed(shell, &escaped),
                     input.as_bytes(),
