@@ -68,7 +68,11 @@ pub fn is_global_ip(ip: std::net::IpAddr) -> bool {
                 || (segments[0] == 0x2001 && segments[1] == 0) // Teredo
                 || (segments[0] == 0x2001 && segments[1] == 2 && segments[2] == 0) // benchmarking
                 || (segments[0] == 0x64 && segments[1] == 0xff9b && segments[2] == 1) // local-use NAT64
-                || (segments[0] == 0x100 && segments[1..4] == [0; 3])) // discard
+                || (segments[0] == 0x100 && segments[1..4] == [0; 3]) // discard
+                || (segments[0] == 0x100 && segments[1..3] == [0; 2] && segments[3] == 1) // dummy prefix
+                || (segments[0] == 0x2001 && matches!(segments[1] & 0xfff0, 0x10 | 0x20)) // ORCHID, ORCHIDv2
+                || (segments[0] == 0x3fff && segments[1] & 0xf000 == 0) // documentation
+                || segments[0] == 0x5f00) // SRv6 SIDs
         }
     }
 }
@@ -195,5 +199,179 @@ mod tests {
     #[case("::8.8.8.8", true)]
     fn test_is_global_ip(#[case] ip: &str, #[case] expected: bool) {
         assert_eq!(is_global_ip(ip.parse().unwrap()), expected);
+    }
+
+    /// IANA special-purpose address registries (RFC 6890 and successors) as `(prefix, globally
+    /// reachable)`. The most specific entry wins, so exceptions nested in a blocked range are listed.
+    const SPECIAL_PURPOSE: &[(&str, bool)] = &[
+        // IPv4
+        ("0.0.0.0/8", false),
+        ("0.0.0.0/32", false),
+        ("10.0.0.0/8", false),
+        ("100.64.0.0/10", false),
+        ("127.0.0.0/8", false),
+        ("169.254.0.0/16", false),
+        ("172.16.0.0/12", false),
+        ("192.0.0.0/24", false),
+        ("192.0.0.0/29", false),
+        ("192.0.0.8/32", false),
+        ("192.0.0.9/32", false),  // PCP anycast, blocked with the rest of the /24
+        ("192.0.0.10/32", false), // TURN anycast, blocked with the rest of the /24
+        ("192.0.0.170/32", false),
+        ("192.0.0.171/32", false),
+        ("192.0.2.0/24", false),
+        ("192.31.196.0/24", true), // AS112-v4
+        ("192.52.193.0/24", true), // AMT
+        ("192.88.99.0/24", false),
+        ("192.168.0.0/16", false),
+        ("192.175.48.0/24", true), // direct delegation AS112
+        ("198.18.0.0/15", false),
+        ("198.51.100.0/24", false),
+        ("203.0.113.0/24", false),
+        ("224.0.0.0/4", false),
+        ("240.0.0.0/4", false),
+        ("255.255.255.255/32", false),
+        // IPv6
+        ("::/128", false),
+        ("::1/128", false),
+        ("64:ff9b:1::/48", false),
+        ("100::/64", false),
+        ("100:0:0:1::/64", false),
+        ("2001::/32", false),
+        ("2001:1::1/128", true), // PCP anycast
+        ("2001:1::2/128", true), // TURN anycast
+        ("2001:1::3/128", true), // DNS-SD SRP anycast
+        ("2001:2::/48", false),
+        ("2001:3::/32", true),     // AMT
+        ("2001:4:112::/48", true), // AS112-v6
+        ("2001:10::/28", false),
+        ("2001:20::/28", false),
+        ("2001:30::/28", true), // Drone Remote ID
+        ("2001:db8::/32", false),
+        ("3fff::/20", false),
+        ("5f00::/16", false),
+        ("fc00::/7", false),
+        ("fe80::/10", false),
+        ("fec0::/10", false),
+        ("ff00::/8", false),
+    ];
+
+    fn table() -> Vec<(ipnet::IpNet, bool)> {
+        SPECIAL_PURPOSE.iter().map(|(n, g)| (n.parse().unwrap(), *g)).collect()
+    }
+
+    /// Reference verdict from the registry via `ipnet`, independent of `is_global_ip`.
+    fn reference_is_global(ip: std::net::IpAddr, table: &[(ipnet::IpNet, bool)]) -> bool {
+        use std::net::IpAddr;
+        if let IpAddr::V6(v6) = ip {
+            let embedded = |v4: [u8; 4]| reference_is_global(IpAddr::V4(v4.into()), table);
+            let o = v6.octets();
+            // IPv4-mapped, IPv4-compatible, NAT64 well-known prefix: judge the embedded IPv4.
+            if o[..10] == [0; 10] && o[10] == 0xff && o[11] == 0xff
+                || o[..12] == [0; 12]
+                || o[..12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0]
+            {
+                return embedded([o[12], o[13], o[14], o[15]]);
+            }
+            // 6to4
+            if o[0] == 0x20 && o[1] == 0x02 {
+                return embedded([o[2], o[3], o[4], o[5]]);
+            }
+        }
+        table
+            .iter()
+            .filter(|(net, _)| net.contains(&ip))
+            .max_by_key(|(net, _)| net.prefix_len())
+            .map(|(_, global)| *global)
+            .unwrap_or(true)
+    }
+
+    #[test]
+    fn rfc6890_registry_edges_match_expected_verdict() {
+        let table = table();
+        for (net, global) in &table {
+            for ip in [net.network(), net.broadcast()] {
+                // Nets nested in a more specific entry are covered by that entry's own row.
+                let expected = reference_is_global(ip, &table);
+                assert_eq!(is_global_ip(ip), expected, "{net} edge {ip}");
+                if table.iter().all(|(other, _)| other == net || !other.contains(&ip)) {
+                    assert_eq!(expected, *global, "{net} table self-check at {ip}");
+                }
+            }
+        }
+    }
+
+    #[rstest]
+    #[case("8.8.8.7")]
+    #[case("9.255.255.255")]
+    #[case("11.0.0.0")]
+    #[case("100.63.255.255")]
+    #[case("100.128.0.0")]
+    #[case("126.255.255.255")]
+    #[case("128.0.0.0")]
+    #[case("169.253.255.255")]
+    #[case("169.255.0.0")]
+    #[case("172.15.255.255")]
+    #[case("172.32.0.0")]
+    #[case("192.0.1.0")]
+    #[case("192.167.255.255")]
+    #[case("192.169.0.0")]
+    #[case("198.17.255.255")]
+    #[case("198.20.0.0")]
+    #[case("223.255.255.255")]
+    #[case("2001:4860::1")]
+    #[case("2001:200::1")]
+    #[case("2a00::1")]
+    #[case("2606:4700::1111")]
+    fn addresses_just_outside_blocked_ranges_are_global(#[case] ip: &str) {
+        assert!(is_global_ip(ip.parse().unwrap()), "{ip}");
+    }
+
+    #[rstest]
+    #[case("::ffff:10.0.0.1")]
+    #[case("::ffff:169.254.169.254")]
+    #[case("::ffff:a9fe:a9fe")]
+    #[case("0:0:0:0:0:ffff:7f00:1")]
+    #[case("::10.0.0.1")]
+    #[case("64:ff9b::10.0.0.1")]
+    #[case("64:ff9b::c0a8:1")]
+    #[case("2002:a00:1::")] // 6to4 of 10.0.1.0
+    #[case("2002:a9fe:a9fe::1")] // 6to4 of the metadata endpoint
+    #[case("2002:c0a8:101::")]
+    #[case("::")]
+    #[case("::2")]
+    fn embedded_ipv4_in_ipv6_is_judged_by_inner_address(#[case] ip: &str) {
+        assert!(!is_global_ip(ip.parse().unwrap()), "{ip}");
+    }
+
+    fn arb_ip() -> impl proptest::strategy::Strategy<Value = std::net::IpAddr> {
+        use proptest::prelude::*;
+        let n = SPECIAL_PURPOSE.len();
+        prop_oneof![
+            any::<u32>().prop_map(|v| std::net::IpAddr::V4(v.into())),
+            any::<u128>().prop_map(|v| std::net::IpAddr::V6(v.into())),
+            // Biased toward registry prefixes, with random host bits.
+            (0..n, any::<u128>()).prop_map(|(i, host)| {
+                let net: ipnet::IpNet = SPECIAL_PURPOSE[i].0.parse().unwrap();
+                match net {
+                    ipnet::IpNet::V4(n) => {
+                        let mask = u32::from(n.hostmask());
+                        std::net::IpAddr::V4((u32::from(n.network()) | (host as u32 & mask)).into())
+                    }
+                    ipnet::IpNet::V6(n) => {
+                        let mask = u128::from(n.hostmask());
+                        std::net::IpAddr::V6((u128::from(n.network()) | (host & mask)).into())
+                    }
+                }
+            }),
+        ]
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn is_global_ip_agrees_with_ipnet_reference(ip in arb_ip()) {
+            let table = table();
+            proptest::prop_assert_eq!(is_global_ip(ip), reference_is_global(ip, &table), "{}", ip);
+        }
     }
 }
