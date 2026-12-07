@@ -994,12 +994,23 @@ mod shell_round_trip {
     }
 
     fn echoed(shell: &str, escaped: &str) -> Vec<u8> {
-        Command::new(shell)
-            .arg("-c")
-            .arg(format!("printf %s {escaped}"))
-            .output()
+        use std::io::Write;
+        use std::process::Stdio;
+
+        // Script goes via stdin: Windows argv re-parsing (MSYS sh) mangles backslashes and quotes.
+        let mut child = Command::new(shell)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
             .unwrap()
-            .stdout
+            .write_all(format!("printf %s {escaped}\n").as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap().stdout
     }
 
     proptest! {
