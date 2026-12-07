@@ -1328,46 +1328,46 @@ fn node_any(node: &Shared<Node>, stop: &impl Fn(&Expr) -> Option<bool>) -> bool 
     if let Some(found) = stop(&node.expr) {
         return found;
     }
-    let any = |node: &Shared<Node>| node_any(node, stop);
-    let all = |program: &[Shared<Node>]| program.iter().any(any);
+    let any_node = |node: &Shared<Node>| node_any(node, stop);
+    let any_in = |program: &[Shared<Node>]| program.iter().any(any_node);
     match &node.expr {
-        Expr::Yield(value) | Expr::Break(value) => value.as_ref().is_some_and(any),
-        Expr::Def(_, _, body) | Expr::Fn(_, body) => all(body),
+        Expr::Yield(value) | Expr::Break(value) => value.as_ref().is_some_and(any_node),
+        Expr::Def(_, _, body) | Expr::Fn(_, body) => any_in(body),
         Expr::As(_, value)
         | Expr::Let(_, value)
         | Expr::Var(_, value)
         | Expr::Assign(_, value)
-        | Expr::Paren(value) => any(value),
-        Expr::IndexAssign(_, index, value) => any(index) || any(value),
-        Expr::PathAssign(_, keys, value) => all(keys) || any(value),
-        Expr::Block(body) | Expr::Loop(body) => all(body),
+        | Expr::Paren(value) => any_node(value),
+        Expr::IndexAssign(_, index, value) => any_node(index) || any_node(value),
+        Expr::PathAssign(_, keys, value) => any_in(keys) || any_node(value),
+        Expr::Block(body) | Expr::Loop(body) => any_in(body),
         // Inline modules only declare names in their enclosing scope; their initializer code is
         // not part of the enclosing function body. A nested module checks its own boundary when
         // it is compiled.
         Expr::Module(_, _) => false,
-        Expr::Call(_, args) | Expr::Array(args) | Expr::Dict(args) | Expr::SelectorCall(_, args) => all(args),
-        Expr::CallDynamic(callee, args) => any(callee) || all(args),
-        Expr::And(operands) | Expr::Or(operands) => all(operands),
-        Expr::BinaryOp(_, lhs, rhs) => any(lhs) || any(rhs),
-        Expr::UnaryOp(_, operand) => any(operand),
-        Expr::Index(target, index) => any(target) || any(index),
-        Expr::Slice(target, start, end) => any(target) || any(start) || end.as_ref().is_some_and(any),
+        Expr::Call(_, args) | Expr::Array(args) | Expr::Dict(args) | Expr::SelectorCall(_, args) => any_in(args),
+        Expr::CallDynamic(callee, args) => any_node(callee) || any_in(args),
+        Expr::And(operands) | Expr::Or(operands) => any_in(operands),
+        Expr::BinaryOp(_, lhs, rhs) => any_node(lhs) || any_node(rhs),
+        Expr::UnaryOp(_, operand) => any_node(operand),
+        Expr::Index(target, index) => any_node(target) || any_node(index),
+        Expr::Slice(target, start, end) => any_node(target) || any_node(start) || end.as_ref().is_some_and(any_node),
         Expr::InterpolatedString(segments) => segments
             .iter()
-            .any(|segment| matches!(segment, StringSegment::Expr(expr) if any(expr))),
-        Expr::While(condition, body) | Expr::Until(condition, body) => any(condition) || all(body),
-        Expr::Foreach(_, iterable, body) => any(iterable) || all(body),
+            .any(|segment| matches!(segment, StringSegment::Expr(expr) if any_node(expr))),
+        Expr::While(condition, body) | Expr::Until(condition, body) => any_node(condition) || any_in(body),
+        Expr::Foreach(_, iterable, body) => any_node(iterable) || any_in(body),
         Expr::If(branches) | Expr::Unless(branches) => branches
             .iter()
-            .any(|(condition, body)| condition.as_ref().is_some_and(any) || any(body)),
+            .any(|(condition, body)| condition.as_ref().is_some_and(any_node) || any_node(body)),
         Expr::Match(subject, arms) => {
-            any(subject)
+            any_node(subject)
                 || arms
                     .iter()
-                    .any(|arm| arm.guard.as_ref().is_some_and(any) || any(&arm.body))
+                    .any(|arm| arm.guard.as_ref().is_some_and(any_node) || any_node(&arm.body))
         }
-        Expr::QualifiedAccess(_, AccessTarget::Call(_, args)) => all(args),
-        Expr::Try(body, _, catch) => any(body) || any(catch),
+        Expr::QualifiedAccess(_, AccessTarget::Call(_, args)) => any_in(args),
+        Expr::Try(body, _, catch) => any_node(body) || any_node(catch),
         Expr::Literal(_)
         | Expr::Selector(_)
         | Expr::Include(_)
