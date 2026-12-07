@@ -1156,7 +1156,7 @@ def group_by(arr, f):
     else:
       do
         var i = 0
-        | while (i != len(arr)):
+        | while (i < len(arr)):
             let v = get(arr, i)
             | i += 1
             | let key = to_string(f(v))
