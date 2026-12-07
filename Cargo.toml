@@ -82,6 +82,7 @@ libc = "0.2"
 libfuzzer-sys = "0.4"
 memchr = "2"
 nix = {version = "0.32", default-features = false, features = ["fs"]}
+ipnet = "2.12"
 md5 = "0.8.0"
 miette = "7.6.0"
 mimalloc = "0.1.48"

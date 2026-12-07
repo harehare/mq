@@ -100,6 +100,7 @@ tiktoken = ["dep:tiktoken-rs"]
 [dev-dependencies]
 mq-syntax = {workspace = true, features = ["cst"]}
 divan = {workspace = true}
+ipnet = {workspace = true}
 mimalloc = {workspace = true, features = ["v3"]}
 proptest = {workspace = true}
 rstest = {workspace = true}

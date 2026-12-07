@@ -100,4 +100,34 @@ mod tests {
     fn url_allowlist_matches_authority_and_path(#[case] url: &str, #[case] allowed: &str, #[case] expected: bool) {
         assert_eq!(matches(url, allowed), expected);
     }
+
+    // Alternate host notations are normalized by the URL parser, so an allowlist entry
+    // for the canonical form must match, and a look-alike must not.
+    #[rstest]
+    #[case("https://good.invalid@evil.invalid/", "good.invalid", false)] // userinfo
+    #[case("https://good.invalid:pw@evil.invalid/", "evil.invalid", false)]
+    #[case("https://@evil.invalid/", "evil.invalid", true)] // empty userinfo
+    #[case("https://2130706433/", "127.0.0.1", true)] // decimal
+    #[case("https://0x7f000001/", "127.0.0.1", true)] // hex
+    #[case("https://0177.0.0.1/", "127.0.0.1", true)] // octal
+    #[case("https://127.1/", "127.0.0.1", true)] // short form
+    #[case("https://2130706433/", "2130706433", true)]
+    #[case("https://2852039166/", "169.254.169.254", true)]
+    #[case("https://[::ffff:127.0.0.1]/", "127.0.0.1", false)]
+    #[case("https://[::1]/", "[::1]", true)]
+    #[case("https://[0:0:0:0:0:0:0:1]/", "[::1]", true)]
+    #[case("https://bücher.invalid/", "xn--bcher-kva.invalid", true)] // IDN
+    #[case("https://xn--bcher-kva.invalid/", "bücher.invalid", true)]
+    #[case("https://ex\u{FF41}mple.invalid/", "example.invalid", true)] // fullwidth letter folds to ASCII
+    #[case("https://example.invalid./", "example.invalid", false)] // trailing dot
+    #[case("https://example.invalid:443/", "example.invalid", true)]
+    #[case("https://example.invalid:0443/", "example.invalid:443", true)]
+    #[case("https://example.invalid:65536/", "example.invalid", false)]
+    #[case("https://example.invalid:/", "example.invalid", true)] // empty port
+    #[case("https://example.invalid:80/", "example.invalid:443", false)]
+    #[case("http://example.invalid:80/", "example.invalid:80", true)]
+    #[case("https://example.invalid:abc/", "example.invalid", false)]
+    fn url_allowlist_host_and_port_notations(#[case] url: &str, #[case] allowed: &str, #[case] expected: bool) {
+        assert_eq!(matches(url, allowed), expected);
+    }
 }
