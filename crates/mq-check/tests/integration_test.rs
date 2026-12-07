@@ -1141,6 +1141,19 @@ fn test_if_else_same_type_arithmetic_ok(#[case] code: &str, #[case] description:
     assert!(result.is_empty(), "{}: {:?}", description, result);
 }
 
+#[rstest]
+#[case::env_option(r#"system("git", ["status"], {env: {"GIT_DIR": "x"}, cwd: "/tmp"})"#)]
+#[case::scalar_options(r#"system("git", ["status"], {cwd: "/tmp", timeout: 5, check: true})"#)]
+fn test_system_options_type_check(#[case] code: &str) {
+    let hir = {
+        let mut hir = Hir::default();
+        hir.add_code(None, code);
+        hir
+    };
+    let errors = TypeChecker::new().check(&hir);
+    assert!(errors.is_empty(), "{code}: {errors:?}");
+}
+
 // Type Inference Verification
 
 #[test]

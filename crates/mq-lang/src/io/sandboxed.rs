@@ -833,6 +833,30 @@ mod tests {
         assert_eq!(out.stdout, "given");
     }
 
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest]
+    #[case::env_denied(EnvAccess::Denied, "")]
+    #[case::env_allowed(EnvAccess::Allowed, "s3cret")]
+    fn test_execute_allowlisted_command_with_cwd_keeps_env_filtered(#[case] access: EnvAccess, #[case] expected: &str) {
+        unsafe { std::env::set_var("MQ_SANDBOX_CWD_SECRET", "s3cret") };
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let io = SandboxedIo::new(NativeIo::default())
+            .allow_run(Some(vec!["sh".to_string()]))
+            .allow_env(access);
+        let options = ExecOptions {
+            cwd: Some(dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf %s \"$MQ_SANDBOX_CWD_SECRET\"".to_string()],
+                &options,
+            )
+            .unwrap();
+        assert_eq!(out.stdout, expected);
+    }
+
     #[test]
     fn test_is_run_allowed_true_for_restricted_allowlist() {
         let io = SandboxedIo::new(MemIo::default()).allow_run(Some(vec!["echo".to_string()]));

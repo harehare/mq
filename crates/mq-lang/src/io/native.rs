@@ -712,6 +712,26 @@ mod tests {
     }
 
     #[cfg(all(feature = "process-io", unix))]
+    #[rstest::rstest]
+    #[case::inherits_by_default(false, &[], "inherited|")]
+    #[case::clear_env_drops_parent(true, &[], "|")]
+    #[case::env_adds_to_inherited(false, &[("MQ_NATIVE_EXTRA", "extra")], "inherited|extra")]
+    #[case::env_with_clear(true, &[("MQ_NATIVE_EXTRA", "extra")], "|extra")]
+    fn test_execute_env_options(#[case] clear_env: bool, #[case] env: &[(&str, &str)], #[case] expected: &str) {
+        unsafe { std::env::set_var("MQ_NATIVE_PARENT", "inherited") };
+        let options = ExecOptions {
+            clear_env,
+            env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Default::default()
+        };
+        let script = "printf '%s|%s' \"$MQ_NATIVE_PARENT\" \"$MQ_NATIVE_EXTRA\"";
+        let out = NativeIo::default()
+            .execute("/bin/sh", &["-c".to_string(), script.to_string()], &options)
+            .unwrap();
+        assert_eq!(out.stdout, expected);
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
     #[test]
     fn test_execute_closes_stdin_without_input() {
         let out = sh(&NativeIo::default(), "cat", &ExecOptions::default()).unwrap();
