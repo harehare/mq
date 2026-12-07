@@ -342,6 +342,10 @@ impl Io for NativeIo {
         if let Some(cwd) = &options.cwd {
             cmd.current_dir(cwd);
         }
+        if options.clear_env {
+            cmd.env_clear();
+        }
+        cmd.envs(options.env.iter().map(|(k, v)| (k, v)));
         let mut child = cmd.spawn().map_err(failed)?;
 
         // Drain the pipes on their own threads so a full pipe cannot block the child.

@@ -87,6 +87,10 @@ pub struct ExecOptions {
     pub stdin: Option<String>,
     /// Kills the child and fails once this much time has passed.
     pub timeout: Option<std::time::Duration>,
+    /// Variables set in the child's environment, overriding inherited ones.
+    pub env: Vec<(String, String)>,
+    /// Starts the child from an empty environment instead of inheriting the parent's.
+    pub clear_env: bool,
 }
 
 /// Captured result of [`Io::execute`].

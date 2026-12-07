@@ -124,6 +124,21 @@ impl<Inner: Io> SandboxedIo<Inner> {
         !self.allow_env.is_denied()
     }
 
+    /// Environment handed to a child process: the base set, plus what `allow_env` grants,
+    /// plus the caller's explicit `extra` entries, which take precedence.
+    fn child_env(&self, extra: &[(String, String)]) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = self
+            .inner
+            .env_vars()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(name, _)| is_child_env_base(name) || self.allow_env.permits(name))
+            .collect();
+        env.retain(|(name, _)| !extra.iter().any(|(k, _)| k == name));
+        env.extend(extra.iter().cloned());
+        env
+    }
+
     /// Checks that writing to `path` is permitted, without performing the write. For callers
     /// that write through their own channel (e.g. the CLI's `-o`/`--output`).
     pub fn check_write(&self, path: &Path) -> Result<(), IoError> {
@@ -210,6 +225,33 @@ impl<Inner: Io> SandboxedIo<Inner> {
             .find(|candidate| self.inner.is_executable(candidate))
             .ok_or_else(|| denied_unresolved(command))
     }
+}
+
+/// Variables a child process always receives, so that commands can be found and behave
+/// normally without being handed the parent's secrets. Compared case-insensitively.
+const CHILD_ENV_BASE: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LANGUAGE",
+    "TERM",
+    "TMPDIR",
+    "TZ",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+];
+
+fn is_child_env_base(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("LC_") || CHILD_ENV_BASE.contains(&upper.as_str())
 }
 
 fn denied_unresolved(command: &str) -> IoError {
@@ -458,11 +500,16 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         if !self.allow_run.permits(command) {
             return Err(denied_command(command));
         }
+        let options = ExecOptions {
+            env: self.child_env(&options.env),
+            clear_env: true,
+            ..options.clone()
+        };
         if matches!(self.allow_run, RunAccess::AllowedCommands(_)) && options.cwd.is_some() {
             let resolved = self.resolve_command(command)?;
-            return self.inner.execute(&resolved.to_string_lossy(), args, options);
+            return self.inner.execute(&resolved.to_string_lossy(), args, &options);
         }
-        self.inner.execute(command, args, options)
+        self.inner.execute(command, args, &options)
     }
 }
 
@@ -720,6 +767,70 @@ mod tests {
                 .is_ok(),
             expected_ok
         );
+    }
+
+    #[rstest]
+    #[case::env_denied(EnvAccess::Denied, &["PATH", "LC_ALL"])]
+    #[case::env_allowlist(EnvAccess::AllowedNames(vec!["AWS_REGION".to_string()]), &["PATH", "LC_ALL", "AWS_REGION"])]
+    #[case::env_allowed(EnvAccess::Allowed, &["PATH", "LC_ALL", "AWS_REGION", "GITHUB_TOKEN"])]
+    fn test_child_env_filters_inherited_variables(#[case] access: EnvAccess, #[case] expected: &[&str]) {
+        let io = SandboxedIo::new(
+            MemIo::default()
+                .with_env("PATH", "/bin")
+                .with_env("LC_ALL", "C")
+                .with_env("AWS_REGION", "us-east-1")
+                .with_env("GITHUB_TOKEN", "secret"),
+        )
+        .allow_env(access);
+        let mut names: Vec<String> = io.child_env(&[]).into_iter().map(|(k, _)| k).collect();
+        names.sort();
+        let mut expected: Vec<&str> = expected.to_vec();
+        expected.sort();
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn test_child_env_explicit_entries_override() {
+        let io = SandboxedIo::new(MemIo::default().with_env("PATH", "/bin"));
+        let env = io.child_env(&[("PATH".to_string(), "/custom".to_string())]);
+        assert_eq!(env, vec![("PATH".to_string(), "/custom".to_string())]);
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest]
+    #[case::env_denied(EnvAccess::Denied, "")]
+    #[case::other_name_allowed(EnvAccess::AllowedNames(vec!["MQ_SANDBOX_OTHER".to_string()]), "")]
+    #[case::name_allowed(EnvAccess::AllowedNames(vec!["MQ_SANDBOX_SECRET".to_string()]), "s3cret")]
+    #[case::all_allowed(EnvAccess::Allowed, "s3cret")]
+    fn test_execute_child_cannot_read_secret_unless_env_allowed(#[case] access: EnvAccess, #[case] expected: &str) {
+        unsafe { std::env::set_var("MQ_SANDBOX_SECRET", "s3cret") };
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(true).allow_env(access);
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf %s \"$MQ_SANDBOX_SECRET\"".to_string()],
+                &ExecOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.stdout, expected);
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_passes_explicit_env_without_allow_env() {
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(true);
+        let options = ExecOptions {
+            env: vec![("MQ_SANDBOX_EXPLICIT".to_string(), "given".to_string())],
+            ..Default::default()
+        };
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf %s \"$MQ_SANDBOX_EXPLICIT\"".to_string()],
+                &options,
+            )
+            .unwrap();
+        assert_eq!(out.stdout, "given");
     }
 
     #[test]

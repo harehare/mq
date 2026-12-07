@@ -1568,7 +1568,7 @@ fn register_io(ctx: &mut InferenceContext) {
 /// Utility functions: coalesce, convert
 fn register_utility(ctx: &mut InferenceContext) {
     // system: (command) -> string, (command, [string]) -> string. With an options dict
-    // (`cwd`, `stdin`, `timeout`, `check`) the result is a string, or the `{status, stdout, stderr}`
+    // (`cwd`, `stdin`, `timeout`, `env`, `check`) the result is a string, or the `{status, stdout, stderr}`
     // record when `check` is false.
     register_unary(ctx, "system", Type::String, Type::String);
     register_binary(ctx, "system", Type::String, Type::array(Type::String), Type::String);
@@ -1577,7 +1577,15 @@ fn register_utility(ctx: &mut InferenceContext) {
         "system",
         Type::String,
         Type::array(Type::String),
-        Type::dict(Type::String, Type::union(vec![Type::String, Type::Number, Type::Bool])),
+        Type::dict(
+            Type::String,
+            Type::union(vec![
+                Type::String,
+                Type::Number,
+                Type::Bool,
+                Type::dict(Type::String, Type::String),
+            ]),
+        ),
         Type::union(vec![
             Type::String,
             closed_record(&[
