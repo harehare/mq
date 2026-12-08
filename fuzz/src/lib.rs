@@ -1,15 +1,18 @@
 //! Shared input generation for the fuzz targets: `interpreter` feeds generated scripts
 //! through [`mq_lang::DefaultEngine`], `mqc` loads corrupted `.mqc` files, and `markdown` and
 //! `markdown_scaling` read and render generated Markdown and MDX. `grammar` and `markdown_roundtrip`
-//! build well-formed programs and documents from a grammar instead.
+//! build well-formed programs and documents from a grammar instead, and `formatter` formats those
+//! programs. `html_to_markdown` converts generated HTML.
 
 use arbitrary::Arbitrary;
 use itertools::Itertools;
 
 mod grammar;
+mod html;
 mod markdown_tree;
 
-pub use grammar::{Program, run_program};
+pub use grammar::{FormatInput, Program, check_format, run_program};
+pub use html::{HtmlInput, convert_html};
 pub use markdown_tree::{Document, check_round_trip};
 
 #[derive(Debug, Clone, Arbitrary)]

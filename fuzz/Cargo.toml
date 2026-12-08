@@ -12,8 +12,9 @@ cargo-fuzz = true
 arbitrary = { workspace = true }
 itertools = { workspace = true }
 libfuzzer-sys = { workspace = true }
+mq-formatter = { workspace = true }
 mq-lang = { workspace = true, features = ["mqc"] }
-mq-markdown = { workspace = true, features = ["json", "obsidian"] }
+mq-markdown = { workspace = true, features = ["html-to-markdown", "json", "obsidian"] }
 sha2 = { workspace = true }
 
 [lib]
@@ -73,4 +74,18 @@ bench = false
 doc = false
 name = "markdown_roundtrip"
 path = "fuzz_targets/markdown_roundtrip.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "formatter"
+path = "fuzz_targets/formatter.rs"
+test = false
+
+[[bin]]
+bench = false
+doc = false
+name = "html_to_markdown"
+path = "fuzz_targets/html_to_markdown.rs"
 test = false

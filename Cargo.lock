@@ -2426,6 +2426,7 @@ dependencies = [
  "arbitrary",
  "itertools 0.15.0",
  "libfuzzer-sys",
+ "mq-formatter",
  "mq-lang",
  "mq-markdown",
  "sha2",
