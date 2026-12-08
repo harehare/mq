@@ -22,6 +22,8 @@ Install development dependencies:
 cargo install just wasm-pack cargo-hack cargo-nextest
 ```
 
+Tests that run longer than 180 seconds are terminated (see `.config/nextest.toml`). CI uses the `ci` profile (`NEXTEST_PROFILE=ci`), which also retries failed tests.
+
 Or if you prefer using asdf:
 
 ```sh

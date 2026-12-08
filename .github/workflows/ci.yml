@@ -94,7 +94,7 @@ jobs:
       - name: Run tests
         run: just test-workspace
         env:
-          NEXTEST_RETRIES: 3
+          NEXTEST_PROFILE: ci
 
   test-all-features:
     runs-on: ubuntu-latest
@@ -118,12 +118,12 @@ jobs:
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: just test-all-features
         env:
-          NEXTEST_RETRIES: 3
+          NEXTEST_PROFILE: ci
       - name: Run tests with code coverage
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo llvm-cov nextest --all-features --workspace --lcov --output-path lcov.info
         env:
-          NEXTEST_RETRIES: 3
+          NEXTEST_PROFILE: ci
       - name: Upload coverage to Codecov
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: codecov/codecov-action@v7.1.1
@@ -154,7 +154,7 @@ jobs:
       - name: Run feature-gated tests
         run: just test-lang-cached test-default check-no-default-features
         env:
-          NEXTEST_RETRIES: 3
+          NEXTEST_PROFILE: ci
 
   check-features:
     runs-on: ubuntu-latest
