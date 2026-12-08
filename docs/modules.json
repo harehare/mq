@@ -270,6 +270,12 @@
       "description": "[Cedar](https://www.cedarpolicy.com) policy language parser"
     },
     {
+      "name": "edn",
+      "repo": "github.com/harehare/edn.mq",
+      "category": "format-parsers",
+      "description": "[EDN](https://github.com/edn-format/edn) (Extensible Data Notation) reader and writer"
+    },
+    {
       "name": "mermaid",
       "repo": "github.com/harehare/mermaid.mq",
       "category": "diagram-graph",
@@ -358,6 +364,12 @@
       "repo": "github.com/harehare/kana.mq",
       "category": "terminal-text",
       "description": "Fullwidth/halfwidth conversion, in both directions and limited to selected character classes"
+    },
+    {
+      "name": "fmt",
+      "repo": "github.com/harehare/fmt.mq",
+      "category": "terminal-text",
+      "description": "Python-style format specs and string templates (`{:>8.2f}`, `{name}`)"
     },
     {
       "name": "qrcode",
