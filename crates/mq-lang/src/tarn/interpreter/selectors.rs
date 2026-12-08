@@ -68,7 +68,7 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
         },
         RuntimeValue::Array(values) => {
             if let Selector::List(Some(idx), None) = selector {
-                return values.get(*idx).cloned().unwrap_or(RuntimeValue::None);
+                return values.get(*idx as usize).cloned().unwrap_or(RuntimeValue::None);
             }
             // The previous `flat_map` implementation created a one-element `Vec` for every
             // non-array result. Large input arrays therefore performed one allocation per

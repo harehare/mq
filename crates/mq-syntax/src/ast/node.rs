@@ -70,6 +70,11 @@ pub type Branches = ThinVec<Cond>;
 /// The arms of a `match` expression.
 pub type MatchArms = ThinVec<MatchArm>;
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Expr>() <= 40);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Node>() <= 48);
+
 /// An AST node: an expression plus the id of the token it was parsed from.
 #[derive(PartialEq, PartialOrd, Debug, Clone)]
 #[cfg_attr(feature = "ast-json", derive(Serialize, Deserialize))]
@@ -1340,20 +1345,5 @@ mod tests {
     #[test]
     fn test_expr_display_other_is_empty() {
         assert_eq!(format!("{}", Expr::Continue), "");
-    }
-
-    #[test]
-    fn test_node_size_stays_small() {
-        // Every node is its own allocation, so one large variant enlarges all of them.
-        assert!(
-            std::mem::size_of::<Expr>() <= 40,
-            "Expr is {} bytes",
-            std::mem::size_of::<Expr>()
-        );
-        assert!(
-            std::mem::size_of::<Node>() <= 48,
-            "Node is {} bytes",
-            std::mem::size_of::<Node>()
-        );
     }
 }

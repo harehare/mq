@@ -3002,7 +3002,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             None => Selector::List(None, None),
             Some(node) => {
                 if let Expr::Literal(Literal::Number(num)) = &node.expr {
-                    Selector::List(Some(num.value() as usize), None)
+                    Selector::List(Some(num.value() as u32), None)
                 } else {
                     // Dynamic index expression: emit a SelectorCall so the index is evaluated at runtime
                     let token_id = self.alloc_token(token);
@@ -3083,10 +3083,10 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             }));
         }
 
-        let static_index = |opt: Option<Shared<Node>>| -> Option<usize> {
+        let static_index = |opt: Option<Shared<Node>>| -> Option<u32> {
             opt.and_then(|n| {
                 if let Expr::Literal(Literal::Number(num)) = &n.expr {
-                    Some(num.value() as usize)
+                    Some(num.value() as u32)
                 } else {
                     None
                 }

@@ -19,6 +19,9 @@ pub(crate) type WeakCell = std::rc::Weak<SharedCell<StackValue>>;
 #[cfg(feature = "sync")]
 pub(crate) type WeakCell = std::sync::Weak<SharedCell<StackValue>>;
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<StackValue>() <= 16);
+
 #[derive(Clone)]
 /// A value held on the VM operand stack.
 pub(crate) enum StackValue {
@@ -1032,17 +1035,5 @@ mod tests {
                 panic!("test locals only contain runtime values")
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod stack_value_size_tests {
-    #[test]
-    fn stack_value_is_no_larger_than_runtime_value_plus_tag() {
-        assert!(
-            std::mem::size_of::<super::StackValue>() <= 16,
-            "StackValue grew to {} bytes; box rare variants instead of widening it",
-            std::mem::size_of::<super::StackValue>()
-        );
     }
 }
