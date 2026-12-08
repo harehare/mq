@@ -1151,6 +1151,9 @@ fn test_if_else_same_type_arithmetic_ok(#[case] code: &str, #[case] description:
     r#"let opts = del({cwd: to_string("/tmp"), stdin: to_string("discard")}, "stdin") | system("git", ["status"], opts)"#
 )]
 #[case::explicit_none(r#"system("git", ["status"], {check: none})"#)]
+#[case::computed_string_env(
+    r#"let e = del({COUNT: to_string(1), UNUSED: to_string(2)}, "UNUSED") | let opts = del({env: e, unused: e}, "unused") | system("git", ["status"], opts)"#
+)]
 fn test_system_options_type_check(#[case] code: &str) {
     let hir = {
         let mut hir = Hir::default();
@@ -1167,6 +1170,12 @@ fn test_system_options_type_check(#[case] code: &str) {
 #[case::number_stdin(r#"system("git", ["status"], {stdin: 1})"#)]
 #[case::string_timeout(r#"system("git", ["status"], {timeout: "5"})"#)]
 #[case::unknown_option(r#"system("git", ["status"], {shell: true})"#)]
+#[case::computed_mixed_argv(
+    r#"let opts = del({cwd: to_string("/tmp"), stdin: to_string("discard")}, "stdin") | system("git", ["status", 123], opts)"#
+)]
+#[case::computed_number_env(
+    r#"let e = del({COUNT: to_number("1"), UNUSED: to_number("2")}, "UNUSED") | let opts = del({env: e, unused: e}, "unused") | system("git", ["status"], opts)"#
+)]
 fn test_system_options_type_check_rejects_invalid(#[case] code: &str) {
     let hir = {
         let mut hir = Hir::default();

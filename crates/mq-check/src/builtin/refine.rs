@@ -114,7 +114,7 @@ pub(crate) fn refine_signature(name: &str, args: &[Type]) -> Option<Type> {
             answer(args, Type::array(Type::union(vec![(**left).clone(), right.clone()])))
         }
         // A computed options dict has no known keys, so only its values are checked.
-        ("system", [command, argv, Type::Dict(..)]) => system_with_dict_options(command, argv),
+        ("system", [_, _, Type::Dict(..)]) => system_with_dict_options(),
         _ => None,
     }
 }
@@ -180,7 +180,7 @@ fn flatten_leaf(ty: &Type) -> Type {
 }
 
 /// `system(command, argv, options)` for an options dict whose keys are unknown.
-fn system_with_dict_options(command: &Type, argv: &Type) -> Option<Type> {
+fn system_with_dict_options() -> Option<Type> {
     let value = Type::union(vec![
         Type::String,
         Type::Number,
@@ -197,7 +197,7 @@ fn system_with_dict_options(command: &Type, argv: &Type) -> Option<Type> {
         Type::RowEmpty,
     );
     answer(
-        &[command.clone(), argv.clone(), Type::dict(Type::String, value)],
+        &[Type::String, Type::array(Type::String), Type::dict(Type::String, value)],
         Type::union(vec![Type::String, result]),
     )
 }

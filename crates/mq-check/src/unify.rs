@@ -238,12 +238,13 @@ pub fn unify(
 
         // Union types: a union can unify with a non-union type if any of its members can.
         (Type::Union(types), other) | (other, Type::Union(types)) => {
-            // A record and a dict are compared by their contents, so the member is tried with
+            // A record or a dict is compared by its contents, so the member is tried with
             // the errors it would report discarded.
             let mut matches_any = false;
             let mut container_members = Vec::new();
             for t in types {
                 match (t, other) {
+                    (Type::Dict(..), Type::Dict(..)) => container_members.push(t),
                     (t1, t2) if std::mem::discriminant(t1) == std::mem::discriminant(t2) => matches_any = true,
                     (Type::Var(_), _) | (_, Type::Var(_)) => matches_any = true,
                     (Type::Record(..), Type::Dict(..)) | (Type::Dict(..), Type::Record(..)) => {
