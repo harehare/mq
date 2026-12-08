@@ -7,6 +7,9 @@ extend-exclude = ["crates/mq-markdown/src/parser/inline/entities.rs"]
 ba = "ba"
 # HashiCorp is a proper noun
 Hashi = "Hashi"
+# EDN (Extensible Data Notation) is a data format name
+edn = "edn"
+EDN = "EDN"
 # CLI help abbreviation syntax: b[reakpoint], l[ist]
 ist = "ist"
 # Intentional misspelling in the fuzzy-match-headings cookbook recipe
