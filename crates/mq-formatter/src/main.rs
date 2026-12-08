@@ -4,7 +4,7 @@ use clap::Parser;
 use glob::glob;
 use miette::IntoDiagnostic;
 use miette::miette;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::{fs, path::PathBuf};
 
 #[derive(Parser, Debug)]
@@ -15,6 +15,8 @@ use std::{fs, path::PathBuf};
 #[command(after_help = "# Examples:\n\n\
     ## To format all mq files in the current directory:\n\
     mq-fmt\n\n\
+    ## To format stdin to stdout:\n\
+    cat file.mq | mq-fmt\n\n\
     ## To check if files are formatted without modifying them:\n\
     mq-fmt --check file.mq\n\n\
     ## To format with custom indent width:\n\
@@ -46,8 +48,8 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     sort_fields: bool,
 
-    /// Path to the mq file(s) to format. Pass `-` to read from stdin and write
-    /// the formatted result to stdout instead of modifying files on disk.
+    /// Path to the mq file(s) to format. Pass `-`, or pipe stdin with no files, to read
+    /// from stdin and write the formatted result to stdout instead of modifying files.
     files: Option<Vec<PathBuf>>,
 }
 
@@ -62,10 +64,12 @@ fn main() -> miette::Result<()> {
         max_width: cli.max_width,
     }));
 
-    if let Some(files) = &cli.files
-        && files.len() == 1
-        && files[0].as_os_str() == "-"
-    {
+    let use_stdin = match &cli.files {
+        Some(files) => files.len() == 1 && files[0].as_os_str() == "-",
+        None => !std::io::stdin().is_terminal(),
+    };
+
+    if use_stdin {
         let mut content = String::new();
         std::io::stdin().read_to_string(&mut content).into_diagnostic()?;
 
