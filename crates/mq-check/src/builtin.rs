@@ -1570,6 +1570,7 @@ fn register_utility(ctx: &mut InferenceContext) {
     // system: (command) -> string, (command, [string]) -> string. With an options dict
     // (`cwd`, `stdin`, `timeout`, `env`, `check`) the result is a string, or the `{status, stdout, stderr}`
     // record when `check` is false.
+    let optional = |t: Type| Type::union(vec![t, Type::None]);
     register_unary(ctx, "system", Type::String, Type::String);
     register_binary(ctx, "system", Type::String, Type::array(Type::String), Type::String);
     register_ternary(
@@ -1577,15 +1578,13 @@ fn register_utility(ctx: &mut InferenceContext) {
         "system",
         Type::String,
         Type::array(Type::String),
-        Type::dict(
-            Type::String,
-            Type::union(vec![
-                Type::String,
-                Type::Number,
-                Type::Bool,
-                Type::dict(Type::String, Type::String),
-            ]),
-        ),
+        record_of(&[
+            ("cwd", optional(Type::String)),
+            ("stdin", optional(Type::String)),
+            ("timeout", optional(Type::Number)),
+            ("env", optional(Type::dict(Type::String, Type::String))),
+            ("check", optional(Type::Bool)),
+        ]),
         Type::union(vec![
             Type::String,
             closed_record(&[
