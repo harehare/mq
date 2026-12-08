@@ -992,6 +992,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             token_id,
             expr: Expr::Self_,
         });
+        let has_attr = matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::Selector(s)) if s.len() > 1);
         let node = self.parse_attribute_access(self_node)?;
 
         match self.tokens.peek().map(|t| &t.kind) {
@@ -999,6 +1000,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                 let result = self.parse_bracket_access(node, token)?;
                 self.parse_postfix_ops(result, token)
             }
+            _ if has_attr => self.parse_postfix_ops(node, token),
             _ => Ok(node),
         }
     }
