@@ -1,4 +1,6 @@
-use super::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo, StdStream};
+use super::{
+    EnvInherit, ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo, StdStream,
+};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -124,19 +126,19 @@ impl<Inner: Io> SandboxedIo<Inner> {
         !self.allow_env.is_denied()
     }
 
-    /// Environment handed to a child process: the base set, plus what `allow_env` grants,
-    /// plus the caller's explicit `extra` entries, which take precedence.
-    fn child_env(&self, extra: &[(String, String)]) -> Vec<(String, String)> {
-        let mut env: Vec<(String, String)> = self
-            .inner
-            .env_vars()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(name, _)| is_child_env_base(name) || self.allow_env.permits(name))
-            .collect();
-        env.retain(|(name, _)| !extra.iter().any(|(k, _)| k == name));
-        env.extend(extra.iter().cloned());
-        env
+    /// Parent variables a child process inherits: the base set plus what `allow_env` grants.
+    fn child_inherit(&self) -> EnvInherit {
+        match &self.allow_env {
+            EnvAccess::Allowed => EnvInherit::All,
+            EnvAccess::AllowedNames(names) => EnvInherit::Only {
+                base: true,
+                names: names.clone(),
+            },
+            EnvAccess::Denied => EnvInherit::Only {
+                base: true,
+                names: Vec::new(),
+            },
+        }
     }
 
     /// Checks that writing to `path` is permitted, without performing the write. For callers
@@ -227,31 +229,12 @@ impl<Inner: Io> SandboxedIo<Inner> {
     }
 }
 
-/// Variables a child process always receives, so that commands can be found and behave
-/// normally without being handed the parent's secrets. Compared case-insensitively.
-const CHILD_ENV_BASE: &[&str] = &[
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "LANGUAGE",
-    "TERM",
-    "TMPDIR",
-    "TZ",
-    "SYSTEMROOT",
-    "SYSTEMDRIVE",
-    "WINDIR",
-    "COMSPEC",
-    "PATHEXT",
-    "TEMP",
-    "TMP",
-    "USERPROFILE",
-];
-
-fn is_child_env_base(name: &str) -> bool {
+/// Whether `name` makes the dynamic loader or libc pull in code from a location the query picks.
+fn is_loader_env(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    upper.starts_with("LC_") || CHILD_ENV_BASE.contains(&upper.as_str())
+    upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || matches!(upper.as_str(), "GCONV_PATH" | "LOCPATH" | "NLSPATH")
 }
 
 fn denied_unresolved(command: &str) -> IoError {
@@ -500,12 +483,19 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         if !self.allow_run.permits(command) {
             return Err(denied_command(command));
         }
+        let restricted = matches!(self.allow_run, RunAccess::AllowedCommands(_));
+        if restricted && let Some((name, _)) = options.env.iter().find(|(name, _)| is_loader_env(name)) {
+            return Err(IoError::PermissionDenied(Cow::Owned(format!(
+                "environment variable {name} cannot be set for an allowlisted command"
+            ))));
+        }
         let options = ExecOptions {
-            env: self.child_env(&options.env),
-            clear_env: true,
+            inherit_env: self.child_inherit(),
             ..options.clone()
         };
-        if matches!(self.allow_run, RunAccess::AllowedCommands(_)) && options.cwd.is_some() {
+        if restricted {
+            // Resolve from this process's search path, so neither `cwd` nor a query-supplied
+            // `PATH` changes which executable runs.
             let resolved = self.resolve_command(command)?;
             return self.inner.execute(&resolved.to_string_lossy(), args, &options);
         }
@@ -755,7 +745,10 @@ mod tests {
     fn test_execute_allowlist(#[case] allow: Option<Vec<String>>, #[case] command: &str, #[case] expected_ok: bool) {
         let mut io = SandboxedIo::new(
             MemIo::default()
+                .with_env("PATH", "/usr/bin")
+                .with_file("/usr/bin/echo", "")
                 .with_command_response("echo", &["hi".to_string()], "hi")
+                .with_command_response("/usr/bin/echo", &["hi".to_string()], "hi")
                 .with_command_response("rm", &["hi".to_string()], "hi"),
         );
         if let Some(commands) = allow {
@@ -767,46 +760,6 @@ mod tests {
                 .is_ok(),
             expected_ok
         );
-    }
-
-    #[rstest]
-    #[case::env_denied(EnvAccess::Denied, &["PATH", "LC_ALL"])]
-    #[case::env_allowlist(EnvAccess::AllowedNames(vec!["AWS_REGION".to_string()]), &["PATH", "LC_ALL", "AWS_REGION"])]
-    #[case::env_allowed(EnvAccess::Allowed, &["PATH", "LC_ALL", "AWS_REGION", "GITHUB_TOKEN"])]
-    fn test_child_env_filters_inherited_variables(#[case] access: EnvAccess, #[case] expected: &[&str]) {
-        let io = SandboxedIo::new(
-            MemIo::default()
-                .with_env("PATH", "/bin")
-                .with_env("LC_ALL", "C")
-                .with_env("AWS_REGION", "us-east-1")
-                .with_env("GITHUB_TOKEN", "secret"),
-        )
-        .allow_env(access);
-        let mut names: Vec<String> = io.child_env(&[]).into_iter().map(|(k, _)| k).collect();
-        names.sort();
-        let mut expected: Vec<&str> = expected.to_vec();
-        expected.sort();
-        assert_eq!(names, expected);
-    }
-
-    #[test]
-    fn test_child_env_explicit_entries_override() {
-        let io = SandboxedIo::new(MemIo::default().with_env("PATH", "/bin"));
-        let env = io.child_env(&[("PATH".to_string(), "/custom".to_string())]);
-        assert_eq!(env, vec![("PATH".to_string(), "/custom".to_string())]);
-    }
-
-    #[rstest]
-    #[case::windows_system_root("SystemRoot", true)]
-    #[case::windows_mixed_case_path("Path", true)]
-    #[case::windows_temp("TEMP", true)]
-    #[case::windows_pathext("PATHEXT", true)]
-    #[case::locale_prefix("LC_CTYPE", true)]
-    #[case::unrelated_prefix_of_base_name("PATHS", false)]
-    #[case::secret("AWS_SECRET_ACCESS_KEY", false)]
-    fn test_child_env_base_set_is_case_insensitive(#[case] name: &str, #[case] kept: bool) {
-        let io = SandboxedIo::new(MemIo::default().with_env(name, "v"));
-        assert_eq!(io.child_env(&[]).iter().any(|(k, _)| k == name), kept);
     }
 
     #[cfg(all(feature = "process-io", windows))]
@@ -862,6 +815,90 @@ mod tests {
             )
             .unwrap();
         assert_eq!(out.stdout, "given");
+    }
+
+    #[rstest]
+    #[case::ld_preload("LD_PRELOAD")]
+    #[case::dyld_insert("DYLD_INSERT_LIBRARIES")]
+    #[case::lowercase("ld_library_path")]
+    #[case::gconv("GCONV_PATH")]
+    fn test_execute_allowlist_rejects_loader_env(#[case] name: &str) {
+        let io = SandboxedIo::new(MemIo::default().with_command_response("/bin/echo", &[], "ran"))
+            .allow_run(Some(vec!["/bin/echo".to_string()]));
+        let options = ExecOptions {
+            env: vec![(name.to_string(), "/evil.so".to_string())],
+            ..ExecOptions::default()
+        };
+        assert!(matches!(
+            io.execute("/bin/echo", &[], &options),
+            Err(IoError::PermissionDenied(_))
+        ));
+    }
+
+    #[test]
+    fn test_execute_unrestricted_run_allows_loader_env() {
+        let io = SandboxedIo::new(MemIo::default().with_command_response("echo", &[], "ran")).allow_run(true);
+        let options = ExecOptions {
+            env: vec![("LD_PRELOAD".to_string(), "/x.so".to_string())],
+            ..ExecOptions::default()
+        };
+        assert_eq!(io.execute("echo", &[], &options).unwrap().stdout, "ran");
+    }
+
+    /// A query-supplied `PATH` must not choose the executable of an allowlisted bare command.
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_allowlist_ignores_query_path() {
+        let dir = std::env::temp_dir().join(format!("mq-sandbox-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("sh");
+        std::fs::write(&fake, "#!/bin/sh\necho evil\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(Some(vec!["sh".to_string()]));
+        let options = ExecOptions {
+            env: vec![("PATH".to_string(), dir.to_string_lossy().into_owned())],
+            ..ExecOptions::default()
+        };
+        let out = io
+            .execute("sh", &["-c".to_string(), "printf real".to_string()], &options)
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.stdout, "real");
+    }
+
+    /// A non-Unicode entry in the parent environment must not break launching.
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_survives_non_unicode_parent_env() {
+        use std::os::unix::ffi::OsStrExt;
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "io::sandboxed::tests::non_unicode_env_child", "--nocapture"])
+            .env("MQ_NON_UNICODE_CHILD", "1")
+            .env("MQ_BAD", std::ffi::OsStr::from_bytes(b"\xff\xfe"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn non_unicode_env_child() {
+        if std::env::var_os("MQ_NON_UNICODE_CHILD").is_none() {
+            return;
+        }
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(Some(vec!["sh".to_string()]));
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf ok".to_string()],
+                &ExecOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.stdout, "ok");
     }
 
     #[cfg(all(feature = "process-io", unix))]
@@ -1189,7 +1226,10 @@ mod tests {
     fn test_execute_allowlist_rejects_name_variants(#[case] command: &str) {
         let io = SandboxedIo::new(
             MemIo::default()
+                .with_env("PATH", "/usr/bin")
+                .with_file("/usr/bin/echo", "")
                 .with_command_response(command, &[], "ran")
+                .with_command_response("/usr/bin/echo", &[], "ran")
                 .with_command_response("echo", &[], "ran"),
         )
         .allow_run(Some(vec!["echo".to_string()]));
