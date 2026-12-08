@@ -54,6 +54,9 @@ pub enum ResumeBuiltin {
     Send,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<RuntimeValue>() <= 16);
+
 /// A value in the mq runtime.
 ///
 /// This enum represents all possible value types that can exist during
@@ -1087,15 +1090,6 @@ mod tests {
     use proptest::prelude::*;
     use rstest::rstest;
     use serde::Deserialize;
-
-    #[test]
-    fn runtime_value_is_16_bytes() {
-        assert!(
-            std::mem::size_of::<RuntimeValue>() <= 16,
-            "RuntimeValue grew to {} bytes; box the new payload instead of widening it",
-            std::mem::size_of::<RuntimeValue>()
-        );
-    }
 
     #[rstest]
     #[case("1: x", "1")]

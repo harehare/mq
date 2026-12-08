@@ -6,6 +6,9 @@ use thiserror::Error;
 
 use crate::{Ident, Token, TokenKind};
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Selector>() <= 20);
+
 /// Error type returned when an unknown selector is encountered during parsing.
 #[derive(Error, Clone, Debug, PartialOrd, Eq, Ord, PartialEq)]
 #[error("Unknown selector `{0}`")]
@@ -21,7 +24,7 @@ fn parse_bracket_selector(s: &str) -> Option<Selector> {
     if !first.is_empty() && !first.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let first_idx: Option<usize> = if first.is_empty() {
+    let first_idx: Option<u32> = if first.is_empty() {
         None
     } else {
         Some(first.parse().ok()?)
@@ -40,7 +43,7 @@ fn parse_bracket_selector(s: &str) -> Option<Selector> {
     if !second.is_empty() && !second.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let second_idx: Option<usize> = if second.is_empty() {
+    let second_idx: Option<u32> = if second.is_empty() {
         None
     } else {
         Some(second.parse().ok()?)
@@ -116,8 +119,8 @@ pub enum Selector {
     Footnote,
     /// Matches list elements.
     ///
-    /// The first `Option<usize>` specifies an item index, the second `Option<bool>` indicates ordered/unordered.
-    List(Option<usize>, Option<bool>),
+    /// The first `Option<u32>` specifies an item index, the second `Option<bool>` indicates ordered/unordered.
+    List(Option<u32>, Option<bool>),
     /// Matches TOML frontmatter blocks.
     Toml,
     /// Matches YAML frontmatter blocks.
@@ -164,8 +167,8 @@ pub enum Selector {
     Heading(Option<u8>),
     /// Matches table elements.
     ///
-    /// The first `Option<usize>` specifies row index, the second specifies column index.
-    Table(Option<usize>, Option<usize>),
+    /// The first `Option<u32>` specifies row index, the second specifies column index.
+    Table(Option<u32>, Option<u32>),
     /// Matches table alignment elements.
     TableAlign,
     /// Matches text nodes.

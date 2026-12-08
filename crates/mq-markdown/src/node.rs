@@ -1218,6 +1218,9 @@ pub struct HorizontalRule {
     pub position: Option<Position>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Node>() <= 64);
+
 /// A Markdown node.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(

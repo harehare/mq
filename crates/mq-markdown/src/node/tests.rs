@@ -3137,12 +3137,3 @@ fn heading_depth_compares_with_u8() {
     assert_eq!(usize::from(HeadingDepth::H3), 3);
     assert_eq!(i64::from(HeadingDepth::H3), 3);
 }
-
-#[test]
-fn node_is_64_bytes() {
-    assert!(
-        std::mem::size_of::<Node>() <= 64,
-        "Node grew to {} bytes; box the new payload instead of widening it",
-        std::mem::size_of::<Node>()
-    );
-}

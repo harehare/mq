@@ -111,6 +111,11 @@ impl Trivia {
     }
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Node>() <= 112);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<NodeKind>() <= 56);
+
 /// A concrete syntax tree node with its token and surrounding trivia.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Node {
@@ -979,21 +984,6 @@ mod tests {
 
     use super::*;
     use crate::arena::ArenaId;
-
-    #[test]
-    fn node_size_stays_small() {
-        // Every node is its own allocation, so one wide variant enlarges all of them.
-        assert!(
-            std::mem::size_of::<NodeKind>() <= 56,
-            "NodeKind is {}",
-            std::mem::size_of::<NodeKind>()
-        );
-        assert!(
-            std::mem::size_of::<Node>() <= 112,
-            "Node is {}",
-            std::mem::size_of::<Node>()
-        );
-    }
 
     #[test]
     fn test_node_range_includes_binary_operands_and_nested_call() {

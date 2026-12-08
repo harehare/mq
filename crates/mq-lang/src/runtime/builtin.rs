@@ -7017,9 +7017,9 @@ pub fn eval_selector(node: &mq_markdown::Node, selector: &Selector) -> RuntimeVa
                 row: row2,
                 ..
             }) => match (row, column) {
-                (Some(r), Some(c)) => *r == *row2 as usize && *c == *column2 as usize,
-                (Some(r), None) => *r == *row2 as usize,
-                (None, Some(c)) => *c == *column2 as usize,
+                (Some(r), Some(c)) => *r == *row2 && *c == *column2,
+                (Some(r), None) => *r == *row2,
+                (None, Some(c)) => *c == *column2,
                 (None, None) => true,
             },
             mq_markdown::Node::TableAlign(_) if row.is_none() && column.is_none() => true,
@@ -7035,7 +7035,7 @@ pub fn eval_selector(node: &mq_markdown::Node, selector: &Selector) -> RuntimeVa
                 checked: list_checked,
                 ..
             }) => match index {
-                Some(i) => *i == *list_index as usize && checked == list_checked,
+                Some(i) => *i == *list_index && checked == list_checked,
                 None => true,
             },
             _ => false,

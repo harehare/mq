@@ -34,7 +34,7 @@ fn selector_from_cst_node(node: &mq_syntax::CstNode) -> Option<mq_syntax::Select
     // Bracket-based selector: walk all children to count bracket pairs and
     // collect the optional number literal inside each pair.
     let mut bracket_pairs: u32 = 0;
-    let mut indices: Vec<Option<usize>> = Vec::with_capacity(2);
+    let mut indices: Vec<Option<u32>> = Vec::with_capacity(2);
     let mut in_bracket = false;
     let mut bracket_has_number = false;
 
@@ -56,7 +56,7 @@ fn selector_from_cst_node(node: &mq_syntax::CstNode) -> Option<mq_syntax::Select
             }
             TokenKind::NumberLiteral(n) if in_bracket => {
                 let idx = if n.is_int() && n.value() >= 0.0 {
-                    Some(n.to_int() as usize)
+                    u32::try_from(n.to_int()).ok()
                 } else {
                     None
                 };

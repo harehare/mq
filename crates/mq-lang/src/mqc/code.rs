@@ -385,16 +385,14 @@ fn attr_kind_from_id(id: u8) -> Result<AttrKind, MqcError> {
     })
 }
 
-fn encode_optional_index(writer: &mut Writer, value: Option<usize>) -> Result<(), MqcError> {
+fn encode_optional_index(writer: &mut Writer, value: Option<u32>) {
     match value {
         Some(value) => {
             writer.bool(true);
-            let value = u64::try_from(value).map_err(|_| MqcError::UnsupportedValue("a selector index".into()))?;
-            writer.var(value);
+            writer.var(u64::from(value));
         }
         None => writer.bool(false),
     }
-    Ok(())
 }
 
 fn encode_selector(writer: &mut Writer, tables: &mut Tables, selector: &Selector) -> Result<(), MqcError> {
@@ -403,7 +401,7 @@ fn encode_selector(writer: &mut Writer, tables: &mut Tables, selector: &Selector
         Selector::Footnote => writer.u8(tags::selector::FOOTNOTE),
         Selector::List(index, ordered) => {
             writer.u8(tags::selector::LIST);
-            encode_optional_index(writer, *index)?;
+            encode_optional_index(writer, *index);
             match ordered {
                 Some(ordered) => {
                     writer.bool(true);
@@ -444,8 +442,8 @@ fn encode_selector(writer: &mut Writer, tables: &mut Tables, selector: &Selector
         }
         Selector::Table(row, column) => {
             writer.u8(tags::selector::TABLE);
-            encode_optional_index(writer, *row)?;
-            encode_optional_index(writer, *column)?;
+            encode_optional_index(writer, *row);
+            encode_optional_index(writer, *column);
         }
         Selector::TableAlign => writer.u8(tags::selector::TABLE_ALIGN),
         Selector::Text => writer.u8(tags::selector::TEXT),
@@ -1155,12 +1153,12 @@ impl Decoder<'_> {
         })
     }
 
-    fn optional_index(&mut self) -> Result<Option<usize>, MqcError> {
+    fn optional_index(&mut self) -> Result<Option<u32>, MqcError> {
         if !self.reader.bool()? {
             return Ok(None);
         }
         let value = self.reader.var()?;
-        usize::try_from(value)
+        u32::try_from(value)
             .map(Some)
             .map_err(|_| invalid(format!("selector index {value} is too large")))
     }
