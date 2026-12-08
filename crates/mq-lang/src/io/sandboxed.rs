@@ -221,7 +221,13 @@ impl<Inner: Io> SandboxedIo<Inner> {
         }
         // Relative and empty `PATH` entries are anchored to this process's directory, in order.
         let cwd = self.inner.current_dir();
-        let search_path = self.inner.env_var("PATH").unwrap_or_default();
+        // An unset or empty `PATH` is not an opt-in to local lookup, so it resolves nothing.
+        let search_path = self
+            .inner
+            .env_var("PATH")
+            .ok()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| denied_unresolved(command))?;
         std::env::split_paths(&search_path)
             .filter_map(|dir| {
                 if dir.is_absolute() {
@@ -1300,6 +1306,27 @@ mod tests {
         };
 
         assert_eq!(io.execute("tool", &[], &options).unwrap().stdout, "local");
+    }
+
+    /// An unset or empty `PATH` must not fall back to searching the parent's directory.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::unset(None)]
+    #[case::empty(Some(""))]
+    fn test_execute_allowlist_unset_path_does_not_search_cwd(#[case] path: Option<&str>) {
+        let mut mem = MemIo::default()
+            .with_cwd("/work")
+            .with_file("/work/tool", "")
+            .with_command_response("/work/tool", &[], "workspace");
+        if let Some(path) = path {
+            mem = mem.with_env("PATH", path);
+        }
+        let io = SandboxedIo::new(mem).allow_run(Some(vec!["tool".to_string()]));
+
+        assert!(matches!(
+            io.execute("tool", &[], &ExecOptions::default()),
+            Err(IoError::PermissionDenied(_))
+        ));
     }
 
     #[cfg(unix)]
