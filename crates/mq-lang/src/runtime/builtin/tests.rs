@@ -5381,6 +5381,18 @@ fn env_dict(vars: &[(&str, RuntimeValue)]) -> RuntimeValue {
 
 #[cfg(all(feature = "process-io", unix))]
 #[test]
+fn test_system_none_option_is_omitted() {
+    let _guard = io_context::scoped(Shared::new(SandboxedIo::new(NativeIo::default()).allow_run(true)));
+    let options = ["cwd", "stdin", "timeout", "env", "check"].map(|key| (key, RuntimeValue::None));
+    let result = system_with_options("echo ok", &options).unwrap();
+    assert_eq!(result, RuntimeValue::String(Shared::new("ok\n".to_string())));
+
+    // `check: none` keeps the default, so a non-zero exit is still an error.
+    assert!(system_with_options("exit 2", &options).is_err());
+}
+
+#[cfg(all(feature = "process-io", unix))]
+#[test]
 fn test_system_env_option_reaches_child_without_leaking_parent_env() {
     unsafe { std::env::set_var("MQ_SYSTEM_PARENT_SECRET", "leak") };
     let _guard = io_context::scoped(Shared::new(SandboxedIo::new(NativeIo::default()).allow_run(true)));

@@ -5875,6 +5875,7 @@ fn parse_system_options(command: &str, dict: &DictMap) -> Result<SystemOptions, 
     for (key, value) in dict.iter() {
         let name = key.to_string();
         match (name.as_str(), value) {
+            ("cwd" | "stdin" | "timeout" | "env" | "check", RuntimeValue::None) => {}
             ("cwd", RuntimeValue::String(s)) => options.exec.cwd = Some(s.to_string()),
             ("stdin", RuntimeValue::String(s)) => options.exec.stdin = Some(s.to_string()),
             ("timeout", RuntimeValue::Number(n)) => {

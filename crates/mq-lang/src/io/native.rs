@@ -476,7 +476,7 @@ pub(crate) fn process_tty_line(message: &str) -> Result<Option<String>, IoError>
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "process-io")]
+    #[cfg(all(feature = "process-io", unix))]
     use super::super::EnvInherit;
     use super::*;
 

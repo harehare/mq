@@ -219,10 +219,17 @@ impl<Inner: Io> SandboxedIo<Inner> {
             // Windows resolves bare names independently of the child's working directory.
             return Ok(path.to_path_buf());
         }
-        // Relative `PATH` entries would be looked up in the child's working directory.
+        // Relative and empty `PATH` entries are anchored to this process's directory, in order.
+        let cwd = self.inner.current_dir();
         let search_path = self.inner.env_var("PATH").unwrap_or_default();
         std::env::split_paths(&search_path)
-            .filter(|dir| dir.is_absolute())
+            .filter_map(|dir| {
+                if dir.is_absolute() {
+                    Some(dir)
+                } else {
+                    cwd.as_ref().map(|cwd| cwd.join(dir))
+                }
+            })
             .map(|dir| dir.join(command))
             .find(|candidate| self.inner.is_executable(candidate))
             .ok_or_else(|| denied_unresolved(command))
@@ -1244,7 +1251,7 @@ mod tests {
     /// With a restricted allowlist, a `cwd` override must not change which executable runs.
     #[cfg(unix)]
     #[rstest]
-    #[case::bare_name_skips_relative_path_entries("tool", "/usr/bin/tool")]
+    #[case::bare_name_ignores_cwd_override("tool", "/usr/bin/tool")]
     #[case::relative_path_resolves_against_parent_cwd("./tool", "/work/./tool")]
     fn test_execute_allowlist_resolves_command_independently_of_cwd(#[case] command: &str, #[case] trusted: &str) {
         let io = SandboxedIo::new(
@@ -1263,6 +1270,36 @@ mod tests {
         };
 
         assert_eq!(io.execute(command, &[], &options).unwrap().stdout, "trusted");
+    }
+
+    /// A relative `PATH` entry is anchored to the parent's directory, in order, whatever the query's `cwd`.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::relative("bin:/usr/bin")]
+    #[case::empty(":/usr/bin")]
+    fn test_execute_allowlist_relative_path_entry_uses_parent_cwd(#[case] path: &str) {
+        let local = if path.starts_with("bin") {
+            "/work/bin/tool"
+        } else {
+            "/work/tool"
+        };
+        let io = SandboxedIo::new(
+            MemIo::default()
+                .with_cwd("/work")
+                .with_env("PATH", path)
+                .with_file(local, "")
+                .with_file("/usr/bin/tool", "")
+                .with_command_response(local, &[], "local")
+                .with_command_response("/usr/bin/tool", &[], "system"),
+        )
+        .allow_run(Some(vec!["tool".to_string()]));
+        let options = ExecOptions {
+            cwd: Some("/evil".to_string()),
+            env: vec![("PATH".to_string(), "/evil".to_string())],
+            ..ExecOptions::default()
+        };
+
+        assert_eq!(io.execute("tool", &[], &options).unwrap().stdout, "local");
     }
 
     #[cfg(unix)]

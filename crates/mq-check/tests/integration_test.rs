@@ -1147,6 +1147,10 @@ fn test_if_else_same_type_arithmetic_ok(#[case] code: &str, #[case] description:
 #[case::single_option(r#"system("git", ["status"], {check: false})"#)]
 #[case::empty_options(r#"system("git", ["status"], {})"#)]
 #[case::dynamic_options(r#"let opts = {} | system("git", ["status"], opts)"#)]
+#[case::computed_options(
+    r#"let opts = del({cwd: to_string("/tmp"), stdin: to_string("discard")}, "stdin") | system("git", ["status"], opts)"#
+)]
+#[case::explicit_none(r#"system("git", ["status"], {check: none})"#)]
 fn test_system_options_type_check(#[case] code: &str) {
     let hir = {
         let mut hir = Hir::default();

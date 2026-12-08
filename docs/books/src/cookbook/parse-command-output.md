@@ -53,7 +53,7 @@ $ mq -I null --allow-run=df -F json 'import "cmd" | cmd::run("df", ["-k"]) | fil
 
 ### Exit code, stdin, timeout and working directory
 
-`system` takes an options dict as a third argument: `cwd`, `stdin`, `timeout` (seconds), `env` (a dict of string values added to the child's environment) and `check`. By default a non-zero exit is a runtime error. With `check: false` it returns `{status, stdout, stderr}` instead, so the script can branch on the exit code:
+`system` takes an options dict as a third argument: `cwd`, `stdin`, `timeout` (seconds), `env` (a dict of string values added to the child's environment) and `check`. An option set to `none` is treated as omitted. By default a non-zero exit is a runtime error. With `check: false` it returns `{status, stdout, stderr}` instead, so the script can branch on the exit code:
 
 ```bash
 $ mq -I null --allow-run=git 'let r = system("git", ["diff", "--quiet"], {check: false, cwd: "/path/to/repo", timeout: 10}) | if (r["status"] == 0): "clean" else: "dirty"'
