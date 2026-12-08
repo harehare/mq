@@ -379,7 +379,7 @@ fn test_sanitize_html(#[case] input: &str, #[case] expected: &str) {
 #[case("hello{world}", "'hello{world}'")] // Braces need quoting
 #[case("hello*world", "'hello*world'")] // Asterisk needs quoting
 #[case("hello?world", "'hello?world'")] // Question mark needs quoting
-#[case("hello\\world", "'hello\\world'")] // Backslash needs quoting
+#[case("hello\\world", "'hello'\\\\'world'")] // Backslash escaped outside quotes
 #[case("hello\nworld", "'hello\nworld'")] // Newline needs quoting
 #[case("hello\tworld", "'hello\tworld'")] // Tab needs quoting
 #[case("", "''")] // Empty string
@@ -395,6 +395,8 @@ fn test_sanitize_html(#[case] input: &str, #[case] expected: &str) {
 #[case("test123", "test123")] // Alphanumeric is safe
 #[case("TEST", "TEST")] // Uppercase is safe
 #[case("it's a test", "'it'\\''s a test'")] // Multiple issues
+#[case("a\\", "'a'\\\\")] // Trailing backslash
+#[case("'", "\\'")] // Lone quote
 #[case("rm -rf /", "'rm -rf /'")] // Dangerous command
 fn test_shell_escape(#[case] input: &str, #[case] expected: &str) {
     let result = shell_escape(input).unwrap();
@@ -965,4 +967,69 @@ fn test_utf8_valid(#[case] input: &[u8], #[case] expected: Result<RuntimeValue, 
 #[test]
 fn test_utf8_invalid() {
     assert!(utf8(&[0xff, 0xfe]).is_err());
+}
+
+mod shell_round_trip {
+    use super::*;
+    use proptest::prelude::*;
+    use std::process::Command;
+
+    const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "fish"];
+
+    fn available_shells() -> &'static [&'static str] {
+        static AVAILABLE: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        AVAILABLE.get_or_init(|| {
+            SHELLS
+                .iter()
+                .copied()
+                .filter(|s| {
+                    Command::new(s)
+                        .arg("-c")
+                        .arg("printf %s ok")
+                        .output()
+                        .is_ok_and(|o| o.status.success() && o.stdout == b"ok")
+                })
+                .collect()
+        })
+    }
+
+    fn echoed(shell: &str, escaped: &str) -> Vec<u8> {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        // Script goes via stdin: Windows argv re-parsing (MSYS sh) mangles backslashes and quotes.
+        let mut child = Command::new(shell)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("printf %s {escaped}\n").as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap().stdout
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        #[test]
+        fn prop_escaped_string_round_trips(input in "[a-zA-Z0-9 '\\\\\"$`!*?~#=&|;<>(){}\\[\\]\n\t\u{e9}\u{3042}-]{0,24}") {
+            let RuntimeValue::String(escaped) = shell_escape(&input).unwrap() else {
+                unreachable!()
+            };
+            for &shell in available_shells() {
+                prop_assert_eq!(
+                    echoed(shell, &escaped),
+                    input.as_bytes(),
+                    "shell={} escaped={}",
+                    shell,
+                    escaped
+                );
+            }
+        }
+    }
 }

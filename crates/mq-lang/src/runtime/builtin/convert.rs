@@ -929,7 +929,7 @@ fn bytes_to_hex(bytes: &[u8]) -> String {
     })
 }
 
-/// Shell escape for safe use in shell commands
+/// Shell escape for safe use in sh, bash, zsh and fish commands
 #[inline(always)]
 pub(super) fn shell_escape(input: &str) -> Result<RuntimeValue, Error> {
     // If the string is empty, return empty quotes
@@ -951,10 +951,30 @@ pub(super) fn shell_escape(input: &str) -> Result<RuntimeValue, Error> {
         return Ok(RuntimeValue::String(Shared::new(input.to_string())));
     }
 
-    // Use single quotes and escape any single quotes in the string
-    // by replacing ' with '\''
-    let escaped = input.replace('\'', "'\\''");
-    Ok(RuntimeValue::String(Shared::new(format!("'{}'", escaped))))
+    // Quote runs in single quotes and escape `'` and `\` with a backslash outside
+    // the quotes. Inside single quotes fish treats `\` as an escape, POSIX shells do not.
+    let mut escaped = String::with_capacity(input.len() + 2);
+    let mut in_quote = false;
+    for c in input.chars() {
+        if c == '\'' || c == '\\' {
+            if in_quote {
+                escaped.push('\'');
+                in_quote = false;
+            }
+            escaped.push('\\');
+            escaped.push(c);
+        } else {
+            if !in_quote {
+                escaped.push('\'');
+                in_quote = true;
+            }
+            escaped.push(c);
+        }
+    }
+    if in_quote {
+        escaped.push('\'');
+    }
+    Ok(RuntimeValue::String(Shared::new(escaped)))
 }
 
 pub(super) fn flatten(args: Vec<RuntimeValue>) -> Vec<RuntimeValue> {
