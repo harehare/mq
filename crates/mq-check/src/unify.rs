@@ -221,11 +221,9 @@ pub fn unify(
         // member of the first union against the whole-Union discriminant of the second.
         (Type::Union(types1), Type::Union(types2)) => {
             let member_matches = |m1: &Type, members: &[Type]| {
-                members.iter().any(|m2| {
-                    same_kind(m1, m2)
-                        || matches!(m1, Type::Var(_))
-                        || matches!(m2, Type::Var(_))
-                })
+                members
+                    .iter()
+                    .any(|m2| same_kind(m1, m2) || matches!(m1, Type::Var(_)) || matches!(m2, Type::Var(_)))
             };
             // One side may be a subset of the other, so an argument that can only be a
             // few of a parameter's variants is accepted.
