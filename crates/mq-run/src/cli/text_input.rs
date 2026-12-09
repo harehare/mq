@@ -77,20 +77,55 @@ pub(super) fn lines<'a, R: BufRead + 'a>(
         .read_to_end(&mut head)
         .into_diagnostic()?;
     let encoding = detect(&head)?;
-    let body = head.split_off(encoding.bom_len());
+    let head_len = encoding.bom_len();
+    let body = head.split_off(head_len);
     if !matches!(encoding, Encoding::Utf16(_)) {
         let rest = reader.fill_buf().into_diagnostic()?;
         reject_nul(&[body.as_slice(), rest].concat())?;
     }
     let reader = io::Cursor::new(body).chain(reader);
     Ok(match encoding {
-        Encoding::Utf8 | Encoding::Utf8Bom => Box::new(reader.lines().map(|line| line.into_diagnostic())),
+        Encoding::Utf8 | Encoding::Utf8Bom => Box::new(Utf8Lines {
+            reader,
+            offset: head_len,
+        }),
         Encoding::Utf16(to_unit) => Box::new(Utf16Lines {
             reader,
             to_unit,
             done: false,
         }),
     })
+}
+
+/// Lines of UTF-8 input. Reports invalid UTF-8 with the same offset and hint as [`decode_text`],
+/// counting from the start of the input, instead of the generic `BufRead::lines` error.
+struct Utf8Lines<R> {
+    reader: R,
+    /// Bytes of the input consumed before the next line, BOM included.
+    offset: usize,
+}
+
+impl<R: BufRead> Iterator for Utf8Lines<R> {
+    type Item = miette::Result<String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut buf = Vec::new();
+        match self.reader.read_until(b'\n', &mut buf) {
+            Ok(0) => None,
+            Ok(read) => {
+                let line_start = self.offset;
+                self.offset += read;
+                if buf.ends_with(b"\n") {
+                    buf.pop();
+                    if buf.ends_with(b"\r") {
+                        buf.pop();
+                    }
+                }
+                Some(String::from_utf8(buf).map_err(|e| invalid_utf8(line_start + e.utf8_error().valid_up_to())))
+            }
+            Err(e) => Some(Err(miette!("{e}"))),
+        }
+    }
 }
 
 struct Utf16Lines<R> {
@@ -274,6 +309,20 @@ mod tests {
     fn test_invalid_utf8_offset_includes_bom() {
         let err = decode_text(vec![0xEF, 0xBB, 0xBF, 0x41, 0xFF]).unwrap_err();
         assert!(err.to_string().contains("offset 4"), "{err}");
+    }
+
+    #[rstest]
+    #[case::plain(b"a\nb\xffc\n".to_vec())]
+    #[case::utf8_bom([&UTF8_BOM[..], b"a\r\nb\xffc\n"].concat())]
+    fn test_streaming_invalid_utf8_matches_decode_text(#[case] bytes: Vec<u8>) {
+        let streamed = collect_lines(bytes.clone()).unwrap_err();
+        let decoded = decode_text(bytes).unwrap_err();
+        assert_eq!(streamed.to_string(), decoded.to_string());
+        assert_eq!(
+            streamed.help().map(|h| h.to_string()),
+            decoded.help().map(|h| h.to_string())
+        );
+        assert!(streamed.to_string().contains("not valid UTF-8"), "{streamed}");
     }
 
     fn collect_lines(bytes: Vec<u8>) -> miette::Result<Vec<String>> {
