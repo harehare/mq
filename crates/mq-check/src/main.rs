@@ -210,7 +210,8 @@ fn new_hir() -> Hir {
 }
 
 /// Runs syntax and type checks on a single source, returning every diagnostic found.
-/// Type checking is skipped when syntax errors are present, matching the text report's behavior.
+/// Type checking is skipped only when parse errors are present. Name resolution errors do not
+/// stop it, so type errors are reported alongside them.
 fn collect_check_diagnostics(
     code: &str,
     source_url: Option<Url>,
@@ -220,9 +221,9 @@ fn collect_check_diagnostics(
     let (source_id, _, parse_errors) = hir.add_code(source_url, code);
 
     let mut diagnostics = format::syntax_diagnostics(&hir, source_id, &parse_errors);
-    let has_syntax_errors = diagnostics.iter().any(|d| d.severity == format::Severity::Error);
+    let has_parse_errors = diagnostics.iter().any(|d| d.code == "mq::syntax");
 
-    if !has_syntax_errors {
+    if !has_parse_errors {
         match type_checker_options.for_source(code) {
             Ok(options) => {
                 let mut checker = TypeChecker::with_options(options.clone());
@@ -250,13 +251,14 @@ fn check_file(w: &mut impl Write, code: &str, source_url: Option<Url>, opts: &Ch
         writeln!(w, "{} {}", "──".dimmed(), lbl.bold())?;
     }
 
-    let syntax_errors = check_syntax(w, &format::syntax_diagnostics(&hir, source_id, &parse_errors))?;
-    if syntax_errors {
+    let diagnostics = format::syntax_diagnostics(&hir, source_id, &parse_errors);
+    let front_end_errors = check_syntax(w, &diagnostics)?;
+    if diagnostics.iter().any(|d| d.code == "mq::syntax") {
         return Ok(true);
     }
 
     match opts.type_checker_options.for_source(code) {
-        Ok(options) => check_type(w, code, &hir, opts.show_types, &options),
+        Ok(options) => Ok(check_type(w, code, &hir, opts.show_types, &options)? || front_end_errors),
         Err(error) => {
             writeln!(w, "  {} {}\n", "error:".bright_red().bold(), error.with_help().white())?;
             Ok(true)
@@ -715,6 +717,16 @@ mod tests {
         let diagnostics = collect_check_diagnostics("undefined_fn()", None, &TypeCheckerOptions::default());
         assert!(diagnostics.iter().any(|d| d.code == "hir::unresolved_symbol"));
         assert!(diagnostics.iter().any(|d| d.severity == format::Severity::Error));
+    }
+
+    #[test]
+    fn test_collect_check_diagnostics_reports_type_errors_with_unresolved_symbol() {
+        let diagnostics = collect_check_diagnostics("undefined_fn() | 1 - \"a\"", None, &TypeCheckerOptions::default());
+        assert!(diagnostics.iter().any(|d| d.code == "hir::unresolved_symbol"));
+        assert!(
+            diagnostics.iter().any(|d| d.code.starts_with("typechecker::")),
+            "{diagnostics:?}"
+        );
     }
 
     #[test]
