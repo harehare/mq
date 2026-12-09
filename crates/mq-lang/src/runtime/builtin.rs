@@ -4520,12 +4520,13 @@ fn is_tty_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
 }
 
 /// Reads from the controlling terminal so it works while stdin carries the input document.
-/// An empty answer or a missing terminal yields `default`; without one, a missing terminal is an error.
+/// An empty answer or a missing terminal yields `default` (including an explicit `None`); without
+/// one, a missing terminal is an error.
 #[mq_macros::mq_fn(name = "prompt", params = Range(1, 2))]
 fn prompt_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     let (message, default) = match args.as_mut_slice() {
         [RuntimeValue::String(m)] => (m.clone(), None),
-        [RuntimeValue::String(m), d] => (m.clone(), Some(std::mem::take(d)).filter(|d| !d.is_none())),
+        [RuntimeValue::String(m), d] => (m.clone(), Some(std::mem::take(d))),
         [a] => return Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
         [a, b] => {
             return Err(Error::InvalidTypes(

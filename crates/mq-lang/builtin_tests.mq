@@ -2575,3 +2575,8 @@ def test_prompt_without_terminal():
   let result = [prompt("name: ", "anon"), is_tty("stdout")]
   | assert_eq(result, ["anon", false])
 end
+
+def test_prompt_without_terminal_none_default():
+  let result = prompt("name: ", None)
+  | assert_eq(result, None)
+end
