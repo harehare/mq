@@ -1,4 +1,4 @@
-use super::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo};
+use super::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo, StdStream};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -368,16 +368,24 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         self.inner.current_dir()
     }
 
-    fn write_stdout_line(&self, line: &str) -> Result<(), IoError> {
-        self.inner.write_stdout_line(line)
+    fn write_stdout(&self, text: &str) -> Result<(), IoError> {
+        self.inner.write_stdout(text)
     }
 
-    fn write_stderr_line(&self, line: &str) -> Result<(), IoError> {
-        self.inner.write_stderr_line(line)
+    fn write_stderr(&self, text: &str) -> Result<(), IoError> {
+        self.inner.write_stderr(text)
     }
 
     fn read_stdin_line(&self) -> Result<String, IoError> {
         self.inner.read_stdin_line()
+    }
+
+    fn is_terminal(&self, stream: StdStream) -> bool {
+        self.inner.is_terminal(stream)
+    }
+
+    fn read_tty_line(&self, message: &str) -> Result<Option<String>, IoError> {
+        self.inner.read_tty_line(message)
     }
 
     fn fetch(&self, url: &str) -> Result<String, IoError> {

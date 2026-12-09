@@ -2271,10 +2271,10 @@ fn test_builtin_call_bracket_access_does_not_leak_key_into_overload(#[case] code
     assert!(errors.is_empty(), "Code: {}\nErrors: {:?}", code, errors);
 }
 
-/// Regression: `print(1, "x")` was silently reinterpreted as `print(1)["x"]`
+/// Regression: `print(1, "x", "y")` was silently reinterpreted as `print(1, "x")["y"]`
 /// since the bracket-fusion heuristic wasn't limited to `next`/`send`.
 #[rstest]
-#[case(r#"print(1, "x")"#)]
+#[case(r#"print(1, "x", "y")"#)]
 #[case(r#"print(1, 2, 3)"#)]
 fn test_generic_builtin_extra_argument_is_not_treated_as_bracket_key(#[case] code: &str) {
     let errors = check_types(code);

@@ -1,4 +1,4 @@
-use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader};
+use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader, StdStream};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -32,8 +32,8 @@ pub struct MemIo {
 
 #[derive(Debug, Default)]
 struct MemConsole {
-    stdout: Vec<String>,
-    stderr: Vec<String>,
+    stdout: String,
+    stderr: String,
     stdin: VecDeque<String>,
 }
 
@@ -122,13 +122,13 @@ impl MemIo {
         self
     }
 
-    /// Keeps `print`/`stderr`/`input` in memory instead of the process streams.
+    /// Keeps `print`/`stderr`/`input`/`prompt` in memory instead of the process streams.
     pub fn capture_console(mut self) -> Self {
         self.console.get_or_insert_with(Default::default);
         self
     }
 
-    /// Queues a line for `input`. Implies [`Self::capture_console`].
+    /// Queues a line for `input` and `prompt`. Implies [`Self::capture_console`].
     pub fn with_stdin_line(self, line: impl Into<String>) -> Self {
         let this = self.capture_console();
         if let Some(console) = &this.console {
@@ -141,7 +141,7 @@ impl MemIo {
     pub fn stdout_lines(&self) -> Vec<String> {
         self.console
             .as_ref()
-            .map(|console| console.lock().unwrap().stdout.clone())
+            .map(|console| console.lock().unwrap().stdout.lines().map(str::to_string).collect())
             .unwrap_or_default()
     }
 
@@ -149,7 +149,7 @@ impl MemIo {
     pub fn stderr_lines(&self) -> Vec<String> {
         self.console
             .as_ref()
-            .map(|console| console.lock().unwrap().stderr.clone())
+            .map(|console| console.lock().unwrap().stderr.lines().map(str::to_string).collect())
             .unwrap_or_default()
     }
 }
@@ -300,24 +300,40 @@ impl Io for MemIo {
         Ok(())
     }
 
-    fn write_stdout_line(&self, line: &str) -> Result<(), IoError> {
+    fn write_stdout(&self, text: &str) -> Result<(), IoError> {
         match &self.console {
             Some(console) => {
-                console.lock().unwrap().stdout.push(line.to_string());
+                console.lock().unwrap().stdout.push_str(text);
                 Ok(())
             }
-            None => super::process_stdout_line(line),
+            None => super::process_stdout(text),
         }
     }
 
-    fn write_stderr_line(&self, line: &str) -> Result<(), IoError> {
+    fn write_stderr(&self, text: &str) -> Result<(), IoError> {
         match &self.console {
             Some(console) => {
-                console.lock().unwrap().stderr.push(line.to_string());
+                console.lock().unwrap().stderr.push_str(text);
                 Ok(())
             }
-            None => super::process_stderr_line(line),
+            None => super::process_stderr(text),
         }
+    }
+
+    /// Never a terminal, so queries under test do not depend on how they were launched.
+    fn is_terminal(&self, _stream: StdStream) -> bool {
+        false
+    }
+
+    /// Prompts go to stderr and answers come from the `input` queue. Without console capture,
+    /// or with an empty queue, there is no terminal.
+    fn read_tty_line(&self, message: &str) -> Result<Option<String>, IoError> {
+        let Some(console) = &self.console else {
+            return Ok(None);
+        };
+        let mut console = console.lock().unwrap();
+        console.stderr.push_str(message);
+        Ok(console.stdin.pop_front())
     }
 
     fn read_stdin_line(&self) -> Result<String, IoError> {

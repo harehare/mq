@@ -372,6 +372,47 @@ fn test_console_builtins_use_engine_io() {
     assert_eq!(io.stderr_lines(), vec!["err".to_string()]);
 }
 
+#[test]
+fn test_print_and_stderr_end_replaces_newline() {
+    let io = Shared::new(crate::io::MemIo::default().capture_console());
+    let mut engine = Engine::with_default_io(Shared::clone(&io));
+    engine.load_builtin_module();
+
+    engine
+        .eval(
+            r#"print("a", "") | print("b") | stderr("x", " ") | stderr("y")"#,
+            std::iter::once(RuntimeValue::None),
+        )
+        .unwrap();
+
+    assert_eq!(io.stdout_lines(), vec!["ab".to_string()]);
+    assert_eq!(io.stderr_lines(), vec!["x y".to_string()]);
+}
+
+#[rstest]
+#[case::answer(Some("bob"), r#"prompt("name: ", "anon")"#, Ok("bob"))]
+#[case::empty_answer_uses_default(Some(""), r#"prompt("name: ", "anon")"#, Ok("anon"))]
+#[case::empty_answer_without_default(Some(""), r#"prompt("name: ")"#, Ok(""))]
+#[case::no_terminal_uses_default(None, r#"prompt("name: ", "anon")"#, Ok("anon"))]
+#[case::no_terminal_without_default(None, r#"prompt("name: ")"#, Err(()))]
+fn test_prompt_reads_terminal(#[case] answer: Option<&str>, #[case] query: &str, #[case] expected: Result<&str, ()>) {
+    let io = crate::io::MemIo::default().capture_console();
+    let io = Shared::new(match answer {
+        Some(line) => io.with_stdin_line(line),
+        None => io,
+    });
+    let mut engine = Engine::with_default_io(Shared::clone(&io));
+    engine.load_builtin_module();
+
+    let result = engine.eval(query, std::iter::once(RuntimeValue::None));
+
+    match expected {
+        Ok(value) => assert_eq!(result.unwrap().values(), &[RuntimeValue::from(value)]),
+        Err(()) => assert!(result.is_err()),
+    }
+    assert_eq!(io.stderr_lines(), vec!["name: ".to_string()]);
+}
+
 #[rstest]
 #[case::direct("halt(3)", 3)]
 #[case::inside_try("try: halt(4) catch: 0", 4)]

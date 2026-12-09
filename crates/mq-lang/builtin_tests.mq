@@ -2559,3 +2559,24 @@ end
 def test_safe_filename_default_max_length():
   assert_eq(len(safe_filename(repeat("a", 300))), 255)
 end
+
+# @parametrize([["y", false, true], [" YES ", false, true], ["n", true, false], ["No", true, false], ["", true, true], ["", false, false], ["maybe", false, None]])
+def test_confirm_answer(answer, default, expected):
+  let result = _confirm_answer(answer, default)
+  | assert_eq(result, expected)
+end
+
+def test_confirm_without_terminal_returns_default():
+  let result = [confirm("ok?"), confirm("ok?", true)]
+  | assert_eq(result, [false, true])
+end
+
+def test_prompt_without_terminal():
+  let result = [prompt("name: ", "anon"), is_tty("stdout")]
+  | assert_eq(result, ["anon", false])
+end
+
+def test_prompt_without_terminal_none_default():
+  let result = prompt("name: ", None)
+  | assert_eq(result, None)
+end

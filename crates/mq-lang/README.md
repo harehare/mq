@@ -110,7 +110,7 @@ engine.set_timeout(Duration::from_secs(5));
 engine.set_max_call_stack_depth(200);
 ```
 
-`print`, `stderr` and `input` go through the same `Io`, so a TUI or test can capture them by implementing `write_stdout_line`, `write_stderr_line` and `read_stdin_line`. `halt(code)` does not exit the process: it returns an error that `try` cannot catch, and `Error::exit_code()` gives the requested code.
+`print`, `stderr` and `input` go through the same `Io`, and `prompt`, `confirm` and `is_tty` too, so a TUI or test can capture them by implementing `write_stdout`, `write_stderr`, `read_stdin_line`, `read_tty_line` and `is_terminal`. `halt(code)` does not exit the process: it returns an error that `try` cannot catch, and `Error::exit_code()` gives the requested code.
 
 ### Parse without running
 
