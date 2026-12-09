@@ -2966,7 +2966,10 @@ impl<'a> Parser<'a> {
         let is_token = |n: &Shared<Node>, kind: TokenKind| n.token.as_ref().is_some_and(|t| t.kind == kind);
 
         match &node.kind {
-            NodeKind::Ident { attr } => attr.is_none(),
+            // `x.key` assigns to a dict key, while an attribute such as `x.url` is not assignable here.
+            NodeKind::Ident { attr } => attr
+                .as_ref()
+                .is_none_or(|a| !a.token.as_deref().is_some_and(Self::is_attribute_token)),
             NodeKind::Call { args } => {
                 let is_ident = node
                     .token

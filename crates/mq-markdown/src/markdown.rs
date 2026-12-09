@@ -5,8 +5,9 @@ use crate::html_to_markdown::ConversionOptions;
 #[cfg(feature = "html-to-markdown")]
 use crate::node::ListStyle;
 use crate::node::{
-    Code, ColorTheme, Node, Position, RenderOptions, TableAlign, TableCell, indent_lines, list_own_prefix_width,
-    opens_text, reindent_all_lines, render_before, render_cell_values, render_values_block, separated_from,
+    Code, ColorTheme, Fragment, Node, Position, RenderOptions, TableAlign, TableCell, indent_lines,
+    list_own_prefix_width, opens_text, reindent_all_lines, render_before, render_cell_values, render_values_block,
+    separated_from,
 };
 #[cfg(any(feature = "json", feature = "html-to-markdown"))]
 use miette::miette;
@@ -107,6 +108,21 @@ fn line_gap(pos: &Position, previous: Option<&Position>, prev_node: Option<&Node
         Some(p) => pos.start.line.saturating_sub(last_line(p, prev_node)).min(2),
         None if is_first => 0,
         None => 1,
+    }
+}
+
+/// Appends the text of `node` to `out`, one line per node. A fragment, such as
+/// the matches inside one list item, contributes one line per child.
+fn push_text_lines(node: &Node, out: &mut String) {
+    match node {
+        Node::Fragment(Fragment { values }) => values
+            .iter()
+            .filter(|v| !v.is_empty() && !v.is_empty_fragment())
+            .for_each(|v| push_text_lines(v, out)),
+        _ => {
+            out.push_str(&node.value());
+            out.push('\n');
+        }
     }
 }
 
@@ -419,8 +435,7 @@ impl Markdown {
     pub fn to_text(&self) -> String {
         let mut result = String::with_capacity(self.nodes.len() * 20); // Reasonable estimate
         for node in &self.nodes {
-            result.push_str(&node.value());
-            result.push('\n');
+            push_text_lines(node, &mut result);
         }
         result
     }
@@ -1197,6 +1212,23 @@ mod tests {
         let md = "# Hello\n\nWorld".parse::<Markdown>().unwrap();
         let text = md.to_text();
         assert_eq!(text, "Hello\nWorld\n");
+    }
+
+    #[test]
+    fn test_markdown_to_text_fragment_one_line_per_child() {
+        let strong = |v: &str| {
+            Node::Strong(crate::node::Strong {
+                values: vec![Node::Text(crate::Text {
+                    value: v.into(),
+                    position: None,
+                })],
+                position: None,
+            })
+        };
+        let fragment = Node::Fragment(Fragment {
+            values: vec![strong("x"), strong("y")],
+        });
+        assert_eq!(Markdown::new(vec![fragment]).to_text(), "x\ny\n");
     }
 
     #[test]
