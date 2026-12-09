@@ -222,7 +222,7 @@ pub fn unify(
         (Type::Union(types1), Type::Union(types2)) => {
             let member_matches = |m1: &Type, members: &[Type]| {
                 members.iter().any(|m2| {
-                    std::mem::discriminant(m1) == std::mem::discriminant(m2)
+                    same_kind(m1, m2)
                         || matches!(m1, Type::Var(_))
                         || matches!(m2, Type::Var(_))
                 })
@@ -245,7 +245,7 @@ pub fn unify(
             for t in types {
                 match (t, other) {
                     (Type::Dict(..), Type::Dict(..)) => container_members.push(t),
-                    (t1, t2) if std::mem::discriminant(t1) == std::mem::discriminant(t2) => matches_any = true,
+                    (t1, t2) if same_kind(t1, t2) => matches_any = true,
                     (Type::Var(_), _) | (_, Type::Var(_)) => matches_any = true,
                     (Type::Record(..), Type::Dict(..)) | (Type::Dict(..), Type::Record(..)) => {
                         container_members.push(t);
@@ -271,6 +271,15 @@ pub fn unify(
             ctx.report_mismatch(t1, t2, range, origin);
         }
     }
+}
+
+/// Whether two types share a kind, comparing literals by their base type.
+fn same_kind(a: &Type, b: &Type) -> bool {
+    let widen = |t: &Type| match t {
+        Type::Lit(lit) => lit.base(),
+        other => other.clone(),
+    };
+    std::mem::discriminant(&widen(a)) == std::mem::discriminant(&widen(b))
 }
 
 /// Unifies two record types using row polymorphism.

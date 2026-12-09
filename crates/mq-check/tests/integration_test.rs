@@ -1154,6 +1154,9 @@ fn test_if_else_same_type_arithmetic_ok(#[case] code: &str, #[case] description:
 #[case::computed_string_env(
     r#"let e = del({COUNT: to_string(1), UNUSED: to_string(2)}, "UNUSED") | let opts = del({env: e, unused: e}, "unused") | system("git", ["status"], opts)"#
 )]
+#[case::computed_literal_env(
+    r#"let e = del({LANG: "C", TERM: "dumb", UNUSED: "x"}, "UNUSED") | let opts = del({env: e, unused: e}, "unused") | system("git", ["status"], opts)"#
+)]
 fn test_system_options_type_check(#[case] code: &str) {
     let hir = {
         let mut hir = Hir::default();
