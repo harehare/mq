@@ -318,6 +318,10 @@ fn rendering_dashes_at_start_keeps_the_rules(#[case] input: &str) {
 #[case::link_text_that_looks_like_a_url("[https://a.com/x\\_y](u)\n")]
 #[case::link_text_with_a_reference_in_a_url("[https://a.com/x&amp;y](u)\n")]
 #[case::code_ending_in_whitespace("    brew install x\n     \n# h\n")]
+#[case::intraword_underscores("a_b_c *x*_y\n")]
+#[case::underscores_near_emphasis("snake_case _em_ foo_bar_ _baz\n")]
+#[case::underscore_runs("a__b__c x_ _y\n")]
+#[case::underscore_between_unicode("é_ü_ö\n")]
 fn rendering_reads_back_as_the_same_html(#[case] input: &str) {
     let rendered = Markdown::from_markdown_str(input).unwrap().to_string();
     assert_eq!(
@@ -595,4 +599,19 @@ fn mdx_esm(#[case] input: &str, #[case] expected: &[&str]) {
 fn import_is_text_in_markdown() {
     let nodes = Markdown::from_markdown_str("import a from \"b\"\n").unwrap().nodes;
     assert!(matches!(nodes.as_slice(), [Node::Text(_)]));
+}
+
+#[rstest]
+#[case::intraword("a_b_c\n", "a_b_c\n")]
+#[case::after_emphasis("*x*_y\n", "*x*\\_y\n")]
+#[case::unicode("é_ü\n", "é_ü\n")]
+#[case::leading_underscore("_a_b\n", "\\_a_b\n")]
+fn underscore_is_escaped_only_where_it_could_change_the_parse(#[case] input: &str, #[case] expected: &str) {
+    let markdown = Markdown::from_markdown_str(input).unwrap();
+    let rendered = markdown.to_string();
+    assert_eq!(rendered, expected);
+    assert_eq!(
+        outline(&Markdown::from_markdown_str(&rendered).unwrap().nodes),
+        outline(&markdown.nodes)
+    );
 }

@@ -1352,6 +1352,7 @@ fn is_email_domain(rest: &str) -> bool {
 /// Re-escapes markdown-significant characters so plain text can't be reinterpreted as
 /// syntax on re-parse. `# - + > =` only unsafe at line start, `. )` only after leading digits;
 /// a leading `\t` and runs of 2+ `\n` (only possible via decoded entities) use `&#N;` instead.
+/// An `_` between two alphanumerics cannot open or close emphasis and stays bare.
 fn escape_text(value: String) -> String {
     escape_text_with(value, false)
 }
@@ -1430,6 +1431,7 @@ fn escape_text_with(value: String, mdx: bool) -> String {
                 leading_digits = false;
                 continue;
             }
+            '_' if previous.is_some_and(char::is_alphanumeric) && rest.starts_with(char::is_alphanumeric) => {}
             '\\' | '`' | '*' | '_' | '[' | ']' | '|' | '~' | '$' | '<' => result.push('\\'),
             '{' if mdx => result.push('\\'),
             // The first letter as a character reference keeps the line from starting an ESM block.
@@ -1478,6 +1480,10 @@ mod tests {
     #[case::heading_seven_hashes_still_escaped("####### x", "\\####### x")]
     #[case::emphasis_star("*not emphasis*", "\\*not emphasis\\*")]
     #[case::emphasis_underscore("_not emphasis_", "\\_not emphasis\\_")]
+    #[case::intraword_underscore("a_b_c", "a_b_c")]
+    #[case::intraword_underscore_unicode("é_ü", "é_ü")]
+    #[case::underscore_next_to_punct("a_ b", "a\\_ b")]
+    #[case::double_underscore_intraword("a__b", "a\\_\\_b")]
     #[case::code_span("`not code`", "\\`not code\\`")]
     #[case::link_brackets("[not a link](x)", "\\[not a link\\](x)")]
     #[case::list_marker("- not a list item", "\\- not a list item")]
