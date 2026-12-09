@@ -7,9 +7,10 @@
 //! is compared with the inferred type. A value outside the type is a sign of an unsound inference
 //! (a false negative of the checker, or a type that is too narrow and would give false positives).
 //!
-//! Slow (every statement is stepped), so it is ignored by default:
-//! `just test-conformance`. The result is pinned in `tests/runtime_conformance.snap`;
-//! regenerate it with `UPDATE_CORPUS=1`.
+//! Slow (every statement is stepped), so it is ignored by default and run by the
+//! `test-conformance` CI job (`just test-conformance`). The result is pinned in
+//! `tests/runtime_conformance.snap`, without line numbers so that editing a `.mq` file does not
+//! invalidate it; regenerate it with `UPDATE_CORPUS=1`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -377,14 +378,10 @@ fn runtime_values_fit_the_inferred_types() {
 
     let state = handler.state.lock().unwrap();
     let mut report = String::new();
-    for ((source, line, name), shapes) in &state.mismatches {
-        let inferred = &state.inferred[&(source.clone(), *line, name.clone())];
+    for (key @ (source, _, name), shapes) in &state.mismatches {
+        let inferred = &state.inferred[key];
         let observed = shapes.iter().map(render_shape).collect::<Vec<_>>().join(" ; ");
-        writeln!(
-            report,
-            "{source}:{line} {name}: inferred {inferred}, observed {observed}"
-        )
-        .unwrap();
+        writeln!(report, "{source} {name}: inferred {inferred}, observed {observed}").unwrap();
     }
     let none_only = state
         .none_only
