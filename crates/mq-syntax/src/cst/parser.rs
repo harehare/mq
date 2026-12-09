@@ -2003,7 +2003,7 @@ impl<'a> Parser<'a> {
 
         // Check for attribute access: ..attr -> attr(., "attr")
         if let Some(attr_node) = self.try_parse_attribute_access(&mut node)? {
-            return Ok(attr_node);
+            return self.parse_postfix_chain(attr_node);
         }
 
         match self.peek_non_trivia() {

@@ -3157,6 +3157,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::postfix_key_access_missing("let d = {\"a\": 1} | d.b", vec![RuntimeValue::None], Ok(vec![RuntimeValue::None].into()))]
 #[case::postfix_key_access_selector_name("let d = {\"h23\": 1, \"text\": 2, \"url\": 3} | d.h23 + d.text + d.url", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(6.into())].into()))]
 #[case::postfix_key_access_chain("let d = {\"a\": {\"b\": [1, {\"c\": 3}]}} | d.a.b[1].c", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.into())].into()))]
+#[case::postfix_key_access_chain_self("def f(d): self.a.b; {\"a\": {\"b\": [1, {\"c\": 3}]}} | f(self)[1].c", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.into())].into()))]
 #[case::postfix_key_access_quoted("let d = {\"my key\": 2} | d.\"my key\"", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.into())].into()))]
 #[case::postfix_key_access_after_index("[{\"x\": 5}][0].x", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(5.into())].into()))]
 #[case::postfix_key_access_after_call("def f(): {\"x\": 5}; | f().x", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(5.into())].into()))]
