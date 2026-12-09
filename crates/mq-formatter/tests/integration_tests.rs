@@ -44,6 +44,45 @@ fn test_stdin_check_fails_when_not_formatted() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+#[rstest::rstest]
+#[case("# header")]
+#[case("\u{feff}# header")]
+#[case("# first\r# second")]
+#[case("  # first  \r\n\t# second\r\n\r\n")]
+#[case(" \t\r\n  ")]
+fn trivia_only_input_is_unchanged(#[case] input: &str) {
+    cargo::cargo_bin_cmd!("mq-fmt")
+        .arg("-")
+        .write_stdin(input)
+        .assert()
+        .success()
+        .stdout(input.to_owned());
+    cargo::cargo_bin_cmd!("mq-fmt")
+        .args(["--check", "-"])
+        .write_stdin(input)
+        .assert()
+        .success();
+}
+
+#[test]
+fn comment_before_invalid_code_still_fails() {
+    cargo::cargo_bin_cmd!("mq-fmt")
+        .arg("-")
+        .write_stdin("# header\rdef broken(")
+        .assert()
+        .failure();
+}
+
+#[test]
+fn hash_in_string_is_formatted_as_code() {
+    cargo::cargo_bin_cmd!("mq-fmt")
+        .arg("-")
+        .write_stdin(r##""# header"|upcase()"##)
+        .assert()
+        .success()
+        .stdout(r##""# header" | upcase()"##);
+}
+
 #[test]
 fn test_bundled_mq_files_format_idempotently() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../mq-lang");

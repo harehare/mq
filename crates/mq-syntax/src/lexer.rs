@@ -29,6 +29,14 @@ impl Lexer {
         Self { options }
     }
 
+    /// Returns true if the source contains only whitespace and comments.
+    pub fn is_trivia_only(input: &str) -> bool {
+        let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+        let mut cursor = Cursor::new(input, crate::TOP_LEVEL_MODULE_ID);
+        cursor.skip_whitespace_and_comments();
+        cursor.rest().is_empty()
+    }
+
     /// Tokenizes `input`, a source of `module_id`.
     pub fn tokenize(&self, input: &str, module_id: ModuleId) -> Result<Vec<Token>, SyntaxError> {
         self.tokenize_from(input, module_id, Position { line: 1, column: 1 })
