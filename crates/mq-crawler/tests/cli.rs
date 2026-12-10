@@ -96,6 +96,28 @@ fn test_basic_auth_flag_overrides_url_userinfo() {
 }
 
 #[test]
+fn test_sitemap_userinfo_overrides_start_url_userinfo() {
+    let server = MockServer::start();
+    // `bob:secret`
+    let sitemap = page(
+        &server,
+        "/sitemap.xml",
+        "Basic Ym9iOnNlY3JldA==",
+        format!("<urlset><url><loc>{}</loc></url></urlset>", server.url("/docs")),
+    );
+    let index = page(&server, "/", AUTHORIZATION, "<p>ok</p>".to_string());
+    let docs = page(&server, "/docs", AUTHORIZATION, "<p>docs</p>".to_string());
+    let sitemap_url = format!("http://bob:secret@{}/sitemap.xml", server.address());
+
+    let output = crawl(&with_userinfo(&server), &["--sitemap", &sitemap_url]);
+
+    assert_succeeded_without_password(&output);
+    sitemap.assert();
+    index.assert();
+    docs.assert();
+}
+
+#[test]
 fn test_url_userinfo_is_not_sent_to_other_origins() {
     let server = MockServer::start();
     let other = MockServer::start();

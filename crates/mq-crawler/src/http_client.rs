@@ -78,6 +78,8 @@ pub enum AuthConfig {
 pub struct Credentials {
     origin: Url,
     headers: HeaderMap,
+    /// Basic auth from the origin's userinfo, set by the client constructor.
+    fallback_auth: Option<HeaderValue>,
     /// Limit for one fetch including every redirect hop, set by the client constructor.
     timeout: Option<Duration>,
 }
@@ -85,7 +87,8 @@ pub struct Credentials {
 impl Credentials {
     /// Scopes `headers` and `auth` to the origin of `origin`.
     ///
-    /// Userinfo in `origin` is used as Basic auth if neither of them sets `Authorization`.
+    /// Userinfo in `origin` is used as Basic auth if neither of them sets `Authorization`
+    /// and the requested URL has no userinfo of its own.
     ///
     /// `auth`, if set, overrides any `Authorization` entry already in `headers`.
     pub fn new(origin: Url, mut headers: HeaderMap, auth: Option<AuthConfig>) -> Result<Self, String> {
@@ -105,6 +108,7 @@ impl Credentials {
         Ok(Self {
             origin,
             headers,
+            fallback_auth: None,
             timeout: None,
         })
     }
@@ -285,9 +289,7 @@ impl HttpClient {
             .build()
             .map_err(|e| format!("Failed to build reqwest client: {}", e))?;
         let credentials = credentials.map(|mut c| {
-            if let Some(url_auth) = url_auth(&client, &c.origin) {
-                c.headers.entry(AUTHORIZATION).or_insert(url_auth);
-            }
+            c.fallback_auth = url_auth(&client, &c.origin);
             c.origin = without_userinfo(&c.origin);
             c.timeout = Some(timeout);
             Arc::new(c)
@@ -608,11 +610,15 @@ async fn send(
         if let Some(referer) = referer.take() {
             headers.insert(REFERER, referer);
         }
+        // Later inserts win: start URL userinfo, then `url`'s userinfo, then configured headers.
+        let scoped = credentials.applies_to(&next);
+        if let Some(auth) = credentials.fallback_auth.as_ref().filter(|_| scoped) {
+            headers.insert(AUTHORIZATION, auth.clone());
+        }
         if let Some(url_auth) = url_auth.as_ref().filter(|_| is_same_origin(url, &next)) {
             headers.insert(AUTHORIZATION, url_auth.clone());
         }
-        // Last, so that configured headers take precedence.
-        if credentials.applies_to(&next) {
+        if scoped {
             headers.extend(credentials.headers.clone());
         }
 
