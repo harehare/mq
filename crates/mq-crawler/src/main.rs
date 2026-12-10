@@ -156,16 +156,16 @@ struct CliArgs {
     /// Retry delay multiplier per failed attempt.
     #[clap(long, default_value_t = 2.0)]
     retry_backoff_multiplier: f64,
-    /// Custom header ("Key: Value"), repeatable. Non-browser crawling only.
+    /// Custom header ("Key: Value"), repeatable. Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long = "header", value_name = "KEY: VALUE")]
     headers: Vec<String>,
-    /// Cookie ("name=value"), repeatable, combined into one Cookie header. Non-browser crawling only.
+    /// Cookie ("name=value"), repeatable, combined into one Cookie header. Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long, value_name = "NAME=VALUE")]
     cookie: Vec<String>,
-    /// HTTP Basic auth ("username:password"). Non-browser crawling only.
+    /// HTTP Basic auth ("username:password"). Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long, value_name = "USER:PASS", conflicts_with = "bearer_token")]
     basic_auth: Option<String>,
-    /// Bearer token for "Authorization: Bearer <token>". Non-browser crawling only.
+    /// Bearer token for "Authorization: Bearer <token>". Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long, value_name = "TOKEN", conflicts_with = "basic_auth")]
     bearer_token: Option<String>,
     /// Log more on stderr: -v adds info messages and crawl statistics, -vv adds debug messages.
@@ -299,11 +299,16 @@ async fn run(args: CliArgs) -> miette::Result<()> {
             .map(|token| mq_crawler::http_client::AuthConfig::Bearer { token })
     };
 
-    if (args.webdriver_url.is_some() || args.headless) && (!header_map.is_empty() || auth.is_some()) {
+    let has_credentials = !header_map.is_empty() || auth.is_some();
+    if (args.webdriver_url.is_some() || args.headless) && has_credentials {
         tracing::warn!(
             "--header, --cookie, --basic-auth, and --bearer-token only apply to non-browser crawling and will be ignored."
         );
     }
+
+    // Scoped to the start URL's origin, whatever --allowed-domains permits.
+    let credentials =
+        mq_crawler::http_client::Credentials::new(args.url.clone(), header_map, auth).map_err(|e| miette!(e))?;
 
     let client = if let Some(url) = args.webdriver_url {
         mq_crawler::http_client::HttpClient::Fantoccini(
@@ -366,22 +371,17 @@ async fn run(args: CliArgs) -> miette::Result<()> {
                     e
                 )
             })?
-    } else if effective_allowed.is_some() {
-        mq_crawler::http_client::HttpClient::new_reqwest_with_options(
-            args.page_load_timeout,
-            args.concurrency.max(5),
-            retry_config,
-            header_map,
-            auth,
-        )
-        .map_err(|e| miette!(e))?
     } else {
+        let max_idle_per_host = if effective_allowed.is_some() {
+            args.concurrency.max(5)
+        } else {
+            3
+        };
         mq_crawler::http_client::HttpClient::new_reqwest_with_options(
             args.page_load_timeout,
-            3,
+            max_idle_per_host,
             retry_config,
-            header_map,
-            auth,
+            Some(credentials),
         )
         .map_err(|e| miette!(e))?
     };

@@ -199,6 +199,8 @@ mq-crawl --basic-auth alice:s3cret https://example.com
 mq-crawl --bearer-token eyJhbGciOi... https://example.com
 ```
 
+> **Note**: Credentials are sent only to the start URL's origin (same scheme, host and port; an `http` to `https` upgrade on default ports also counts), including after redirects. Other `--allowed-domains` hosts are requested without them.
+>
 > **Note**: `--header`, `--cookie`, `--basic-auth`, and `--bearer-token` apply
 > only to standard (non-browser) crawling; they are ignored with `--headless`
 > or `-U/--webdriver-url`.
@@ -374,13 +376,13 @@ Options:
       --retry-backoff-multiplier <RETRY_BACKOFF_MULTIPLIER>
           Retry delay multiplier per failed attempt [default: 2]
       --header <KEY: VALUE>
-          Custom header ("Key: Value"), repeatable. Non-browser crawling only
+          Custom header ("Key: Value"), repeatable. Sent to the start URL's origin only. Non-browser crawling only
       --cookie <NAME=VALUE>
-          Cookie ("name=value"), repeatable, combined into one Cookie header. Non-browser crawling only
+          Cookie ("name=value"), repeatable, combined into one Cookie header. Sent to the start URL's origin only. Non-browser crawling only
       --basic-auth <USER:PASS>
-          HTTP Basic auth ("username:password"). Non-browser crawling only
+          HTTP Basic auth ("username:password"). Sent to the start URL's origin only. Non-browser crawling only
       --bearer-token <TOKEN>
-          Bearer token for "Authorization: Bearer <token>". Non-browser crawling only
+          Bearer token for "Authorization: Bearer <token>". Sent to the start URL's origin only. Non-browser crawling only
       --extract-scripts-as-code-blocks
           Extract <script> tags as code blocks in Markdown
       --generate-front-matter
