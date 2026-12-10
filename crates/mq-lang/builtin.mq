@@ -3410,17 +3410,6 @@ def map_values(d, f): with_entries(d, fn(e): [e[0], f(e[1])];);
 # Returns: dynamic
 def update_path(value, path, f): set_path(value, path, f(get_path(value, path)));
 
-# Splits a string into an array of characters (Unicode code points).
-#
-# Example:
-# ```
-# chars("abc")
-# #=> ["a", "b", "c"]
-# ```
-#
-# Returns: array
-def chars(s): explode(s) | map(fn(c): implode([c]););
-
 # Splits a string into words, breaking on non-alphanumeric characters and on camelCase boundaries.
 # Boundary detection uses ASCII letters.
 #

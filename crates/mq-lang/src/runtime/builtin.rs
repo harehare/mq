@@ -1870,6 +1870,25 @@ fn explode_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
     }
 }
 
+#[mq_macros::mq_fn(name = "chars", params = Fixed(1))]
+fn chars_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    fn split(s: &str) -> RuntimeValue {
+        RuntimeValue::Array(Shared::new(
+            s.chars().map(|c| RuntimeValue::from(c.to_string())).collect(),
+        ))
+    }
+
+    match args.as_mut_slice() {
+        [RuntimeValue::String(s)] => Ok(split(s)),
+        [node @ RuntimeValue::Markdown(_, _)] => Ok(node
+            .markdown_node()
+            .map(|md| split(&md.value()))
+            .unwrap_or_else(RuntimeValue::empty_array)),
+        [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
+        _ => Err(invalid_arity(ident, 1, args.len())),
+    }
+}
+
 /// Maps an integral value to a `char`, or `None` if it is not a Unicode scalar value.
 fn code_point_to_char(value: f64) -> Option<char> {
     if (0.0..=u32::MAX as f64).contains(&value) {
@@ -6398,6 +6417,7 @@ mq_macros::builtin_dispatch! {
     WORD_WRAP,
     TRUNCATE,
     EXPLODE,
+    CHARS,
     IMPLODE,
     TRIM,
     LTRIM,

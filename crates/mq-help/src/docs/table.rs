@@ -1575,6 +1575,20 @@ key: 1
         kind: DocKind::Function,
     },
     BuiltinDoc {
+        name: "chars",
+        aliases: &[],
+        description: "Splits a string into an array of characters (Unicode code points).",
+        params: &["string"],
+        param_types: &["string"],
+        returns: "array",
+        examples: &[BuiltinExample {
+            code: r#"chars("abc")"#,
+            expected: r#"["a", "b", "c"]"#,
+        }],
+        capability: None,
+        kind: DocKind::Function,
+    },
+    BuiltinDoc {
         name: "close",
         aliases: &[],
         description: "Forces a generator coroutine to completion, releasing its suspended frames early instead of waiting for it to be dropped.",
