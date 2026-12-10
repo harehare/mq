@@ -406,8 +406,14 @@ impl Diagnostic for Error {
             InnerError::Runtime(RuntimeError::InvalidRegularExpression(_, _)) => Some(Cow::Borrowed(
                 "Invalid regular expression. Please check your regex syntax.",
             )),
-            InnerError::Runtime(RuntimeError::Runtime(_, _)) => {
-                Some(Cow::Borrowed("A runtime error occurred during evaluation."))
+            InnerError::Runtime(RuntimeError::Runtime(_, msg)) => {
+                if msg.starts_with("http: invalid HTTP method ") || msg == "http: missing HTTP method" {
+                    Some(Cow::Borrowed(
+                        "the signature is http(method, url, body, headers), e.g. http(\"get\", \"https://example.com/\")",
+                    ))
+                } else {
+                    Some(Cow::Borrowed("A runtime error occurred during evaluation."))
+                }
             }
             InnerError::Runtime(RuntimeError::ZeroDivision(_)) => {
                 Some(Cow::Borrowed("Division by zero is not allowed."))
@@ -1070,6 +1076,27 @@ mod test {
         assert!(
             help.as_deref().unwrap_or("").contains("cannot convert array to string"),
             "help text should contain the conversion message, got: {help:?}"
+        );
+    }
+
+    #[rstest]
+    #[case::invalid_method("http: invalid HTTP method \"https://example.com/\"")]
+    #[case::missing_method("http: missing HTTP method")]
+    fn test_http_method_runtime_error_help_shows_signature(#[case] msg: &str) {
+        let module_loader: ModuleLoader = ModuleLoader::default();
+        let cause = InnerError::Runtime(RuntimeError::Runtime(
+            Token {
+                range: Range::default(),
+                kind: TokenKind::Eof,
+                module_id: ArenaId::new(0),
+            },
+            msg.to_string(),
+        ));
+        let error = Error::from_error("source code", cause, module_loader);
+        let help = error.help().map(|h| h.to_string());
+        assert_eq!(
+            help.as_deref(),
+            Some("the signature is http(method, url, body, headers), e.g. http(\"get\", \"https://example.com/\")")
         );
     }
 

@@ -31,6 +31,9 @@ fn parse_method(value: &RuntimeValue) -> Result<String, Error> {
         RuntimeValue::String(name) => name.to_string(),
         other => return Err(err(format!("method must be a string or symbol, got {other}"))),
     };
+    if name.is_empty() {
+        return Err(err("missing HTTP method"));
+    }
     let upper = name.to_ascii_uppercase();
     upper
         .parse::<ureq::http::Method>()
@@ -319,6 +322,18 @@ mod tests {
     fn test_parse_method_rejects_invalid_method_strings(#[case] input: &str) {
         assert!(parse_method(&symbol(input)).is_err());
         assert!(parse_method(&RuntimeValue::String(Shared::new(input.into()))).is_err());
+    }
+
+    #[test]
+    fn test_parse_method_distinguishes_empty_and_url_methods() {
+        let empty_err = parse_method(&RuntimeValue::String(Shared::new("".into()))).unwrap_err();
+        assert_eq!(empty_err, Error::Runtime("http: missing HTTP method".to_string()));
+
+        let url_err = parse_method(&RuntimeValue::String(Shared::new("https://example.com/".into()))).unwrap_err();
+        assert_eq!(
+            url_err,
+            Error::Runtime("http: invalid HTTP method \"https://example.com/\"".to_string())
+        );
     }
 
     #[rstest]
