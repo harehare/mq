@@ -1,15 +1,17 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chromiumoxide::cdp::browser_protocol::page::EventLifecycleEvent;
 use futures::StreamExt;
 use reqwest::Client as ReqwestClient;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION, REFERER};
 use tokio::time::sleep;
 use url::Url;
+
+const MAX_REDIRECTS: usize = 10;
 
 /// Exponential backoff config for retrying failed requests.
 ///
@@ -52,7 +54,7 @@ impl RetryConfig {
     }
 }
 
-/// Default `Authorization` header credentials for a `reqwest`-based [`HttpClient`].
+/// `Authorization` header credentials for a `reqwest`-based [`HttpClient`].
 #[derive(Debug, Clone)]
 pub enum AuthConfig {
     /// `Authorization: Basic <base64(user:pass)>`.
@@ -67,6 +69,63 @@ pub enum AuthConfig {
         /// The bearer token.
         token: String,
     },
+}
+
+/// Headers and auth that are sent only to the origin they were issued for.
+///
+/// Every redirect hop is checked, so they never follow a request to another host or port.
+#[derive(Debug, Clone)]
+pub struct Credentials {
+    origin: Url,
+    headers: HeaderMap,
+    /// Basic auth from the origin's userinfo, set by the client constructor.
+    fallback_auth: Option<HeaderValue>,
+    /// Limit for one fetch including every redirect hop, set by the client constructor.
+    timeout: Option<Duration>,
+}
+
+impl Credentials {
+    /// Scopes `headers` and `auth` to the origin of `origin`.
+    ///
+    /// Userinfo in `origin` is used as Basic auth if neither of them sets `Authorization`
+    /// and the requested URL has no userinfo of its own.
+    ///
+    /// `auth`, if set, overrides any `Authorization` entry already in `headers`.
+    pub fn new(origin: Url, mut headers: HeaderMap, auth: Option<AuthConfig>) -> Result<Self, String> {
+        if let Some(auth) = auth {
+            let value = match auth {
+                AuthConfig::Basic { username, password } => {
+                    let credentials = format!("{}:{}", username, password.unwrap_or_default());
+                    format!("Basic {}", BASE64.encode(credentials))
+                }
+                AuthConfig::Bearer { token } => format!("Bearer {}", token),
+            };
+            let mut value = HeaderValue::from_str(&value).map_err(|e| format!("Invalid auth credentials: {}", e))?;
+            value.set_sensitive(true);
+            headers.insert(AUTHORIZATION, value);
+        }
+
+        Ok(Self {
+            origin,
+            headers,
+            fallback_auth: None,
+            timeout: None,
+        })
+    }
+
+    fn applies_to(&self, url: &Url) -> bool {
+        is_same_origin(&self.origin, url)
+    }
+}
+
+/// Same host and port as `origin`, also allowing the upgrade from `http` to `https` on default ports.
+fn is_same_origin(origin: &Url, url: &Url) -> bool {
+    let same_origin = url.scheme() == origin.scheme() && url.port_or_known_default() == origin.port_or_known_default();
+    let upgraded = origin.scheme() == "http"
+        && origin.port_or_known_default() == Some(80)
+        && url.scheme() == "https"
+        && url.port_or_known_default() == Some(443);
+    url.host_str() == origin.host_str() && (same_origin || upgraded)
 }
 
 /// Why a fetch failed.
@@ -161,8 +220,11 @@ pub struct Fetched {
 /// Enum for different HTTP client implementations
 #[derive(Debug, Clone)]
 pub enum HttpClient {
-    /// Plain HTTP client with retry settings.
-    Reqwest(ReqwestClient, RetryConfig),
+    /// Plain HTTP client with retry settings and origin-scoped credentials.
+    ///
+    /// With credentials, the client must not follow redirects itself
+    /// ([`reqwest::redirect::Policy::none`]); use [`HttpClient::new_reqwest_with_options`].
+    Reqwest(ReqwestClient, RetryConfig, Option<Arc<Credentials>>),
     /// WebDriver-driven browser with retry settings.
     Fantoccini(fantoccini::Client, RetryConfig),
     /// Headless Chrome via CDP.
@@ -185,6 +247,7 @@ impl Default for HttpClient {
                 .build()
                 .expect("Failed to build default reqwest client"),
             RetryConfig::default(),
+            None,
         )
     }
 }
@@ -192,60 +255,46 @@ impl Default for HttpClient {
 impl HttpClient {
     /// Create a new reqwest-based HTTP client optimized for single-domain crawling
     pub fn new_reqwest(timeout: f64) -> Result<Self, String> {
-        Self::new_reqwest_with_options(timeout, 3, RetryConfig::default(), HeaderMap::new(), None)
+        Self::new_reqwest_with_options(timeout, 3, RetryConfig::default(), None)
     }
 
     /// Create a new reqwest-based HTTP client optimized for multi-domain crawling
     pub fn new_reqwest_multi_domain(timeout: f64, max_idle_per_host: usize) -> Result<Self, String> {
-        Self::new_reqwest_with_options(
-            timeout,
-            max_idle_per_host,
-            RetryConfig::default(),
-            HeaderMap::new(),
-            None,
-        )
+        Self::new_reqwest_with_options(timeout, max_idle_per_host, RetryConfig::default(), None)
     }
 
-    /// Create a reqwest-based HTTP client with retry, default headers/cookies, and auth.
-    ///
-    /// `auth`, if set, overrides any `Authorization` entry already in `headers`.
+    /// Create a reqwest-based HTTP client with retry and origin-scoped headers/cookies/auth.
     pub fn new_reqwest_with_options(
         timeout: f64,
         max_idle_per_host: usize,
         retry_config: RetryConfig,
-        headers: HeaderMap,
-        auth: Option<AuthConfig>,
+        credentials: Option<Credentials>,
     ) -> Result<Self, String> {
-        let mut header_map = headers;
-
-        if let Some(auth) = auth {
-            let value = match auth {
-                AuthConfig::Basic { username, password } => {
-                    let credentials = format!("{}:{}", username, password.unwrap_or_default());
-                    format!("Basic {}", BASE64.encode(credentials))
-                }
-                AuthConfig::Bearer { token } => format!("Bearer {}", token),
-            };
-            let header_value = HeaderValue::from_str(&value).map_err(|e| format!("Invalid auth credentials: {}", e))?;
-            header_map.insert(AUTHORIZATION, header_value);
-        }
-
+        let timeout = Duration::from_secs(timeout as u64);
         let mut builder = ReqwestClient::builder()
             .user_agent(format!("mq crawler/0.1 ({})", env!("CARGO_PKG_HOMEPAGE")))
             .pool_max_idle_per_host(max_idle_per_host)
             .pool_idle_timeout(Duration::from_secs(90))
-            .timeout(Duration::from_secs(timeout as u64))
+            .timeout(timeout)
             .connect_timeout(Duration::from_secs(10))
             .tcp_keepalive(Duration::from_secs(120));
 
-        if !header_map.is_empty() {
-            builder = builder.default_headers(header_map);
+        let credentials = credentials.filter(|c| !c.headers.is_empty() || without_userinfo(&c.origin) != c.origin);
+        if credentials.is_some() {
+            // Redirects are followed in `send` so that each hop is checked against the origin.
+            builder = builder.redirect(reqwest::redirect::Policy::none());
         }
 
         let client = builder
             .build()
             .map_err(|e| format!("Failed to build reqwest client: {}", e))?;
-        Ok(Self::Reqwest(client, retry_config))
+        let credentials = credentials.map(|mut c| {
+            c.fallback_auth = url_auth(&client, &c.origin);
+            c.origin = without_userinfo(&c.origin);
+            c.timeout = Some(timeout);
+            Arc::new(c)
+        });
+        Ok(Self::Reqwest(client, retry_config, credentials))
     }
 
     /// Create a headless Chrome client that launches Chrome/Chromium automatically.
@@ -300,7 +349,7 @@ impl HttpClient {
 
     fn retry_config(&self) -> &RetryConfig {
         match self {
-            HttpClient::Reqwest(_, retry_config) => retry_config,
+            HttpClient::Reqwest(_, retry_config, _) => retry_config,
             HttpClient::Fantoccini(_, retry_config) => retry_config,
             HttpClient::Chromium(_, _, retry_config, _) => retry_config,
         }
@@ -330,7 +379,7 @@ impl HttpClient {
                         "Fetch attempt {}/{} failed for {}: {}. Retrying in {:?}.",
                         attempt,
                         retry_config.max_retries,
-                        url,
+                        without_userinfo(&url),
                         err,
                         backoff
                     );
@@ -353,19 +402,15 @@ impl HttpClient {
 
     async fn fetch_raw(&self, url: Url, options: FetchOptions) -> Result<Fetched, FetchError> {
         match self {
-            HttpClient::Reqwest(client, _) => {
-                let mut response = client
-                    .get(url.clone())
-                    .send()
-                    .await
-                    .map_err(|e| FetchError::network(format!("Failed to fetch URL {}: {}", url, e)))?;
+            HttpClient::Reqwest(client, _, credentials) => {
+                let mut response = send(client, credentials.as_deref(), &url).await?;
 
                 let final_url = response.url().clone();
                 let status = response.status();
                 if !status.is_success() {
                     return Err(FetchError::new(
                         FetchErrorKind::Status(status.as_u16()),
-                        format!("Request to {} failed with status: {}", url, status),
+                        format!("Request to {} failed with status: {}", without_userinfo(&url), status),
                     ));
                 }
 
@@ -381,7 +426,11 @@ impl HttpClient {
                 {
                     return Err(FetchError::new(
                         FetchErrorKind::NotHtml,
-                        format!("Response from {} is not HTML (Content-Type: {})", url, content_type),
+                        format!(
+                            "Response from {} is not HTML (Content-Type: {})",
+                            without_userinfo(&url),
+                            content_type
+                        ),
                     ));
                 }
 
@@ -412,11 +461,12 @@ impl HttpClient {
             }
             HttpClient::Fantoccini(client, _) => {
                 let url_str = url.as_str();
+                let shown = without_userinfo(&url);
 
                 client
                     .goto(url_str)
                     .await
-                    .map_err(|e| FetchError::network(format!("Fantoccini failed to navigate to {}: {}", url, e)))?;
+                    .map_err(|e| FetchError::network(format!("Fantoccini failed to navigate to {}: {}", shown, e)))?;
 
                 let page_source = client
                     .source()
@@ -445,7 +495,11 @@ impl HttpClient {
                     match page.event_listener::<EventLifecycleEvent>().await {
                         Ok(events) => Some(events),
                         Err(e) => {
-                            tracing::warn!("Failed to register networkIdle listener for {}: {}", url, e);
+                            tracing::warn!(
+                                "Failed to register networkIdle listener for {}: {}",
+                                without_userinfo(&url),
+                                e
+                            );
                             None
                         }
                     }
@@ -453,11 +507,12 @@ impl HttpClient {
                     None
                 };
 
+                let shown = without_userinfo(&url);
                 let result = async {
                     // Navigate to the target URL after the listener is in place.
                     page.goto(url.as_str())
                         .await
-                        .map_err(|e| format!("Chrome failed to navigate to {}: {}", url, e))?;
+                        .map_err(|e| format!("Chrome failed to navigate to {}: {}", shown, e))?;
 
                     // Now await the networkIdle event from the already-registered listener.
                     if let Some(mut events) = network_idle_listener {
@@ -492,7 +547,7 @@ impl HttpClient {
                                 Ok(_) => break,
                                 Err(_) => {
                                     if tokio::time::Instant::now() >= deadline {
-                                        tracing::warn!("Timed out waiting for selector '{}' on {}", selector, url);
+                                        tracing::warn!("Timed out waiting for selector '{}' on {}", selector, shown);
                                         break;
                                     }
                                     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -509,7 +564,7 @@ impl HttpClient {
                     let content = page
                         .content()
                         .await
-                        .map_err(|e| format!("Chrome failed to get content from {}: {}", url, e))?;
+                        .map_err(|e| format!("Chrome failed to get content from {}: {}", shown, e))?;
                     let final_url = page
                         .url()
                         .await
@@ -529,10 +584,100 @@ impl HttpClient {
     }
 }
 
+/// Sends a GET request, following redirects here when `credentials` are set.
+///
+/// Keeps what reqwest's own redirect handling provides: Basic auth from the URL's
+/// userinfo on the same origin, `Referer` (same origin only), and one timeout for all hops.
+async fn send(
+    client: &ReqwestClient,
+    credentials: Option<&Credentials>,
+    url: &Url,
+) -> Result<reqwest::Response, FetchError> {
+    let failed =
+        |reason: String| FetchError::network(format!("Failed to fetch URL {}: {}", without_userinfo(url), reason));
+    let Some(credentials) = credentials else {
+        return client.get(url.clone()).send().await.map_err(|e| failed(e.to_string()));
+    };
+
+    let deadline = credentials.timeout.map(|timeout| Instant::now() + timeout);
+    // A `Location` without userinfo would otherwise lose it.
+    let url_auth = url_auth(client, url);
+    let mut next = url.clone();
+    let mut referer = None;
+
+    for _ in 0..=MAX_REDIRECTS {
+        let mut headers = HeaderMap::new();
+        if let Some(referer) = referer.take() {
+            headers.insert(REFERER, referer);
+        }
+        // Later inserts win: start URL userinfo, then `url`'s userinfo, then configured headers.
+        let scoped = credentials.applies_to(&next);
+        if let Some(auth) = credentials.fallback_auth.as_ref().filter(|_| scoped) {
+            headers.insert(AUTHORIZATION, auth.clone());
+        }
+        if let Some(url_auth) = url_auth.as_ref().filter(|_| is_same_origin(url, &next)) {
+            headers.insert(AUTHORIZATION, url_auth.clone());
+        }
+        if scoped {
+            headers.extend(credentials.headers.clone());
+        }
+
+        let mut request = client.get(next.clone()).headers(headers);
+        if let Some(deadline) = deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(failed("operation timed out".to_string()));
+            }
+            request = request.timeout(remaining);
+        }
+        let response = request.send().await.map_err(|e| failed(e.to_string()))?;
+
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Ok(response);
+        }
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
+            .and_then(|location| next.join(location).ok());
+        let Some(location) = location else {
+            return Ok(response);
+        };
+        if is_same_origin(&next, &location) {
+            referer = referer_value(&next);
+        }
+        next = location;
+    }
+
+    Err(failed("too many redirects".to_string()))
+}
+
+/// The Basic auth header reqwest derives from `url`'s userinfo.
+fn url_auth(client: &ReqwestClient, url: &Url) -> Option<HeaderValue> {
+    let request = client.get(url.clone()).build().ok()?;
+    request.headers().get(AUTHORIZATION).cloned()
+}
+
+/// `url` with any username and password removed, safe to log or store.
+pub fn without_userinfo(url: &Url) -> Url {
+    let mut url = url.clone();
+    // These fail only for URLs that cannot carry userinfo in the first place.
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url
+}
+
+/// `url` without userinfo and fragment, as a `Referer` value.
+fn referer_value(url: &Url) -> Option<HeaderValue> {
+    let mut referer = without_userinfo(url);
+    referer.set_fragment(None);
+    HeaderValue::from_str(referer.as_str()).ok()
+}
+
 fn too_large(url: &Url, max: usize) -> FetchError {
     FetchError::new(
         FetchErrorKind::TooLarge,
-        format!("Response from {} exceeds the {} byte limit", url, max),
+        format!("Response from {} exceeds the {} byte limit", without_userinfo(url), max),
     )
 }
 
@@ -564,13 +709,13 @@ mod tests {
     #[test]
     fn test_default_client_creation() {
         let client = HttpClient::default();
-        assert!(matches!(client, HttpClient::Reqwest(_, _)));
+        assert!(matches!(client, HttpClient::Reqwest(..)));
     }
 
     #[test]
     fn test_new_reqwest_client() {
         let client = HttpClient::new_reqwest(30.0).unwrap();
-        assert!(matches!(client, HttpClient::Reqwest(_, _)));
+        assert!(matches!(client, HttpClient::Reqwest(..)));
         assert_eq!(client.retry_config(), &RetryConfig::default());
     }
 
@@ -580,14 +725,20 @@ mod tests {
             30.0,
             3,
             RetryConfig::default(),
-            HeaderMap::new(),
-            Some(AuthConfig::Basic {
-                username: "user".to_string(),
-                password: Some("pass".to_string()),
-            }),
+            Some(
+                Credentials::new(
+                    Url::parse("https://example.com").unwrap(),
+                    HeaderMap::new(),
+                    Some(AuthConfig::Basic {
+                        username: "user".to_string(),
+                        password: Some("pass".to_string()),
+                    }),
+                )
+                .unwrap(),
+            ),
         )
         .unwrap();
-        assert!(matches!(client, HttpClient::Reqwest(_, _)));
+        assert!(matches!(client, HttpClient::Reqwest(..)));
     }
 
     #[test]
@@ -596,13 +747,19 @@ mod tests {
             30.0,
             3,
             RetryConfig::default(),
-            HeaderMap::new(),
-            Some(AuthConfig::Bearer {
-                token: "secret-token".to_string(),
-            }),
+            Some(
+                Credentials::new(
+                    Url::parse("https://example.com").unwrap(),
+                    HeaderMap::new(),
+                    Some(AuthConfig::Bearer {
+                        token: "secret-token".to_string(),
+                    }),
+                )
+                .unwrap(),
+            ),
         )
         .unwrap();
-        assert!(matches!(client, HttpClient::Reqwest(_, _)));
+        assert!(matches!(client, HttpClient::Reqwest(..)));
     }
 
     #[test]
@@ -669,6 +826,523 @@ mod tests {
         );
     }
 
+    #[rstest::rstest]
+    #[case("https://example.com", "https://example.com/a", true)]
+    #[case("https://example.com", "https://EXAMPLE.com:443/a", true)]
+    #[case("http://example.com", "https://example.com/a", true)]
+    #[case("https://example.com", "http://example.com/a", false)]
+    #[case("https://example.com", "https://example.com:8443/a", false)]
+    #[case("http://example.com:8080", "https://example.com/a", false)]
+    #[case("https://example.com", "https://docs.example.com/a", false)]
+    #[case("https://example.com", "https://example.com.evil.test/a", false)]
+    fn test_credentials_applies_to(#[case] origin: &str, #[case] url: &str, #[case] expected: bool) {
+        let credentials = Credentials::new(Url::parse(origin).unwrap(), HeaderMap::new(), None).unwrap();
+        assert_eq!(credentials.applies_to(&Url::parse(url).unwrap()), expected);
+    }
+
+    #[tokio::test]
+    async fn test_credentials_stay_on_origin() {
+        use httpmock::{Method::GET, MockServer};
+
+        let start = MockServer::start_async().await;
+        let other = MockServer::start_async().await;
+
+        // Matched first, so any request leaking a credential to `other` lands here.
+        let mut leaks = Vec::new();
+        for name in ["authorization", "cookie", "x-api-key"] {
+            leaks.push(
+                other
+                    .mock_async(|when, then| {
+                        when.header_exists(name);
+                        then.status(500);
+                    })
+                    .await,
+            );
+        }
+        let other_page = other
+            .mock_async(|when, then| {
+                when.method(GET).path("/page");
+                then.status(200).body("other");
+            })
+            .await;
+        other
+            .mock_async(|when, then| {
+                when.method(GET).path("/back");
+                then.status(302).header("location", start.url("/private"));
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/out");
+                then.status(302).header("location", other.url("/page"));
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/local");
+                then.status(307).header("location", "/private");
+            })
+            .await;
+        let private = start
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/private")
+                    .header("authorization", "Bearer secret")
+                    .header("cookie", "session=abc")
+                    .header("x-api-key", "key");
+                then.status(200).body("private");
+            })
+            .await;
+
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", HeaderValue::from_static("session=abc"));
+        headers.insert("x-api-key", HeaderValue::from_static("key"));
+        let auth = AuthConfig::Bearer {
+            token: "secret".to_string(),
+        };
+        let credentials = Credentials::new(Url::parse(&start.url("/")).unwrap(), headers, Some(auth)).unwrap();
+        let client = HttpClient::new_reqwest_with_options(5.0, 3, RetryConfig::disabled(), Some(credentials)).unwrap();
+        let fetch = |url: String| client.fetch_with(Url::parse(&url).unwrap(), FetchOptions::default());
+
+        assert_eq!(fetch(start.url("/local")).await.unwrap().content, "private");
+        let redirected = fetch(start.url("/out")).await.unwrap();
+        assert_eq!(redirected.content, "other");
+        assert_eq!(redirected.final_url.as_str(), other.url("/page"));
+        assert_eq!(fetch(other.url("/page")).await.unwrap().content, "other");
+        assert_eq!(fetch(other.url("/back")).await.unwrap().content, "private");
+
+        for leak in leaks {
+            assert_eq!(leak.calls_async().await, 0);
+        }
+        assert_eq!(other_page.calls_async().await, 2);
+        assert_eq!(private.calls_async().await, 2);
+    }
+
+    fn header_client(start: &httpmock::MockServer, timeout: f64) -> HttpClient {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", HeaderValue::from_static("key"));
+        let credentials = Credentials::new(Url::parse(&start.url("/")).unwrap(), headers, None).unwrap();
+        HttpClient::new_reqwest_with_options(timeout, 3, RetryConfig::disabled(), Some(credentials)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_url_auth_survives_same_origin_redirect() {
+        use httpmock::{Method::GET, MockServer};
+
+        let start = MockServer::start_async().await;
+        let other = MockServer::start_async().await;
+        let leak = other
+            .mock_async(|when, then| {
+                when.header_exists("authorization");
+                then.status(500);
+            })
+            .await;
+        other
+            .mock_async(|when, then| {
+                when.method(GET).path("/page");
+                then.status(200).body("other");
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/local");
+                then.status(302).header("location", start.url("/private"));
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/out");
+                then.status(302).header("location", other.url("/page"));
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/private")
+                    .header("authorization", "Basic YWxpY2U6cGFzcw==");
+                then.status(200).body("private");
+            })
+            .await;
+
+        let client = header_client(&start, 5.0);
+        let fetch = |path: &str| {
+            let mut url = Url::parse(&start.url(path)).unwrap();
+            url.set_username("alice").unwrap();
+            url.set_password(Some("pass")).unwrap();
+            client.fetch_with(url, FetchOptions::default())
+        };
+
+        assert_eq!(fetch("/local").await.unwrap().content, "private");
+        assert_eq!(fetch("/out").await.unwrap().content, "other");
+        assert_eq!(leak.calls_async().await, 0);
+    }
+
+    #[tokio::test]
+    async fn test_referer_is_sent_on_same_origin_redirect_only() {
+        use httpmock::{Method::GET, MockServer};
+
+        let start = MockServer::start_async().await;
+        let other = MockServer::start_async().await;
+        let leak = other
+            .mock_async(|when, then| {
+                when.header_exists("referer");
+                then.status(500);
+            })
+            .await;
+        other
+            .mock_async(|when, then| {
+                when.method(GET).path("/page");
+                then.status(200).body("other");
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/download");
+                then.status(302).header("location", "/viewer");
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/out");
+                then.status(302).header("location", other.url("/page"));
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/viewer")
+                    .header("referer", start.url("/download"))
+                    .header("x-api-key", "key");
+                then.status(200).body("viewer");
+            })
+            .await;
+
+        let client = header_client(&start, 5.0);
+        let fetch = |url: String| client.fetch_with(Url::parse(&url).unwrap(), FetchOptions::default());
+
+        assert_eq!(fetch(start.url("/download#top")).await.unwrap().content, "viewer");
+        assert_eq!(fetch(start.url("/out")).await.unwrap().content, "other");
+        assert_eq!(leak.calls_async().await, 0);
+    }
+
+    #[tokio::test]
+    async fn test_timeout_covers_all_redirect_hops() {
+        use httpmock::{Method::GET, MockServer};
+
+        let start = MockServer::start_async().await;
+        let delay = Duration::from_millis(600);
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/slow");
+                then.status(302).header("location", "/page").delay(delay);
+            })
+            .await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET).path("/page");
+                then.status(200).body("page").delay(delay);
+            })
+            .await;
+
+        let client = header_client(&start, 1.0);
+        let url = Url::parse(&start.url("/slow")).unwrap();
+        let error = client.fetch_with(url, FetchOptions::default()).await.unwrap_err();
+
+        assert_eq!(error.kind, FetchErrorKind::Network);
+    }
+
+    #[tokio::test]
+    async fn test_start_url_userinfo_applies_to_its_whole_origin() {
+        use httpmock::{Method::GET, MockServer};
+
+        let start = MockServer::start_async().await;
+        start
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/next")
+                    .header("authorization", "Basic YWxpY2U6cEBzcw==");
+                then.status(200).body("next");
+            })
+            .await;
+
+        let mut origin = Url::parse(&start.url("/")).unwrap();
+        origin.set_username("alice").unwrap();
+        origin.set_password(Some("p@ss")).unwrap();
+        let credentials = Credentials::new(origin, HeaderMap::new(), None).unwrap();
+        let client = HttpClient::new_reqwest_with_options(5.0, 3, RetryConfig::disabled(), Some(credentials)).unwrap();
+        let url = Url::parse(&start.url("/next")).unwrap();
+
+        assert_eq!(client.fetch(url).await.unwrap(), "next");
+    }
+
+    #[rstest::rstest]
+    #[case::status(FetchOptions::default(), "/missing")]
+    #[case::too_large(FetchOptions { max_bytes: Some(1), ..Default::default() }, "/big")]
+    #[case::not_html(FetchOptions { html_only: true, ..Default::default() }, "/json")]
+    #[tokio::test]
+    async fn test_errors_omit_url_password(#[case] options: FetchOptions, #[case] path: &str) {
+        use httpmock::{Method::GET, MockServer};
+
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/big");
+                then.status(200).body("big");
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/json");
+                then.status(200).header("content-type", "application/json").body("{}");
+            })
+            .await;
+        let url = with_userinfo(&server.url(path), "alice", Some("hunter2"));
+
+        let client = HttpClient::new_reqwest(5.0).unwrap();
+        let error = client.fetch_with(url, options).await.unwrap_err();
+
+        assert!(!error.message.contains("hunter2"), "{}", error.message);
+        assert!(error.message.contains(path));
+    }
+
+    fn with_userinfo(url: &str, username: &str, password: Option<&str>) -> Url {
+        let mut url = Url::parse(url).unwrap();
+        url.set_username(username).unwrap();
+        url.set_password(password).unwrap();
+        url
+    }
+
+    #[rstest::rstest]
+    #[case("https://alice:pass@example.com/a?q=1#top", "https://example.com/a?q=1#top")]
+    #[case("https://alice@example.com/", "https://example.com/")]
+    #[case("https://:pass@example.com/", "https://example.com/")]
+    #[case("https://example.com:8443/a", "https://example.com:8443/a")]
+    #[case("file:///tmp/robots.txt", "file:///tmp/robots.txt")]
+    fn test_without_userinfo(#[case] url: &str, #[case] expected: &str) {
+        assert_eq!(without_userinfo(&Url::parse(url).unwrap()).as_str(), expected);
+    }
+
+    #[test]
+    fn test_referer_value_strips_userinfo_and_fragment() {
+        let url = Url::parse("https://alice:pass@example.com/a?q=1#top").unwrap();
+        assert_eq!(referer_value(&url).unwrap(), "https://example.com/a?q=1");
+    }
+
+    #[rstest::rstest]
+    #[case::username_and_password(("alice", Some("pass")), None, "Basic YWxpY2U6cGFzcw==")]
+    #[case::username_only(("alice", None), None, "Basic YWxpY2U6")]
+    #[case::percent_encoded(("alice", Some("p@ss")), None, "Basic YWxpY2U6cEBzcw==")]
+    #[case::basic_auth_wins(
+        ("alice", Some("pass")),
+        Some(AuthConfig::Basic { username: "bob".to_string(), password: Some("secret".to_string()) }),
+        "Basic Ym9iOnNlY3JldA=="
+    )]
+    #[case::bearer_wins(
+        ("alice", Some("pass")),
+        Some(AuthConfig::Bearer { token: "token".to_string() }),
+        "Bearer token"
+    )]
+    #[tokio::test]
+    async fn test_authorization_from_start_url(
+        #[case] userinfo: (&str, Option<&str>),
+        #[case] auth: Option<AuthConfig>,
+        #[case] expected: &str,
+    ) {
+        use httpmock::{Method::GET, MockServer};
+
+        let server = MockServer::start_async().await;
+        let page = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/page").header("authorization", expected);
+                then.status(200).body("ok");
+            })
+            .await;
+        let origin = with_userinfo(&server.url("/"), userinfo.0, userinfo.1);
+        let credentials = Credentials::new(origin.clone(), HeaderMap::new(), auth).unwrap();
+        let client = HttpClient::new_reqwest_with_options(5.0, 3, RetryConfig::disabled(), Some(credentials)).unwrap();
+
+        // With and without userinfo, as for the start URL and the links found on it.
+        let mut start = origin;
+        start.set_path("/page");
+        client.fetch(start).await.unwrap();
+        client.fetch(Url::parse(&server.url("/page")).unwrap()).await.unwrap();
+
+        assert_eq!(page.calls_async().await, 2);
+    }
+
+    #[tokio::test]
+    async fn test_start_url_userinfo_stays_on_origin() {
+        use httpmock::MockServer;
+
+        let start = MockServer::start_async().await;
+        let other = MockServer::start_async().await;
+        let leak = other
+            .mock_async(|when, then| {
+                when.header_exists("authorization");
+                then.status(500);
+            })
+            .await;
+        let origin = with_userinfo(&start.url("/"), "alice", Some("pass"));
+        let credentials = Credentials::new(origin, HeaderMap::new(), None).unwrap();
+        let client = HttpClient::new_reqwest_with_options(5.0, 3, RetryConfig::disabled(), Some(credentials)).unwrap();
+
+        let _ = client.fetch(Url::parse(&other.url("/page")).unwrap()).await;
+
+        assert_eq!(leak.calls_async().await, 0);
+    }
+
+    #[rstest::rstest]
+    #[case(301)]
+    #[case(302)]
+    #[case(303)]
+    #[case(307)]
+    #[case(308)]
+    #[tokio::test]
+    async fn test_redirect_status_is_followed(#[case] status: u16) {
+        use httpmock::{Method::GET, MockServer};
+
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/from");
+                then.status(status).header("location", "to");
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/to").header("x-api-key", "key");
+                then.status(200).body("to");
+            })
+            .await;
+
+        let url = Url::parse(&server.url("/from")).unwrap();
+        let fetched = header_client(&server, 5.0)
+            .fetch_with(url, FetchOptions::default())
+            .await
+            .unwrap();
+
+        assert_eq!(fetched.content, "to");
+        assert_eq!(fetched.final_url.as_str(), server.url("/to"));
+    }
+
+    #[rstest::rstest]
+    #[case::not_a_redirect_status(300, Some("/to"))]
+    #[case::missing_location(302, None)]
+    #[tokio::test]
+    async fn test_redirect_is_not_followed(#[case] status: u16, #[case] location: Option<&str>) {
+        use httpmock::{Method::GET, MockServer};
+
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/from");
+                let then = then.status(status);
+                if let Some(location) = location {
+                    then.header("location", location);
+                }
+            })
+            .await;
+
+        let url = Url::parse(&server.url("/from")).unwrap();
+        let error = header_client(&server, 5.0)
+            .fetch_with(url, FetchOptions::default())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind, FetchErrorKind::Status(status));
+    }
+
+    #[rstest::rstest]
+    #[case::at_limit(MAX_REDIRECTS, true)]
+    #[case::over_limit(MAX_REDIRECTS + 1, false)]
+    #[tokio::test]
+    async fn test_redirect_limit(#[case] hops: usize, #[case] succeeds: bool) {
+        use httpmock::{Method::GET, MockServer};
+
+        let server = MockServer::start_async().await;
+        for hop in 0..hops {
+            server
+                .mock_async(|when, then| {
+                    when.method(GET).path(format!("/{hop}"));
+                    then.status(302).header("location", format!("/{}", hop + 1));
+                })
+                .await;
+        }
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path(format!("/{hops}"));
+                then.status(200).body("end");
+            })
+            .await;
+
+        let url = with_userinfo(&server.url("/0"), "alice", Some("hunter2"));
+        let result = header_client(&server, 5.0)
+            .fetch_with(url, FetchOptions::default())
+            .await;
+
+        match result {
+            Ok(fetched) => assert!(succeeds && fetched.content == "end"),
+            Err(error) => {
+                assert!(!succeeds, "{}", error.message);
+                assert!(error.message.contains("too many redirects"));
+                assert!(!error.message.contains("hunter2"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_configured_referer_wins() {
+        use httpmock::{Method::GET, MockServer};
+
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/from");
+                then.status(302).header("location", "/to");
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/to")
+                    .header("referer", "https://referer.invalid/");
+                then.status(200).body("to");
+            })
+            .await;
+
+        let mut headers = HeaderMap::new();
+        headers.insert(REFERER, HeaderValue::from_static("https://referer.invalid/"));
+        let credentials = Credentials::new(Url::parse(&server.url("/")).unwrap(), headers, None).unwrap();
+        let client = HttpClient::new_reqwest_with_options(5.0, 3, RetryConfig::disabled(), Some(credentials)).unwrap();
+
+        assert_eq!(
+            client.fetch(Url::parse(&server.url("/from")).unwrap()).await.unwrap(),
+            "to"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_timeout_applies_without_redirect() {
+        use httpmock::{Method::GET, MockServer};
+
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/slow");
+                then.status(200).delay(Duration::from_millis(1500));
+            })
+            .await;
+
+        let url = with_userinfo(&server.url("/slow"), "alice", Some("hunter2"));
+        let error = header_client(&server, 1.0)
+            .fetch_with(url, FetchOptions::default())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind, FetchErrorKind::Network);
+        assert!(!error.message.contains("hunter2"), "{}", error.message);
+    }
+
     #[test]
     fn test_retry_config_disabled() {
         let retry_config = RetryConfig::disabled();
@@ -693,7 +1367,7 @@ mod tests {
             max_backoff: Duration::from_millis(5),
             backoff_multiplier: 2.0,
         };
-        let client = HttpClient::new_reqwest_with_options(5.0, 3, retry_config, HeaderMap::new(), None).unwrap();
+        let client = HttpClient::new_reqwest_with_options(5.0, 3, retry_config, None).unwrap();
         let url = Url::parse(&format!("http://{}/flaky", server.address())).unwrap();
 
         let result = client.fetch(url).await;
@@ -719,7 +1393,7 @@ mod tests {
             max_backoff: Duration::from_millis(5),
             backoff_multiplier: 2.0,
         };
-        let client = HttpClient::new_reqwest_with_options(5.0, 3, retry_config, HeaderMap::new(), None).unwrap();
+        let client = HttpClient::new_reqwest_with_options(5.0, 3, retry_config, None).unwrap();
         let url = Url::parse(&format!("http://{}/missing", server.address())).unwrap();
 
         let result = client.fetch(url).await;

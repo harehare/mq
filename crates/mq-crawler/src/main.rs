@@ -4,6 +4,7 @@ use clap::Parser;
 use fantoccini::wd::TimeoutConfiguration;
 use miette::miette;
 use mq_crawler::crawler::{Crawler, CrawlerOptions};
+use mq_crawler::http_client::without_userinfo;
 use std::process::ExitCode;
 use tracing::level_filters::LevelFilter;
 use url::Url;
@@ -156,16 +157,16 @@ struct CliArgs {
     /// Retry delay multiplier per failed attempt.
     #[clap(long, default_value_t = 2.0)]
     retry_backoff_multiplier: f64,
-    /// Custom header ("Key: Value"), repeatable. Non-browser crawling only.
+    /// Custom header ("Key: Value"), repeatable. Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long = "header", value_name = "KEY: VALUE")]
     headers: Vec<String>,
-    /// Cookie ("name=value"), repeatable, combined into one Cookie header. Non-browser crawling only.
+    /// Cookie ("name=value"), repeatable, combined into one Cookie header. Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long, value_name = "NAME=VALUE")]
     cookie: Vec<String>,
-    /// HTTP Basic auth ("username:password"). Non-browser crawling only.
+    /// HTTP Basic auth ("username:password"). Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long, value_name = "USER:PASS", conflicts_with = "bearer_token")]
     basic_auth: Option<String>,
-    /// Bearer token for "Authorization: Bearer <token>". Non-browser crawling only.
+    /// Bearer token for "Authorization: Bearer <token>". Sent to the start URL's origin only. Non-browser crawling only.
     #[clap(long, value_name = "TOKEN", conflicts_with = "basic_auth")]
     bearer_token: Option<String>,
     /// Log more on stderr: -v adds info messages and crawl statistics, -vv adds debug messages.
@@ -258,8 +259,8 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(args: CliArgs) -> miette::Result<()> {
-    tracing::info!("Initializing crawler for URL: {}", args.url);
+async fn run(mut args: CliArgs) -> miette::Result<()> {
+    tracing::info!("Initializing crawler for URL: {}", without_userinfo(&args.url));
 
     // Build the effective allowed domains list.
     // When --allowed-domains is provided, always include the start URL's domain as well.
@@ -299,10 +300,20 @@ async fn run(args: CliArgs) -> miette::Result<()> {
             .map(|token| mq_crawler::http_client::AuthConfig::Bearer { token })
     };
 
-    if (args.webdriver_url.is_some() || args.headless) && (!header_map.is_empty() || auth.is_some()) {
+    let has_credentials = !header_map.is_empty() || auth.is_some();
+    if (args.webdriver_url.is_some() || args.headless) && has_credentials {
         tracing::warn!(
             "--header, --cookie, --basic-auth, and --bearer-token only apply to non-browser crawling and will be ignored."
         );
+    }
+
+    // Scoped to the start URL's origin, whatever --allowed-domains permits.
+    let credentials =
+        mq_crawler::http_client::Credentials::new(args.url.clone(), header_map, auth).map_err(|e| miette!(e))?;
+    // `credentials` now holds any userinfo, so keep it out of logs and output.
+    // Browsers authenticate from the URL itself.
+    if args.webdriver_url.is_none() && !args.headless {
+        args.url = without_userinfo(&args.url);
     }
 
     let client = if let Some(url) = args.webdriver_url {
@@ -312,7 +323,7 @@ async fn run(args: CliArgs) -> miette::Result<()> {
                     .map_err(|e| miette!("Failed to create rustls client builder: {}", e))?
                     .connect(url.as_ref())
                     .await
-                    .map_err(|e| miette!("Failed to connect to WebDriver at {}: {}", url, e))?;
+                    .map_err(|e| miette!("Failed to connect to WebDriver at {}: {}", without_userinfo(&url), e))?;
 
                 fantoccini_client
                     .update_timeouts(TimeoutConfiguration::new(
@@ -366,22 +377,17 @@ async fn run(args: CliArgs) -> miette::Result<()> {
                     e
                 )
             })?
-    } else if effective_allowed.is_some() {
-        mq_crawler::http_client::HttpClient::new_reqwest_with_options(
-            args.page_load_timeout,
-            args.concurrency.max(5),
-            retry_config,
-            header_map,
-            auth,
-        )
-        .map_err(|e| miette!(e))?
     } else {
+        let max_idle_per_host = if effective_allowed.is_some() {
+            args.concurrency.max(5)
+        } else {
+            3
+        };
         mq_crawler::http_client::HttpClient::new_reqwest_with_options(
             args.page_load_timeout,
-            3,
+            max_idle_per_host,
             retry_config,
-            header_map,
-            auth,
+            Some(credentials),
         )
         .map_err(|e| miette!(e))?
     };
@@ -393,13 +399,14 @@ async fn run(args: CliArgs) -> miette::Result<()> {
     };
 
     let sitemap_seed_urls = if let Some(ref sitemap_url) = args.sitemap {
-        tracing::info!("Fetching seed URLs from sitemap: {}", sitemap_url);
+        let shown = without_userinfo(sitemap_url);
+        tracing::info!("Fetching seed URLs from sitemap: {}", shown);
         match mq_crawler::sitemap::fetch_sitemap_urls(&client, sitemap_url).await {
             Ok(urls) => {
                 tracing::info!("Discovered {} seed URL(s) from sitemap.", urls.len());
                 urls
             }
-            Err(e) => return Err(miette!("Failed to fetch sitemap {}: {}", sitemap_url, e)),
+            Err(e) => return Err(miette!("Failed to fetch sitemap {}: {}", shown, e)),
         }
     } else {
         Vec::new()

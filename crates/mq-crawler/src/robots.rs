@@ -118,7 +118,6 @@ mod tests {
     use super::*;
     use crate::http_client::RetryConfig;
     use httpmock::{Method::GET, MockServer};
-    use reqwest::header::HeaderMap;
     use std::sync::Once;
     use tokio::runtime::Runtime;
 
@@ -141,7 +140,7 @@ mod tests {
     }
 
     fn no_retry_client() -> HttpClient {
-        HttpClient::new_reqwest_with_options(30.0, 3, RetryConfig::disabled(), HeaderMap::new(), None).unwrap()
+        HttpClient::new_reqwest_with_options(30.0, 3, RetryConfig::disabled(), None).unwrap()
     }
 
     #[test]

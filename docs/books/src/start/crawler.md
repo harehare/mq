@@ -184,7 +184,11 @@ mq-crawl --max-retries 0 https://example.com
 
 ### Custom Headers, Cookies & Authentication
 
-Use `--header`, `--cookie`, `--basic-auth`, or `--bearer-token` to crawl sites that require authentication. These apply to standard (non-browser) crawling only; they are ignored with `--headless` or `-U/--webdriver-url`:
+Use `--header`, `--cookie`, `--basic-auth`, or `--bearer-token` to crawl sites that require authentication. These apply to standard (non-browser) crawling only; they are ignored with `--headless` or `-U/--webdriver-url`.
+
+They are sent only to the start URL's origin (same scheme, host and port; an `http` to `https` upgrade on default ports also counts). Other `--allowed-domains` hosts, off-origin redirects, sitemaps and robots.txt files on other origins are requested without them.
+
+Userinfo in the start URL (`https://alice:s3cret@example.com`) works like `--basic-auth` and is removed from logs and output. `--basic-auth`, `--bearer-token` and an `Authorization` header take precedence. With `--headless` or `-U/--webdriver-url` the browser authenticates from the URL, so it stays there:
 
 ```bash
 # Custom header
