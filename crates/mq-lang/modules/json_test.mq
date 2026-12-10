@@ -275,9 +275,9 @@ def test_merge3_ours_edits_alone_apply_cleanly(xs, ys):
   | assert_eq(result, {"value": ours, "conflicts": []})
 end
 
-# JSON has no inf/NaN, so they are written as null.
-def test_json_stringify_non_finite_numbers_are_null():
-  assert_eq(json::json_stringify([pow(10, 400), sub(0, pow(10, 400)), 1]), "[null, null, 1]")
+# JSON has no inf/NaN: infinities are clamped and NaN is null.
+def test_json_stringify_non_finite_numbers():
+  assert_eq(json::json_stringify([infinite(), 0 - infinite(), nan()]), "[1.7976931348623157e+308, -1.7976931348623157e+308, null]")
 end
 
 # @parametrize([

@@ -2,6 +2,7 @@
 //!
 //! Converts [`mq_lang::RuntimeValue`]s into YAML by first merging them into a
 //! [`serde_json::Value`] (see [`crate::json`]) and serializing that with `yaml-rust2`.
+//! Non-finite numbers are written as `.inf`, `-.inf` and `.nan`.
 
 use miette::miette;
 use yaml_rust2::{Yaml, YamlEmitter, yaml::Hash};
@@ -60,10 +61,40 @@ fn json_to_yaml(value: &serde_json::Value) -> Yaml {
     }
 }
 
+/// Like [`json_to_yaml`], but keeps the non-finite numbers that JSON cannot hold.
+fn runtime_value_to_yaml(value: &mq_lang::RuntimeValue) -> Yaml {
+    match value {
+        mq_lang::RuntimeValue::Number(n) if !n.is_finite() => Yaml::Real(
+            match n.value() {
+                v if v.is_nan() => ".nan",
+                v if v > 0.0 => ".inf",
+                _ => "-.inf",
+            }
+            .to_string(),
+        ),
+        mq_lang::RuntimeValue::Array(items) => Yaml::Array(items.iter().map(runtime_value_to_yaml).collect()),
+        mq_lang::RuntimeValue::Dict(map) => Yaml::Hash(
+            map.iter()
+                .map(|(k, v)| (string_to_yaml(&k.to_string()), runtime_value_to_yaml(v)))
+                .collect(),
+        ),
+        mq_lang::RuntimeValue::Markdown(node, _) => {
+            json_to_yaml(&serde_json::to_value(node.as_ref()).unwrap_or(serde_json::Value::Null))
+        }
+        other => json_to_yaml(&other.clone().to_json_value()),
+    }
+}
+
 /// Converts a list of [`mq_lang::RuntimeValue`]s into a YAML string.
 pub(crate) fn runtime_values_to_yaml(runtime_values: &[mq_lang::RuntimeValue]) -> miette::Result<String> {
-    let value = super::json::runtime_values_to_json_value(runtime_values);
-    let yaml_value = json_to_yaml(&value);
+    let yaml_value = match super::json::lone_value(runtime_values) {
+        Some(value) => runtime_value_to_yaml(value),
+        None => Yaml::Array(
+            super::json::output_values(runtime_values)
+                .map(runtime_value_to_yaml)
+                .collect(),
+        ),
+    };
     let mut yaml_str = String::new();
 
     YamlEmitter::new(&mut yaml_str)
@@ -101,6 +132,17 @@ mod tests {
     #[case("1-2-3", "1-2-3")]
     fn test_ambiguous_strings_are_quoted(#[case] input: &str, #[case] expected: &str) {
         let values = vec![RuntimeValue::String(Shared::new(input.to_string()))];
+        assert_eq!(runtime_values_to_yaml(&values).unwrap().trim(), expected);
+    }
+
+    #[rstest::rstest]
+    #[case(f64::INFINITY, "- .inf")]
+    #[case(f64::NEG_INFINITY, "- -.inf")]
+    #[case(f64::NAN, "- .nan")]
+    fn test_non_finite_numbers(#[case] number: f64, #[case] expected: &str) {
+        let values = vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(
+            number.into(),
+        )]))];
         assert_eq!(runtime_values_to_yaml(&values).unwrap().trim(), expected);
     }
 

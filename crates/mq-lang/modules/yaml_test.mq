@@ -63,6 +63,11 @@ def test_yaml_parse_infinity():
   | assert_eq(result["down"] < -1000000, true)
 end
 
+def test_yaml_stringify_non_finite():
+  let result = yaml::yaml_stringify({"a": infinite(), "b": 0 - infinite(), "c": nan()})
+  | assert_eq(result, "a: .inf\nb: -.inf\nc: .nan")
+end
+
 def test_yaml_parse_non_string_keys():
   assert_eq(yaml::yaml_parse("1: a\ntrue: b\n1.5: c"), {"1": "a", "true": "b", "1.5": "c"})
 end

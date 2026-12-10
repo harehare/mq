@@ -840,6 +840,26 @@ impl RuntimeValue {
         }
     }
 
+    /// Replaces every non-finite number, including nested ones, with the result of `replace`.
+    pub fn replace_non_finite(self, replace: &impl Fn(f64) -> RuntimeValue) -> RuntimeValue {
+        match self {
+            RuntimeValue::Number(n) if !n.is_finite() => replace(n.value()),
+            RuntimeValue::Array(arr) => RuntimeValue::Array(Shared::new(
+                Shared::unwrap_or_clone(arr)
+                    .into_iter()
+                    .map(|v| v.replace_non_finite(replace))
+                    .collect(),
+            )),
+            RuntimeValue::Dict(map) => RuntimeValue::Dict(Shared::new(
+                Shared::unwrap_or_clone(map)
+                    .into_iter()
+                    .map(|(k, v)| (k, v.replace_non_finite(replace)))
+                    .collect(),
+            )),
+            other => other,
+        }
+    }
+
     /// Converts the value to a JSON value; unrepresentable values become null.
     pub fn to_json_value(self) -> serde_json::Value {
         use base64::Engine;

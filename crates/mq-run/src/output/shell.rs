@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use super::json::runtime_values_to_json_value;
+use super::json::{replace_non_finite, runtime_values_to_json_value};
 
 /// Prefix prepended to every variable name unless `--shell-prefix` overrides it.
 pub(crate) const DEFAULT_PREFIX: &str = "MQ_";
@@ -22,7 +22,8 @@ pub(crate) fn runtime_values_to_shell(
     prefix: &str,
 ) -> miette::Result<String> {
     validate_prefix(prefix)?;
-    let value = runtime_values_to_json_value(runtime_values);
+    let runtime_values = replace_non_finite(runtime_values, |n| n.to_string().into());
+    let value = runtime_values_to_json_value(&runtime_values);
     let mut out = String::new();
     let mut seen = HashSet::new();
     write_shell(&mut out, &mut seen, prefix, "", &value)?;
@@ -281,5 +282,15 @@ mod tests {
     #[case("a b")]
     fn test_shell_invalid_prefix(#[case] prefix: &str) {
         assert!(runtime_values_to_shell(&dict(&[("a", "1")]), prefix).is_err());
+    }
+
+    #[test]
+    fn test_non_finite_number() {
+        let values = vec![mq_lang::RuntimeValue::Number(f64::INFINITY.into())];
+        assert!(
+            runtime_values_to_shell(&values, DEFAULT_PREFIX)
+                .unwrap()
+                .contains("MQ_value=inf")
+        );
     }
 }

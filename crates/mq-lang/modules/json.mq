@@ -61,12 +61,21 @@ def _json_wrap(open, close, items, indent, depth):
     end
 end
 
+# JSON has no inf/NaN; clamp infinities and emit null for NaN, like jq does.
+def _json_number(value):
+  if (is_nan(value)):
+    "null"
+  elif (is_infinite(value)):
+    if (value > 0): "1.7976931348623157e+308" else: "-1.7976931348623157e+308"
+  else:
+    to_string(value)
+end
+
 def _json_stringify(data, indent, depth):
   if (is_string(data)):
     "\"" + _json_escape_string(data) + "\""
   elif (is_number(data)):
-    # JSON has no inf/NaN; emit null like JSON.stringify does.
-    if (in(["inf", "-inf", "NaN"], to_string(data))): "null" else: to_string(data)
+    _json_number(data)
   elif (is_bool(data)):
     to_string(data)
   elif (is_none(data)):

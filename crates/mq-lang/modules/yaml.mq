@@ -36,6 +36,16 @@ def _yaml_scalar(str):
     str
 end
 
+# YAML spells non-finite numbers `.inf`, `-.inf` and `.nan`.
+def _yaml_number(value):
+  if (is_nan(value)):
+    ".nan"
+  elif (is_infinite(value)):
+    if (value > 0): ".inf" else: "-.inf"
+  else:
+    to_string(value)
+end
+
 # True for a non-empty array or dict, which is written as an indented block.
 def _yaml_is_block(value):
   if (is_array(value)):
@@ -61,7 +71,7 @@ def _yaml_stringify_value(value, indent_level):
   | if (is_string(value)):
       _yaml_scalar(value)
     elif (is_number(value)):
-      to_string(value)
+      _yaml_number(value)
     elif (is_bool(value)):
       if (value): "true" else: "false"
     elif (is_none(value)):
