@@ -519,6 +519,7 @@ fn register_string(ctx: &mut InferenceContext) {
 
     // Character/codepoint conversion
     register_unary(ctx, "explode", text(), Type::array(Type::Number));
+    register_unary(ctx, "chars", text(), Type::array(Type::String));
     register_unary(ctx, "implode", Type::array(Type::Number), Type::String);
 
     // String properties
