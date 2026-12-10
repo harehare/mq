@@ -27,6 +27,9 @@ resolver = "3"
 missing_docs = "warn"
 unexpected_cfgs = {level = "warn", check-cfg = ["cfg(kani)"]}
 
+[workspace.lints.clippy]
+mod_module_files = "deny"
+
 [workspace.package]
 authors = ["Takahiro Sato <harehare1110@gmail.com>"]
 edition = "2024"
