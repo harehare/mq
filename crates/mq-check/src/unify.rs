@@ -221,11 +221,9 @@ pub fn unify(
         // member of the first union against the whole-Union discriminant of the second.
         (Type::Union(types1), Type::Union(types2)) => {
             let member_matches = |m1: &Type, members: &[Type]| {
-                members.iter().any(|m2| {
-                    std::mem::discriminant(m1) == std::mem::discriminant(m2)
-                        || matches!(m1, Type::Var(_))
-                        || matches!(m2, Type::Var(_))
-                })
+                members
+                    .iter()
+                    .any(|m2| same_kind(m1, m2) || matches!(m1, Type::Var(_)) || matches!(m2, Type::Var(_)))
             };
             // One side may be a subset of the other, so an argument that can only be a
             // few of a parameter's variants is accepted.
@@ -238,13 +236,14 @@ pub fn unify(
 
         // Union types: a union can unify with a non-union type if any of its members can.
         (Type::Union(types), other) | (other, Type::Union(types)) => {
-            // A record and a dict are compared by their contents, so the member is tried with
+            // A record or a dict is compared by its contents, so the member is tried with
             // the errors it would report discarded.
             let mut matches_any = false;
             let mut container_members = Vec::new();
             for t in types {
                 match (t, other) {
-                    (t1, t2) if std::mem::discriminant(t1) == std::mem::discriminant(t2) => matches_any = true,
+                    (Type::Dict(..), Type::Dict(..)) => container_members.push(t),
+                    (t1, t2) if same_kind(t1, t2) => matches_any = true,
                     (Type::Var(_), _) | (_, Type::Var(_)) => matches_any = true,
                     (Type::Record(..), Type::Dict(..)) | (Type::Dict(..), Type::Record(..)) => {
                         container_members.push(t);
@@ -270,6 +269,15 @@ pub fn unify(
             ctx.report_mismatch(t1, t2, range, origin);
         }
     }
+}
+
+/// Whether two types share a kind, comparing literals by their base type.
+fn same_kind(a: &Type, b: &Type) -> bool {
+    let widen = |t: &Type| match t {
+        Type::Lit(lit) => lit.base(),
+        other => other.clone(),
+    };
+    std::mem::discriminant(&widen(a)) == std::mem::discriminant(&widen(b))
 }
 
 /// Unifies two record types using row polymorphism.

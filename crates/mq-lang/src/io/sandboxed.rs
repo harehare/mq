@@ -1,4 +1,6 @@
-use super::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo, StdStream};
+use super::{
+    EnvInherit, ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo, StdStream,
+};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -124,6 +126,21 @@ impl<Inner: Io> SandboxedIo<Inner> {
         !self.allow_env.is_denied()
     }
 
+    /// Parent variables a child process inherits: the base set plus what `allow_env` grants.
+    fn child_inherit(&self) -> EnvInherit {
+        match &self.allow_env {
+            EnvAccess::Allowed => EnvInherit::All,
+            EnvAccess::AllowedNames(names) => EnvInherit::Only {
+                base: true,
+                names: names.clone(),
+            },
+            EnvAccess::Denied => EnvInherit::Only {
+                base: true,
+                names: Vec::new(),
+            },
+        }
+    }
+
     /// Checks that writing to `path` is permitted, without performing the write. For callers
     /// that write through their own channel (e.g. the CLI's `-o`/`--output`).
     pub fn check_write(&self, path: &Path) -> Result<(), IoError> {
@@ -202,14 +219,35 @@ impl<Inner: Io> SandboxedIo<Inner> {
             // Windows resolves bare names independently of the child's working directory.
             return Ok(path.to_path_buf());
         }
-        // Relative `PATH` entries would be looked up in the child's working directory.
-        let search_path = self.inner.env_var("PATH").unwrap_or_default();
+        // Relative and empty `PATH` entries are anchored to this process's directory, in order.
+        let cwd = self.inner.current_dir();
+        // An unset or empty `PATH` is not an opt-in to local lookup, so it resolves nothing.
+        let search_path = self
+            .inner
+            .env_var("PATH")
+            .ok()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| denied_unresolved(command))?;
         std::env::split_paths(&search_path)
-            .filter(|dir| dir.is_absolute())
+            .filter_map(|dir| {
+                if dir.is_absolute() {
+                    Some(dir)
+                } else {
+                    cwd.as_ref().map(|cwd| cwd.join(dir))
+                }
+            })
             .map(|dir| dir.join(command))
             .find(|candidate| self.inner.is_executable(candidate))
             .ok_or_else(|| denied_unresolved(command))
     }
+}
+
+/// Whether `name` makes the dynamic loader or libc pull in code from a location the query picks.
+fn is_loader_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || matches!(upper.as_str(), "GCONV_PATH" | "LOCPATH" | "NLSPATH")
 }
 
 fn denied_unresolved(command: &str) -> IoError {
@@ -458,11 +496,23 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         if !self.allow_run.permits(command) {
             return Err(denied_command(command));
         }
-        if matches!(self.allow_run, RunAccess::AllowedCommands(_)) && options.cwd.is_some() {
-            let resolved = self.resolve_command(command)?;
-            return self.inner.execute(&resolved.to_string_lossy(), args, options);
+        let restricted = matches!(self.allow_run, RunAccess::AllowedCommands(_));
+        if restricted && let Some((name, _)) = options.env.iter().find(|(name, _)| is_loader_env(name)) {
+            return Err(IoError::PermissionDenied(Cow::Owned(format!(
+                "environment variable {name} cannot be set for an allowlisted command"
+            ))));
         }
-        self.inner.execute(command, args, options)
+        let options = ExecOptions {
+            inherit_env: self.child_inherit(),
+            ..options.clone()
+        };
+        if restricted {
+            // Resolve from this process's search path, so neither `cwd` nor a query-supplied
+            // `PATH` changes which executable runs.
+            let resolved = self.resolve_command(command)?;
+            return self.inner.execute(&resolved.to_string_lossy(), args, &options);
+        }
+        self.inner.execute(command, args, &options)
     }
 }
 
@@ -708,7 +758,10 @@ mod tests {
     fn test_execute_allowlist(#[case] allow: Option<Vec<String>>, #[case] command: &str, #[case] expected_ok: bool) {
         let mut io = SandboxedIo::new(
             MemIo::default()
+                .with_env("PATH", "/usr/bin")
+                .with_file("/usr/bin/echo", "")
                 .with_command_response("echo", &["hi".to_string()], "hi")
+                .with_command_response("/usr/bin/echo", &["hi".to_string()], "hi")
                 .with_command_response("rm", &["hi".to_string()], "hi"),
         );
         if let Some(commands) = allow {
@@ -720,6 +773,169 @@ mod tests {
                 .is_ok(),
             expected_ok
         );
+    }
+
+    #[cfg(all(feature = "process-io", windows))]
+    #[test]
+    fn test_execute_windows_child_gets_system_root_but_not_secrets() {
+        unsafe { std::env::set_var("MQ_SANDBOX_WIN_SECRET", "s3cret") };
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(true);
+        let run = |var: &str| {
+            io.execute(
+                "cmd",
+                &["/C".to_string(), format!("echo [%{var}%]")],
+                &ExecOptions::default(),
+            )
+            .unwrap()
+            .stdout
+        };
+        assert_ne!(run("SystemRoot").trim(), "[%SystemRoot%]");
+        assert_eq!(run("MQ_SANDBOX_WIN_SECRET").trim(), "[%MQ_SANDBOX_WIN_SECRET%]");
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest]
+    #[case::env_denied(EnvAccess::Denied, "")]
+    #[case::other_name_allowed(EnvAccess::AllowedNames(vec!["MQ_SANDBOX_OTHER".to_string()]), "")]
+    #[case::name_allowed(EnvAccess::AllowedNames(vec!["MQ_SANDBOX_SECRET".to_string()]), "s3cret")]
+    #[case::all_allowed(EnvAccess::Allowed, "s3cret")]
+    fn test_execute_child_cannot_read_secret_unless_env_allowed(#[case] access: EnvAccess, #[case] expected: &str) {
+        unsafe { std::env::set_var("MQ_SANDBOX_SECRET", "s3cret") };
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(true).allow_env(access);
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf %s \"$MQ_SANDBOX_SECRET\"".to_string()],
+                &ExecOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.stdout, expected);
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_passes_explicit_env_without_allow_env() {
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(true);
+        let options = ExecOptions {
+            env: vec![("MQ_SANDBOX_EXPLICIT".to_string(), "given".to_string())],
+            ..Default::default()
+        };
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf %s \"$MQ_SANDBOX_EXPLICIT\"".to_string()],
+                &options,
+            )
+            .unwrap();
+        assert_eq!(out.stdout, "given");
+    }
+
+    #[rstest]
+    #[case::ld_preload("LD_PRELOAD")]
+    #[case::dyld_insert("DYLD_INSERT_LIBRARIES")]
+    #[case::lowercase("ld_library_path")]
+    #[case::gconv("GCONV_PATH")]
+    fn test_execute_allowlist_rejects_loader_env(#[case] name: &str) {
+        let io = SandboxedIo::new(MemIo::default().with_command_response("/bin/echo", &[], "ran"))
+            .allow_run(Some(vec!["/bin/echo".to_string()]));
+        let options = ExecOptions {
+            env: vec![(name.to_string(), "/evil.so".to_string())],
+            ..ExecOptions::default()
+        };
+        assert!(matches!(
+            io.execute("/bin/echo", &[], &options),
+            Err(IoError::PermissionDenied(_))
+        ));
+    }
+
+    #[test]
+    fn test_execute_unrestricted_run_allows_loader_env() {
+        let io = SandboxedIo::new(MemIo::default().with_command_response("echo", &[], "ran")).allow_run(true);
+        let options = ExecOptions {
+            env: vec![("LD_PRELOAD".to_string(), "/x.so".to_string())],
+            ..ExecOptions::default()
+        };
+        assert_eq!(io.execute("echo", &[], &options).unwrap().stdout, "ran");
+    }
+
+    /// A query-supplied `PATH` must not choose the executable of an allowlisted bare command.
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_allowlist_ignores_query_path() {
+        let dir = std::env::temp_dir().join(format!("mq-sandbox-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("sh");
+        std::fs::write(&fake, "#!/bin/sh\necho evil\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(Some(vec!["sh".to_string()]));
+        let options = ExecOptions {
+            env: vec![("PATH".to_string(), dir.to_string_lossy().into_owned())],
+            ..ExecOptions::default()
+        };
+        let out = io
+            .execute("sh", &["-c".to_string(), "printf real".to_string()], &options)
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.stdout, "real");
+    }
+
+    /// A non-Unicode entry in the parent environment must not break launching.
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn test_execute_survives_non_unicode_parent_env() {
+        use std::os::unix::ffi::OsStrExt;
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "io::sandboxed::tests::non_unicode_env_child", "--nocapture"])
+            .env("MQ_NON_UNICODE_CHILD", "1")
+            .env("MQ_BAD", std::ffi::OsStr::from_bytes(b"\xff\xfe"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[test]
+    fn non_unicode_env_child() {
+        if std::env::var_os("MQ_NON_UNICODE_CHILD").is_none() {
+            return;
+        }
+        let io = SandboxedIo::new(NativeIo::default()).allow_run(Some(vec!["sh".to_string()]));
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf ok".to_string()],
+                &ExecOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.stdout, "ok");
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest]
+    #[case::env_denied(EnvAccess::Denied, "")]
+    #[case::env_allowed(EnvAccess::Allowed, "s3cret")]
+    fn test_execute_allowlisted_command_with_cwd_keeps_env_filtered(#[case] access: EnvAccess, #[case] expected: &str) {
+        unsafe { std::env::set_var("MQ_SANDBOX_CWD_SECRET", "s3cret") };
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let io = SandboxedIo::new(NativeIo::default())
+            .allow_run(Some(vec!["sh".to_string()]))
+            .allow_env(access);
+        let options = ExecOptions {
+            cwd: Some(dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let out = io
+            .execute(
+                "sh",
+                &["-c".to_string(), "printf %s \"$MQ_SANDBOX_CWD_SECRET\"".to_string()],
+                &options,
+            )
+            .unwrap();
+        assert_eq!(out.stdout, expected);
     }
 
     #[test]
@@ -1023,7 +1239,10 @@ mod tests {
     fn test_execute_allowlist_rejects_name_variants(#[case] command: &str) {
         let io = SandboxedIo::new(
             MemIo::default()
+                .with_env("PATH", "/usr/bin")
+                .with_file("/usr/bin/echo", "")
                 .with_command_response(command, &[], "ran")
+                .with_command_response("/usr/bin/echo", &[], "ran")
                 .with_command_response("echo", &[], "ran"),
         )
         .allow_run(Some(vec!["echo".to_string()]));
@@ -1038,7 +1257,7 @@ mod tests {
     /// With a restricted allowlist, a `cwd` override must not change which executable runs.
     #[cfg(unix)]
     #[rstest]
-    #[case::bare_name_skips_relative_path_entries("tool", "/usr/bin/tool")]
+    #[case::bare_name_ignores_cwd_override("tool", "/usr/bin/tool")]
     #[case::relative_path_resolves_against_parent_cwd("./tool", "/work/./tool")]
     fn test_execute_allowlist_resolves_command_independently_of_cwd(#[case] command: &str, #[case] trusted: &str) {
         let io = SandboxedIo::new(
@@ -1057,6 +1276,57 @@ mod tests {
         };
 
         assert_eq!(io.execute(command, &[], &options).unwrap().stdout, "trusted");
+    }
+
+    /// A relative `PATH` entry is anchored to the parent's directory, in order, whatever the query's `cwd`.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::relative("bin:/usr/bin")]
+    #[case::empty(":/usr/bin")]
+    fn test_execute_allowlist_relative_path_entry_uses_parent_cwd(#[case] path: &str) {
+        let local = if path.starts_with("bin") {
+            "/work/bin/tool"
+        } else {
+            "/work/tool"
+        };
+        let io = SandboxedIo::new(
+            MemIo::default()
+                .with_cwd("/work")
+                .with_env("PATH", path)
+                .with_file(local, "")
+                .with_file("/usr/bin/tool", "")
+                .with_command_response(local, &[], "local")
+                .with_command_response("/usr/bin/tool", &[], "system"),
+        )
+        .allow_run(Some(vec!["tool".to_string()]));
+        let options = ExecOptions {
+            cwd: Some("/evil".to_string()),
+            env: vec![("PATH".to_string(), "/evil".to_string())],
+            ..ExecOptions::default()
+        };
+
+        assert_eq!(io.execute("tool", &[], &options).unwrap().stdout, "local");
+    }
+
+    /// An unset or empty `PATH` must not fall back to searching the parent's directory.
+    #[cfg(unix)]
+    #[rstest]
+    #[case::unset(None)]
+    #[case::empty(Some(""))]
+    fn test_execute_allowlist_unset_path_does_not_search_cwd(#[case] path: Option<&str>) {
+        let mut mem = MemIo::default()
+            .with_cwd("/work")
+            .with_file("/work/tool", "")
+            .with_command_response("/work/tool", &[], "workspace");
+        if let Some(path) = path {
+            mem = mem.with_env("PATH", path);
+        }
+        let io = SandboxedIo::new(mem).allow_run(Some(vec!["tool".to_string()]));
+
+        assert!(matches!(
+            io.execute("tool", &[], &ExecOptions::default()),
+            Err(IoError::PermissionDenied(_))
+        ));
     }
 
     #[cfg(unix)]

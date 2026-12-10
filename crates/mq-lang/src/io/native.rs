@@ -193,7 +193,9 @@ impl Io for NativeIo {
     }
 
     fn env_vars(&self) -> Result<Vec<(String, String)>, IoError> {
-        Ok(std::env::vars().collect())
+        Ok(std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .collect())
     }
 
     fn home_dir(&self) -> Option<PathBuf> {
@@ -342,6 +344,11 @@ impl Io for NativeIo {
         if let Some(cwd) = &options.cwd {
             cmd.current_dir(cwd);
         }
+        if options.inherit_env != super::EnvInherit::All {
+            cmd.env_clear();
+            cmd.envs(std::env::vars_os().filter(|(name, _)| options.inherit_env.permits(name)));
+        }
+        cmd.envs(options.env.iter().map(|(k, v)| (k, v)));
         let mut child = cmd.spawn().map_err(failed)?;
 
         // Drain the pipes on their own threads so a full pipe cannot block the child.
@@ -469,6 +476,8 @@ pub(crate) fn process_tty_line(message: &str) -> Result<Option<String>, IoError>
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(feature = "process-io", unix))]
+    use super::super::EnvInherit;
     use super::*;
 
     #[cfg(feature = "http")]
@@ -705,6 +714,27 @@ mod tests {
         };
         let out = sh(&NativeIo::default(), "cat; pwd", &options).unwrap();
         assert_eq!(out.stdout, format!("piped{}\n", dir.display()));
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest::rstest]
+    #[case::inherits_by_default(EnvInherit::All, &[], "inherited|")]
+    #[case::inherit_nothing_drops_parent(EnvInherit::Only { base: false, names: vec![] }, &[], "|")]
+    #[case::inherit_named(EnvInherit::Only { base: false, names: vec!["MQ_NATIVE_PARENT".to_string()] }, &[], "inherited|")]
+    #[case::env_adds_to_inherited(EnvInherit::All, &[("MQ_NATIVE_EXTRA", "extra")], "inherited|extra")]
+    #[case::env_with_inherit_nothing(EnvInherit::Only { base: false, names: vec![] }, &[("MQ_NATIVE_EXTRA", "extra")], "|extra")]
+    fn test_execute_env_options(#[case] inherit_env: EnvInherit, #[case] env: &[(&str, &str)], #[case] expected: &str) {
+        unsafe { std::env::set_var("MQ_NATIVE_PARENT", "inherited") };
+        let options = ExecOptions {
+            inherit_env,
+            env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Default::default()
+        };
+        let script = "printf '%s|%s' \"$MQ_NATIVE_PARENT\" \"$MQ_NATIVE_EXTRA\"";
+        let out = NativeIo::default()
+            .execute("/bin/sh", &["-c".to_string(), script.to_string()], &options)
+            .unwrap();
+        assert_eq!(out.stdout, expected);
     }
 
     #[cfg(all(feature = "process-io", unix))]

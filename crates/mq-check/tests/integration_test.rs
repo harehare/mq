@@ -1141,6 +1141,53 @@ fn test_if_else_same_type_arithmetic_ok(#[case] code: &str, #[case] description:
     assert!(result.is_empty(), "{}: {:?}", description, result);
 }
 
+#[rstest]
+#[case::env_option(r#"system("git", ["status"], {env: {"GIT_DIR": "x"}, cwd: "/tmp"})"#)]
+#[case::scalar_options(r#"system("git", ["status"], {cwd: "/tmp", timeout: 5, check: true})"#)]
+#[case::single_option(r#"system("git", ["status"], {check: false})"#)]
+#[case::empty_options(r#"system("git", ["status"], {})"#)]
+#[case::dynamic_options(r#"let opts = {} | system("git", ["status"], opts)"#)]
+#[case::computed_options(
+    r#"let opts = del({cwd: to_string("/tmp"), stdin: to_string("discard")}, "stdin") | system("git", ["status"], opts)"#
+)]
+#[case::explicit_none(r#"system("git", ["status"], {check: none})"#)]
+#[case::computed_string_env(
+    r#"let e = del({COUNT: to_string(1), UNUSED: to_string(2)}, "UNUSED") | let opts = del({env: e, unused: e}, "unused") | system("git", ["status"], opts)"#
+)]
+#[case::computed_literal_env(
+    r#"let e = del({LANG: "C", TERM: "dumb", UNUSED: "x"}, "UNUSED") | let opts = del({env: e, unused: e}, "unused") | system("git", ["status"], opts)"#
+)]
+fn test_system_options_type_check(#[case] code: &str) {
+    let hir = {
+        let mut hir = Hir::default();
+        hir.add_code(None, code);
+        hir
+    };
+    let errors = TypeChecker::new().check(&hir);
+    assert!(errors.is_empty(), "{code}: {errors:?}");
+}
+
+#[rstest]
+#[case::dict_cwd(r#"system("git", ["status"], {cwd: {path: "/tmp"}})"#)]
+#[case::string_env(r#"system("git", ["status"], {env: "GIT_DIR=x"})"#)]
+#[case::number_stdin(r#"system("git", ["status"], {stdin: 1})"#)]
+#[case::string_timeout(r#"system("git", ["status"], {timeout: "5"})"#)]
+#[case::unknown_option(r#"system("git", ["status"], {shell: true})"#)]
+#[case::computed_mixed_argv(
+    r#"let opts = del({cwd: to_string("/tmp"), stdin: to_string("discard")}, "stdin") | system("git", ["status", 123], opts)"#
+)]
+#[case::computed_number_env(
+    r#"let e = del({COUNT: to_number("1"), UNUSED: to_number("2")}, "UNUSED") | let opts = del({env: e, unused: e}, "unused") | system("git", ["status"], opts)"#
+)]
+fn test_system_options_type_check_rejects_invalid(#[case] code: &str) {
+    let hir = {
+        let mut hir = Hir::default();
+        hir.add_code(None, code);
+        hir
+    };
+    assert!(!TypeChecker::new().check(&hir).is_empty(), "{code}");
+}
+
 // Type Inference Verification
 
 #[test]

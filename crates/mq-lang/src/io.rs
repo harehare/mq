@@ -87,6 +87,71 @@ pub struct ExecOptions {
     pub stdin: Option<String>,
     /// Kills the child and fails once this much time has passed.
     pub timeout: Option<std::time::Duration>,
+    /// Variables set in the child's environment, overriding inherited ones.
+    pub env: Vec<(String, String)>,
+    /// Which of the parent's variables the child inherits.
+    pub inherit_env: EnvInherit,
+}
+
+/// Parent environment variables a child process inherits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum EnvInherit {
+    /// Every variable.
+    #[default]
+    All,
+    /// Only the base set (when `base`) and the listed names.
+    Only {
+        /// Includes the variables a child needs to find commands and behave normally.
+        base: bool,
+        /// Extra names, compared case-insensitively on Windows and exactly elsewhere.
+        names: Vec<String>,
+    },
+}
+
+impl EnvInherit {
+    /// Whether the variable `name` is inherited. Non-Unicode names match nothing but `All`.
+    pub fn permits(&self, name: &std::ffi::OsStr) -> bool {
+        match self {
+            EnvInherit::All => true,
+            EnvInherit::Only { base, names } => name.to_str().is_some_and(|name| {
+                (*base && is_child_env_base(name))
+                    || names.iter().any(|granted| {
+                        if cfg!(windows) {
+                            granted.eq_ignore_ascii_case(name)
+                        } else {
+                            granted == name
+                        }
+                    })
+            }),
+        }
+    }
+}
+
+/// Variables a child process always receives, so that commands can be found and behave
+/// normally without being handed the parent's secrets. Compared case-insensitively.
+const CHILD_ENV_BASE: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LANGUAGE",
+    "TERM",
+    "TMPDIR",
+    "TZ",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+];
+
+fn is_child_env_base(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("LC_") || CHILD_ENV_BASE.contains(&upper.as_str())
 }
 
 /// Captured result of [`Io::execute`].
@@ -345,4 +410,51 @@ pub(crate) fn process_stdin_line() -> Result<String, IoError> {
         .map_err(|e| IoError::Other(Cow::Owned(format!("failed to read from stdin: {e}"))))?;
     line.truncate(line.trim_end_matches(['\n', '\r']).len());
     Ok(line)
+}
+
+#[cfg(test)]
+mod env_inherit_tests {
+    use super::EnvInherit;
+    use rstest::rstest;
+    use std::ffi::OsStr;
+
+    fn only(names: &[&str]) -> EnvInherit {
+        EnvInherit::Only {
+            base: true,
+            names: names.iter().map(|n| n.to_string()).collect(),
+        }
+    }
+
+    #[rstest]
+    #[case::windows_system_root("SystemRoot", true)]
+    #[case::mixed_case_path("Path", true)]
+    #[case::temp("TEMP", true)]
+    #[case::pathext("PATHEXT", true)]
+    #[case::locale_prefix("LC_CTYPE", true)]
+    #[case::unrelated_prefix_of_base_name("PATHS", false)]
+    #[case::secret("AWS_SECRET_ACCESS_KEY", false)]
+    fn test_base_set_is_case_insensitive(#[case] name: &str, #[case] kept: bool) {
+        assert_eq!(only(&[]).permits(OsStr::new(name)), kept);
+    }
+
+    #[test]
+    fn test_granted_names_and_all() {
+        assert!(only(&["AWS_REGION"]).permits(OsStr::new("AWS_REGION")));
+        assert!(!only(&["AWS_REGION"]).permits(OsStr::new("GITHUB_TOKEN")));
+        assert!(EnvInherit::All.permits(OsStr::new("GITHUB_TOKEN")));
+    }
+
+    #[test]
+    fn test_granted_name_case_follows_platform() {
+        assert_eq!(only(&["GIT_SSH"]).permits(OsStr::new("Git_SSH")), cfg!(windows));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_non_unicode_name_matches_only_all() {
+        use std::os::unix::ffi::OsStrExt;
+        let name = OsStr::from_bytes(b"\xff");
+        assert!(!only(&["X"]).permits(name));
+        assert!(EnvInherit::All.permits(name));
+    }
 }

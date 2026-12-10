@@ -5875,6 +5875,7 @@ fn parse_system_options(command: &str, dict: &DictMap) -> Result<SystemOptions, 
     for (key, value) in dict.iter() {
         let name = key.to_string();
         match (name.as_str(), value) {
+            ("cwd" | "stdin" | "timeout" | "env" | "check", RuntimeValue::None) => {}
             ("cwd", RuntimeValue::String(s)) => options.exec.cwd = Some(s.to_string()),
             ("stdin", RuntimeValue::String(s)) => options.exec.stdin = Some(s.to_string()),
             ("timeout", RuntimeValue::Number(n)) => {
@@ -5885,13 +5886,24 @@ fn parse_system_options(command: &str, dict: &DictMap) -> Result<SystemOptions, 
                     ))
                 })?);
             }
+            ("env", RuntimeValue::Dict(vars)) => {
+                for (var, value) in vars.iter() {
+                    let RuntimeValue::String(value) = value else {
+                        return Err(err(format!(
+                            "option `env` values must be strings, got {value} for `{var}`"
+                        )));
+                    };
+                    options.exec.env.push((var.to_string(), value.to_string()));
+                }
+            }
             ("check", RuntimeValue::Boolean(b)) => options.check = *b,
+            ("env", other) => return Err(err(format!("option `env` must be a dict, got {other}"))),
             ("cwd" | "stdin", other) => return Err(err(format!("option `{key}` must be a string, got {other}"))),
             ("timeout", other) => return Err(err(format!("option `timeout` must be a number, got {other}"))),
             ("check", other) => return Err(err(format!("option `check` must be a boolean, got {other}"))),
             _ => {
                 return Err(err(format!(
-                    "unknown option `{key}` (expected cwd, stdin, timeout or check)"
+                    "unknown option `{key}` (expected cwd, stdin, timeout, env or check)"
                 )));
             }
         }
