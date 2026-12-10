@@ -5,7 +5,7 @@
 //! - A `<sitemapindex>` document, whose `<sitemap><loc>` entries point at
 //!   further sitemaps that are fetched and parsed recursively.
 
-use crate::http_client::HttpClient;
+use crate::http_client::{HttpClient, without_userinfo};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use std::collections::HashSet;
@@ -39,26 +39,26 @@ fn fetch_sitemap_urls_recursive<'a>(
     urls: &'a mut Vec<Url>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
     Box::pin(async move {
+        let shown = without_userinfo(sitemap_url);
         if depth > MAX_SITEMAP_INDEX_DEPTH {
             return Err(format!(
                 "Sitemap index nesting exceeded max depth of {} at {}",
-                MAX_SITEMAP_INDEX_DEPTH, sitemap_url
+                MAX_SITEMAP_INDEX_DEPTH, shown
             ));
         }
 
         if !visited_sitemaps.insert(sitemap_url.clone()) {
-            tracing::warn!("Skipping already-visited sitemap URL (cycle detected): {}", sitemap_url);
+            tracing::warn!("Skipping already-visited sitemap URL (cycle detected): {}", shown);
             return Ok(());
         }
 
-        tracing::info!("Fetching sitemap: {}", sitemap_url);
+        tracing::info!("Fetching sitemap: {}", shown);
         let body = http_client
             .fetch(sitemap_url.clone())
             .await
-            .map_err(|e| format!("Failed to fetch sitemap {}: {}", sitemap_url, e))?;
+            .map_err(|e| format!("Failed to fetch sitemap {}: {}", shown, e))?;
 
-        let (kind, locs) =
-            parse_sitemap_xml(&body).map_err(|e| format!("Failed to parse sitemap {}: {}", sitemap_url, e))?;
+        let (kind, locs) = parse_sitemap_xml(&body).map_err(|e| format!("Failed to parse sitemap {}: {}", shown, e))?;
 
         for loc in locs {
             match Url::parse(&loc) {
@@ -68,7 +68,7 @@ fn fetch_sitemap_urls_recursive<'a>(
                         fetch_sitemap_urls_recursive(http_client, &url, depth + 1, visited_sitemaps, urls).await?;
                     }
                 },
-                Err(e) => tracing::warn!("Skipping invalid <loc> URL '{}' in sitemap {}: {}", loc, sitemap_url, e),
+                Err(e) => tracing::warn!("Skipping invalid <loc> URL '{}' in sitemap {}: {}", loc, shown, e),
             }
         }
 
@@ -287,5 +287,19 @@ mod tests {
 
         assert!(result.is_err());
         mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn test_fetch_sitemap_urls_error_omits_password() {
+        let server = MockServer::start_async().await;
+        let mut sitemap_url = Url::parse(&server.url("/missing.xml")).unwrap();
+        sitemap_url.set_username("alice").unwrap();
+        sitemap_url.set_password(Some("hunter2")).unwrap();
+
+        let http_client = HttpClient::new_reqwest(5.0).unwrap();
+        let error = fetch_sitemap_urls(&http_client, &sitemap_url).await.unwrap_err();
+
+        assert!(!error.contains("hunter2"), "{error}");
+        assert!(error.contains("/missing.xml"));
     }
 }

@@ -201,6 +201,8 @@ mq-crawl --bearer-token eyJhbGciOi... https://example.com
 
 > **Note**: Credentials are sent only to the start URL's origin (same scheme, host and port; an `http` to `https` upgrade on default ports also counts), including after redirects. Other `--allowed-domains` hosts are requested without them.
 >
+> **Note**: Userinfo in the start URL (`https://alice:s3cret@example.com`) works like `--basic-auth` and is removed from logs and output. `--basic-auth`, `--bearer-token` and an `Authorization` header take precedence. With `--headless` or `-U/--webdriver-url` the browser authenticates from the URL, so it stays there.
+>
 > **Note**: `--header`, `--cookie`, `--basic-auth`, and `--bearer-token` apply
 > only to standard (non-browser) crawling; they are ignored with `--headless`
 > or `-U/--webdriver-url`.

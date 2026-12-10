@@ -1,4 +1,4 @@
-use crate::http_client::{FetchErrorKind, FetchOptions, HttpClient};
+use crate::http_client::{FetchErrorKind, FetchOptions, HttpClient, without_userinfo};
 use crate::robots::{RobotsTxt, origin_key};
 use crossbeam::queue::SegQueue;
 use dashmap::mapref::entry::Entry;
@@ -720,10 +720,12 @@ impl Crawler {
     }
 
     async fn process_url(&self, current_url: Url, current_depth: usize) {
-        tracing::info!("Processing URL: {} (depth: {})", current_url, current_depth);
+        // Browser clients keep userinfo in URLs, so messages use this instead.
+        let shown = without_userinfo(&current_url);
+        tracing::info!("Processing URL: {} (depth: {})", shown, current_depth);
 
         if self.skip_extensions && has_non_html_extension(&current_url) {
-            tracing::info!("Skipping {} without a request: non-HTML extension", current_url);
+            tracing::info!("Skipping {} without a request: non-HTML extension", shown);
             self.result.write().await.pages_skipped_extension += 1;
             return;
         }
@@ -732,17 +734,17 @@ impl Crawler {
         let robots_rules = match self.get_or_fetch_robots(&current_url).await {
             Ok(rules) => rules,
             Err(e) => {
-                tracing::error!("Failed to fetch robots.txt for {}: {}", current_url, e);
+                tracing::error!("Failed to fetch robots.txt for {}: {}", shown, e);
                 self.result
                     .write()
                     .await
-                    .record_failure(format!("Failed to fetch robots.txt for {}: {}", current_url, e));
+                    .record_failure(format!("Failed to fetch robots.txt for {}: {}", shown, e));
                 return;
             }
         };
 
         if !robots_rules.is_allowed(&current_url, &self.user_agent) {
-            tracing::warn!("Skipping URL disallowed by robots.txt: {}", current_url);
+            tracing::warn!("Skipping URL disallowed by robots.txt: {}", shown);
             {
                 let mut result = self.result.write().await;
                 result.pages_skipped_robots += 1;
@@ -766,20 +768,20 @@ impl Crawler {
                 {
                     tracing::info!(
                         "Skipping {}: redirected to {} which is excluded by path filters",
-                        requested_url,
-                        current_url
+                        without_userinfo(&requested_url),
+                        without_userinfo(&current_url)
                     );
                     return;
                 }
                 if current_url != requested_url && !self.visited.insert(current_url.clone()) {
                     tracing::info!(
                         "Skipping {}: redirected to already visited {}",
-                        requested_url,
-                        current_url
+                        without_userinfo(&requested_url),
+                        without_userinfo(&current_url)
                     );
                     return;
                 }
-                tracing::info!("Applying mq query to content from {}", current_url);
+                tracing::info!("Applying mq query to content from {}", without_userinfo(&current_url));
 
                 let query = self.mq_query.clone();
                 let html_content_clone = html_content.clone();
@@ -793,16 +795,23 @@ impl Crawler {
                         self_clone
                             .output_map_url(&current_url_clone)
                             .err()
-                            .map(|e| format!("Failed to output URL {}: {}", current_url_clone, e))
+                            .map(|e| format!("Failed to output URL {}: {}", without_userinfo(&current_url_clone), e))
                     } else {
                         match Self::execute_query(&query, &html_content_clone, conversion_options) {
                             Ok(md) => self_clone
                                 .output_markdown(&current_url_clone, md.as_str())
                                 .err()
-                                .map(|e| format!("Failed to output markdown for {}: {}", current_url_clone, e)),
+                                .map(|e| {
+                                    format!(
+                                        "Failed to output markdown for {}: {}",
+                                        without_userinfo(&current_url_clone),
+                                        e
+                                    )
+                                }),
                             Err(e) => Some(format!(
                                 "Failed to execute mq query on content from {}: {}",
-                                current_url_clone, e
+                                without_userinfo(&current_url_clone),
+                                e
                             )),
                         }
                     };
@@ -841,21 +850,25 @@ impl Crawler {
                         }
                     }
                     Err(e) => {
-                        tracing::error!("Failed to execute mq query on content from {}: {}", current_url, e);
+                        tracing::error!(
+                            "Failed to execute mq query on content from {}: {}",
+                            without_userinfo(&current_url),
+                            e
+                        );
                     }
                 }
             }
             Err(e) if e.kind == FetchErrorKind::NotHtml => {
-                tracing::warn!("Skipping {}: {}", current_url, e);
+                tracing::warn!("Skipping {}: {}", shown, e);
                 let mut result = self.result.write().await;
                 result.pages_skipped_non_html += 1;
             }
             Err(e) => {
-                tracing::error!("Failed to fetch URL {}: {}", current_url, e);
+                tracing::error!("Failed to fetch URL {}: {}", shown, e);
                 self.result
                     .write()
                     .await
-                    .record_failure(format!("Failed to fetch URL {}: {}", current_url, e));
+                    .record_failure(format!("Failed to fetch URL {}: {}", shown, e));
             }
         }
     }
@@ -1969,5 +1982,28 @@ mod tests {
         let archived = Url::parse(&format!("http://localhost:{}/docs/archive/old-guide", port)).unwrap();
         assert!(!crawler.visited.contains(&archived));
         assert_eq!(crawler.result.read().await.pages_crawled, 1);
+    }
+
+    #[tokio::test]
+    async fn test_failure_message_omits_password() {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/gone");
+                then.status(410);
+            })
+            .await;
+        let mut start_url = Url::parse(&server.url("/gone")).unwrap();
+        start_url.set_username("alice").unwrap();
+        start_url.set_password(Some("hunter2")).unwrap();
+
+        let mut crawler = Crawler::new(HttpClient::default(), start_url, CrawlerOptions::default())
+            .await
+            .unwrap();
+        crawler.run().await.unwrap();
+
+        let failure = crawler.first_failure().await.unwrap();
+        assert!(!failure.contains("hunter2"), "{failure}");
+        assert!(failure.contains("/gone"));
     }
 }

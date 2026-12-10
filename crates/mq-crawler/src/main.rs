@@ -4,6 +4,7 @@ use clap::Parser;
 use fantoccini::wd::TimeoutConfiguration;
 use miette::miette;
 use mq_crawler::crawler::{Crawler, CrawlerOptions};
+use mq_crawler::http_client::without_userinfo;
 use std::process::ExitCode;
 use tracing::level_filters::LevelFilter;
 use url::Url;
@@ -258,8 +259,8 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(args: CliArgs) -> miette::Result<()> {
-    tracing::info!("Initializing crawler for URL: {}", args.url);
+async fn run(mut args: CliArgs) -> miette::Result<()> {
+    tracing::info!("Initializing crawler for URL: {}", without_userinfo(&args.url));
 
     // Build the effective allowed domains list.
     // When --allowed-domains is provided, always include the start URL's domain as well.
@@ -309,6 +310,11 @@ async fn run(args: CliArgs) -> miette::Result<()> {
     // Scoped to the start URL's origin, whatever --allowed-domains permits.
     let credentials =
         mq_crawler::http_client::Credentials::new(args.url.clone(), header_map, auth).map_err(|e| miette!(e))?;
+    // `credentials` now holds any userinfo, so keep it out of logs and output.
+    // Browsers authenticate from the URL itself.
+    if args.webdriver_url.is_none() && !args.headless {
+        args.url = without_userinfo(&args.url);
+    }
 
     let client = if let Some(url) = args.webdriver_url {
         mq_crawler::http_client::HttpClient::Fantoccini(
@@ -317,7 +323,7 @@ async fn run(args: CliArgs) -> miette::Result<()> {
                     .map_err(|e| miette!("Failed to create rustls client builder: {}", e))?
                     .connect(url.as_ref())
                     .await
-                    .map_err(|e| miette!("Failed to connect to WebDriver at {}: {}", url, e))?;
+                    .map_err(|e| miette!("Failed to connect to WebDriver at {}: {}", without_userinfo(&url), e))?;
 
                 fantoccini_client
                     .update_timeouts(TimeoutConfiguration::new(
@@ -393,13 +399,14 @@ async fn run(args: CliArgs) -> miette::Result<()> {
     };
 
     let sitemap_seed_urls = if let Some(ref sitemap_url) = args.sitemap {
-        tracing::info!("Fetching seed URLs from sitemap: {}", sitemap_url);
+        let shown = without_userinfo(sitemap_url);
+        tracing::info!("Fetching seed URLs from sitemap: {}", shown);
         match mq_crawler::sitemap::fetch_sitemap_urls(&client, sitemap_url).await {
             Ok(urls) => {
                 tracing::info!("Discovered {} seed URL(s) from sitemap.", urls.len());
                 urls
             }
-            Err(e) => return Err(miette!("Failed to fetch sitemap {}: {}", sitemap_url, e)),
+            Err(e) => return Err(miette!("Failed to fetch sitemap {}: {}", shown, e)),
         }
     } else {
         Vec::new()
