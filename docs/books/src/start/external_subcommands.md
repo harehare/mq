@@ -17,6 +17,8 @@ Everything after the subcommand name is passed to it as is, so its options need 
 mq fmt --check query.mq
 ```
 
+Files that contain only comments or whitespace pass `mq fmt --check`. Formatting preserves their contents.
+
 Built-in subcommands such as `compile` and `help` take precedence over an external `mq-<subcommand>` of the same name.
 
 ## Listing Available Subcommands

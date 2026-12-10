@@ -123,8 +123,8 @@ impl Formatter {
 
     /// Formats `code`, returning the CST error reporter if it fails to parse.
     pub fn format(&mut self, code: &str) -> Result<String, mq_syntax::CstErrorReporter> {
-        if code.is_empty() {
-            return Ok(String::new());
+        if mq_syntax::Lexer::is_trivia_only(code) {
+            return Ok(code.to_owned());
         }
 
         let (mut nodes, errors) = mq_syntax::parse_recovery(code);
