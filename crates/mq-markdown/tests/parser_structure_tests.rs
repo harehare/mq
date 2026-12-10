@@ -322,6 +322,8 @@ fn rendering_dashes_at_start_keeps_the_rules(#[case] input: &str) {
 #[case::underscores_near_emphasis("snake_case _em_ foo_bar_ _baz\n")]
 #[case::underscore_runs("a__b__c x_ _y\n")]
 #[case::underscore_between_unicode("é_ü_ö\n")]
+#[case::autolink_after_shortcut_reference("# [guide]<https://example.com/a_b>\n\n[guide]: /guide\n")]
+#[case::email_autolink_after_shortcut_reference("[guide]<a_b@example.com>\n\n[guide]: /guide\n")]
 fn rendering_reads_back_as_the_same_html(#[case] input: &str) {
     let rendered = Markdown::from_markdown_str(input).unwrap().to_string();
     assert_eq!(

@@ -1312,7 +1312,9 @@ fn autolink_target(url: &str, values: &[Node]) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
     });
     let email = value != url;
-    (plain && (scheme || email) && escape_text(target.to_string()) != target).then(|| target.to_string())
+    // `_` counts even inside a word: `[label](url)` after a shortcut reference would become its label.
+    let needs_autolink = target.contains('_') || escape_text(target.to_string()) != target;
+    (plain && (scheme || email) && needs_autolink).then(|| target.to_string())
 }
 
 /// Whether `rest`, the text after an `&`, reads as the rest of a character reference.
