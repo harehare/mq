@@ -8,11 +8,36 @@
 //!
 //! TOML has no null, so dict keys whose value is `None` are omitted. A `None` inside
 //! an array cannot be omitted without shifting indices, so it is an error naming its path.
-//! `infinite()` follows the JSON rule (clamped). `nan()` is null in JSON, which TOML cannot hold, so it
-//! is an error rather than a silent omission, like values with no JSON form (functions).
+//! Non-finite numbers are written as `inf`, `-inf` and `nan`. Values with no JSON form (functions)
+//! are an error rather than a silent omission.
 
 use miette::miette;
 use mq_lang::RuntimeValue;
+use serde::{Serialize, Serializer};
+
+/// Serializes like [`RuntimeValue::to_json_value`], but keeps non-finite numbers and drops `None` dict values.
+struct Toml<'a>(&'a RuntimeValue);
+
+impl Serialize for Toml<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            // A NaN with the sign bit set would be written as `-nan`.
+            RuntimeValue::Number(n) if n.is_nan() => serializer.serialize_f64(f64::NAN.copysign(1.0)),
+            RuntimeValue::Number(n) if !n.is_finite() => serializer.serialize_f64(n.value()),
+            RuntimeValue::Array(items) => serializer.collect_seq(items.iter().map(Toml)),
+            RuntimeValue::Dict(map) => serializer.collect_map(
+                map.iter()
+                    .filter(|(_, v)| !matches!(v, RuntimeValue::None))
+                    .map(|(k, v)| (k.to_string(), Toml(v))),
+            ),
+            other => {
+                let mut value = other.clone().to_json_value();
+                strip_json_nulls(&mut value);
+                value.serialize(serializer)
+            }
+        }
+    }
+}
 
 /// Formats a dict key as a path component: bare when it is a plain TOML key, quoted otherwise.
 fn child_key_path(path: &str, key: &str) -> String {
@@ -25,22 +50,22 @@ fn child_key_path(path: &str, key: &str) -> String {
     if path.is_empty() { key } else { format!("{path}.{key}") }
 }
 
-/// Returns whether a non-container value has a JSON (and so TOML) representation.
+/// Returns whether a non-container value has a TOML representation.
 fn is_representable(value: &RuntimeValue) -> bool {
-    match value {
-        RuntimeValue::Number(n) => !n.is_nan(),
-        RuntimeValue::Boolean(_)
-        | RuntimeValue::String(_)
-        | RuntimeValue::Symbol(_)
-        | RuntimeValue::Bytes(_)
-        | RuntimeValue::Markdown(_, _) => true,
-        _ => false,
-    }
+    matches!(
+        value,
+        RuntimeValue::Number(_)
+            | RuntimeValue::Boolean(_)
+            | RuntimeValue::String(_)
+            | RuntimeValue::Symbol(_)
+            | RuntimeValue::Bytes(_)
+            | RuntimeValue::Markdown(_, _)
+    )
 }
 
 /// Checks that every value TOML must hold is representable. `None` dict values are allowed
 /// (see [`strip_json_nulls`]); a `None` inside an array or a value with no JSON form
-/// (e.g. `nan()`, functions) is an error naming its path.
+/// (e.g. functions) is an error naming its path.
 fn check_representable(value: &RuntimeValue, path: &str) -> Result<(), String> {
     match value {
         RuntimeValue::Dict(map) => map
@@ -88,8 +113,14 @@ pub(crate) fn runtime_values_to_toml(runtime_values: &[RuntimeValue]) -> miette:
         ));
     }
 
-    strip_json_nulls(&mut value);
-    toml::to_string_pretty(&value).map_err(|e| miette!("Failed to serialize to TOML: {}", e))
+    match super::json::lone_value(runtime_values) {
+        Some(dict @ RuntimeValue::Dict(_)) => toml::to_string_pretty(&Toml(dict)),
+        _ => {
+            strip_json_nulls(&mut value);
+            toml::to_string_pretty(&value)
+        }
+    }
+    .map_err(|e| miette!("Failed to serialize to TOML: {}", e))
 }
 
 #[cfg(test)]
@@ -174,35 +205,14 @@ mod tests {
         RuntimeValue::Dict(Shared::new(map))
     }
 
-    #[test]
-    fn test_nan_errors_instead_of_being_omitted() {
-        let nan = RuntimeValue::Number(f64::NAN.into());
-        let nested = dict(vec![("inner", nan.clone())]);
-        let in_array = RuntimeValue::Array(Shared::new(vec![dict(vec![("limit", nan.clone())])]));
-        for (value, path) in [(nan, "limit"), (nested, "t.inner"), (in_array, "t[0].limit")] {
-            let top = if path.starts_with("t") {
-                dict(vec![("t", value)])
-            } else {
-                dict(vec![
-                    ("limit", value),
-                    ("name", RuntimeValue::String(Shared::new("worker".into()))),
-                ])
-            };
-            let err = runtime_values_to_toml(&[top]).unwrap_err();
-            assert!(err.to_string().contains(path), "{err}");
-        }
-    }
-
-    #[test]
-    fn test_infinity_is_clamped() {
-        let top = dict(vec![
-            ("a", RuntimeValue::Number(f64::INFINITY.into())),
-            ("b", RuntimeValue::Number(f64::NEG_INFINITY.into())),
-        ]);
-        let result = runtime_values_to_toml(&[top]).unwrap();
-        let parsed: toml::Value = toml::from_str(&result).unwrap();
-        assert_eq!(parsed["a"].as_float(), Some(f64::MAX));
-        assert_eq!(parsed["b"].as_float(), Some(f64::MIN));
+    #[rstest::rstest]
+    #[case(f64::INFINITY, "a = inf")]
+    #[case(f64::NEG_INFINITY, "a = -inf")]
+    #[case(f64::NAN, "a = nan")]
+    #[case(-f64::NAN, "a = nan")]
+    fn test_non_finite_numbers(#[case] number: f64, #[case] expected: &str) {
+        let top = dict(vec![("a", RuntimeValue::Number(number.into()))]);
+        assert_eq!(runtime_values_to_toml(&[top]).unwrap().trim(), expected);
     }
 
     #[test]

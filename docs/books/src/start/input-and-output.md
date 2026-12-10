@@ -240,6 +240,20 @@ mq -P 1 '.h2' *.md  # parallel from the second file on
 | `-U` / `--update` | Only for Markdown input. Any other `-I` format is an error |
 | WebAssembly (`mq-wasm`) | HTTP imports are off by default and need `allowHttpImport`. Only modules imported by the query itself, on an allowed domain, are fetched, and they are preloaded before the query runs. Imports inside fetched modules are ignored. With the `opfs` feature, an environment without OPFS cannot use HTTP imports |
 
+## Non-finite numbers
+
+YAML and TOML input can hold infinity and NaN. How they are written depends on the output format, for both `-F` and the module `*_stringify` functions:
+
+| Output | Infinity / -Infinity / NaN |
+| ------ | -------------------------- |
+| YAML | `.inf` / `-.inf` / `.nan` |
+| TOML | `inf` / `-inf` / `nan` |
+| JSON, gron | `1.7976931348623157e+308` / `-1.7976931348623157e+308` / `null`, as jq does |
+| TOON | `null` |
+| CSV, table, XML, shell | `inf` / `-inf` / `NaN` |
+
+Only YAML and TOML keep these values through a round trip. `to_number` rejects strings such as `"inf"` and `"nan"`.
+
 ## Error format
 
 An uncaught error is printed in a human-readable form by default. `--error-format json` writes it as a JSON object with `message`, `code`, `severity`, `help` and `labels`, for use by other tools. The exit code is unchanged.

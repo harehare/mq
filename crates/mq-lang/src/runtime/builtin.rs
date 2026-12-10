@@ -4847,7 +4847,9 @@ fn _toon_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
 fn _toon_stringify_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [value] => {
-            let json_value = std::mem::take(value).to_json_value();
+            let json_value = std::mem::take(value)
+                .replace_non_finite(&|_| RuntimeValue::NONE)
+                .to_json_value();
             let toon_str = toon_format::encode_default(&json_value)
                 .map_err(|e| Error::Runtime(format!("Failed to encode TOON: {}", e)))?;
             Ok(RuntimeValue::String(toon_str.into()))

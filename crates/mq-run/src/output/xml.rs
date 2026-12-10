@@ -176,7 +176,8 @@ pub(crate) fn runtime_values_to_xml(
     {
         write_element(&mut writer, map).map_err(xml_err)?;
     } else {
-        let json_value = super::json::runtime_values_to_json_value(runtime_values);
+        let runtime_values = super::json::replace_non_finite(runtime_values, |n| n.to_string().into());
+        let json_value = super::json::runtime_values_to_json_value(&runtime_values);
         write_json_as_xml(&mut writer, "root", &json_value).map_err(xml_err)?;
     }
 
@@ -306,5 +307,15 @@ mod tests {
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
         let result = runtime_values_to_xml(&values, b'\t', 1).unwrap();
         assert!(result.contains("\n\t<name>Alice</name>"));
+    }
+
+    #[test]
+    fn test_non_finite_number() {
+        let values = vec![mq_lang::RuntimeValue::Number(f64::INFINITY.into())];
+        assert!(
+            runtime_values_to_xml(&values, b' ', 2)
+                .unwrap()
+                .contains("<root>inf</root>")
+        );
     }
 }

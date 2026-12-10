@@ -248,36 +248,45 @@ fn into_json_string(out: Vec<u8>) -> miette::Result<String> {
     String::from_utf8(out).map_err(|e| miette!("Failed to serialize to JSON: {}", e))
 }
 
+/// Replaces every non-finite number in `values` with the result of `replace`.
+pub(crate) fn replace_non_finite(
+    values: &[mq_lang::RuntimeValue],
+    replace: impl Fn(f64) -> mq_lang::RuntimeValue,
+) -> Vec<mq_lang::RuntimeValue> {
+    values.iter().map(|v| v.clone().replace_non_finite(&replace)).collect()
+}
+
+/// The values to output: empty Markdown nodes are left out.
+pub(crate) fn output_values(runtime_values: &[mq_lang::RuntimeValue]) -> impl Iterator<Item = &mq_lang::RuntimeValue> {
+    runtime_values.iter().filter(|v| !is_skipped(v))
+}
+
+/// The value to output on its own rather than in an array: the only one, unless it is Markdown.
+pub(crate) fn lone_value(runtime_values: &[mq_lang::RuntimeValue]) -> Option<&mq_lang::RuntimeValue> {
+    let mut values = output_values(runtime_values);
+    match (values.next(), values.next()) {
+        (Some(value), None) if !matches!(value, mq_lang::RuntimeValue::Markdown(_, _)) => Some(value),
+        _ => None,
+    }
+}
+
 /// Merges a list of [`mq_lang::RuntimeValue`]s into a single [`serde_json::Value`].
-/// A lone non-Markdown value is returned as-is; otherwise all values (with empty
-/// Markdown nodes filtered out) are collected into a JSON array.
+/// A [`lone_value`] is returned as-is; otherwise the [`output_values`] are collected into a JSON array.
 pub(crate) fn runtime_values_to_json_value(runtime_values: &[mq_lang::RuntimeValue]) -> serde_json::Value {
-    let filtered: Vec<&mq_lang::RuntimeValue> = runtime_values
-        .iter()
-        .filter(|v| match v {
-            mq_lang::RuntimeValue::Markdown(node, _) => !node.is_empty() && !node.is_empty_fragment(),
-            _ => true,
-        })
-        .collect();
+    if let Some(value) = lone_value(runtime_values) {
+        return value.clone().to_json_value();
+    }
 
-    let all_markdown = filtered
-        .iter()
-        .all(|v| matches!(v, mq_lang::RuntimeValue::Markdown(_, _)));
-
-    if !all_markdown && filtered.len() == 1 {
-        filtered[0].clone().to_json_value()
-    } else {
-        let json_values: Vec<serde_json::Value> = filtered
-            .iter()
+    serde_json::Value::Array(
+        output_values(runtime_values)
             .map(|v| match v {
                 mq_lang::RuntimeValue::Markdown(node, _) => {
                     serde_json::to_value(node.as_ref()).unwrap_or(serde_json::Value::Null)
                 }
-                _ => (*v).clone().to_json_value(),
+                _ => v.clone().to_json_value(),
             })
-            .collect();
-        serde_json::Value::Array(json_values)
-    }
+            .collect(),
+    )
 }
 
 /// Serializes each value as one compact JSON line; empty Markdown nodes are skipped.

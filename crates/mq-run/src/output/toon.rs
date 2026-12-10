@@ -9,7 +9,8 @@
 use miette::miette;
 
 pub(crate) fn runtime_values_to_toon(runtime_values: &[mq_lang::RuntimeValue]) -> miette::Result<String> {
-    let value = super::json::runtime_values_to_json_value(runtime_values);
+    let runtime_values = super::json::replace_non_finite(runtime_values, |_| mq_lang::RuntimeValue::NONE);
+    let value = super::json::runtime_values_to_json_value(&runtime_values);
     toon_format::encode_default(&value).map_err(|e| miette!("Failed to encode TOON: {}", e))
 }
 
@@ -84,5 +85,11 @@ mod tests {
         let encoded = runtime_values_to_toon(&[original]).unwrap();
         let decoded: serde_json::Value = toon_format::decode(&encoded, &toon_format::DecodeOptions::default()).unwrap();
         assert_eq!(decoded, expected);
+    }
+
+    #[test]
+    fn test_non_finite_number() {
+        let values = vec![mq_lang::RuntimeValue::Number(f64::INFINITY.into())];
+        assert!(runtime_values_to_toon(&values).unwrap().contains("null"));
     }
 }
