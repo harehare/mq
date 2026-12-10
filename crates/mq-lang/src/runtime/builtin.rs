@@ -4806,6 +4806,7 @@ fn _yaml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => {
             let mut docs = yaml_rust2::YamlLoader::load_from_str(s)
+                .and_then(|docs| check_yaml_alias_cycles(s).map(|_| docs))
                 .map_err(|e| Error::Runtime(format!("Failed to parse YAML: {}", e)))?
                 .into_iter();
 
@@ -4827,6 +4828,43 @@ fn _yaml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
         _ => Err(invalid_arity(ident, 1, args.len())),
     }
+}
+
+/// Rejects an alias that refers to a collection its anchor is still defining.
+fn check_yaml_alias_cycles(s: &str) -> Result<(), yaml_rust2::ScanError> {
+    use yaml_rust2::{
+        Event,
+        parser::{MarkedEventReceiver, Parser},
+        scanner::Marker,
+    };
+
+    #[derive(Default)]
+    struct Check {
+        open: Vec<usize>,
+        error: Option<yaml_rust2::ScanError>,
+    }
+
+    impl MarkedEventReceiver for Check {
+        fn on_event(&mut self, ev: Event, mark: Marker) {
+            match ev {
+                Event::SequenceStart(id, _) | Event::MappingStart(id, _) => self.open.push(id),
+                Event::SequenceEnd | Event::MappingEnd => {
+                    self.open.pop();
+                }
+                Event::Alias(id) if self.error.is_none() && self.open.contains(&id) => {
+                    self.error = Some(yaml_rust2::ScanError::new(mark, "alias refers to its own anchor"));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !s.contains('*') {
+        return Ok(());
+    }
+    let mut check = Check::default();
+    Parser::new(s.chars()).load(&mut check, true)?;
+    check.error.map_or(Ok(()), Err)
 }
 
 #[mq_macros::mq_fn(name = "_toon_parse", params = Fixed(1))]

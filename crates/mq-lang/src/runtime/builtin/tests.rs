@@ -2169,6 +2169,8 @@ fn test_yaml_parse(#[case] yaml: &str, #[case] expected: Result<RuntimeValue, Er
 
 #[rstest]
 #[case::invalid_type(RuntimeValue::Number(1.into()))]
+#[case::self_alias_in_sequence("a: &x [*x]")]
+#[case::self_alias_in_mapping("a: &x {b: *x}")]
 fn test_yaml_parse_error(#[case] input: impl Into<RuntimeValue>) {
     let ident = Ident::new("_yaml_parse");
     let arg: RuntimeValue = match input.into() {
