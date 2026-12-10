@@ -4630,6 +4630,41 @@ fn get_location_impl(
     _get_markdown_position_impl(ident, current_value, args, env)
 }
 
+/// Returns the line of a quoted field that is never closed.
+///
+/// The `csv` reader silently ends such a field at the end of the input, so this
+/// follows its quoting rules: a quote only opens a field at the start of the
+/// field, and `""` inside a quoted field is an escaped quote.
+fn unterminated_csv_quote(input: &str, delimiter: u8) -> Option<usize> {
+    let mut line = 1;
+    let mut quote_line = None;
+    let mut field_start = true;
+    let mut bytes = input.bytes().peekable();
+
+    while let Some(b) = bytes.next() {
+        if b == b'\n' {
+            line += 1;
+        }
+        if quote_line.is_some() {
+            if b == b'"' && bytes.next_if_eq(&b'"').is_none() {
+                quote_line = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' if field_start => {
+                quote_line = Some(line);
+                field_start = false;
+            }
+            b'\n' | b'\r' => field_start = true,
+            b if b == delimiter => field_start = true,
+            _ => field_start = false,
+        }
+    }
+
+    quote_line
+}
+
 #[mq_macros::mq_fn(name = "_csv_parse", params = Range(1, 3))]
 fn _csv_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     let (csv_str, delimiter, has_header) = match args.as_mut_slice() {
@@ -4673,6 +4708,12 @@ fn _csv_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
         }
         _ => unreachable!("_csv_parse should receive between 1 and 3 arguments"),
     };
+
+    if let Some(line) = unterminated_csv_quote(&csv_str, delimiter) {
+        return Err(Error::Runtime(format!(
+            "Failed to parse CSV: unterminated quote starting on line {line}"
+        )));
+    }
 
     let mut reader = ReaderBuilder::new()
         .has_headers(has_header)
