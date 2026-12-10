@@ -41,7 +41,6 @@ jobs:
           image-ref: mq:scan
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          trivyignores: .trivyignore
           exit-code: "1"
 
   published:
@@ -66,5 +65,4 @@ jobs:
           image-ref: ghcr.io/${{ github.repository }}:latest
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          trivyignores: .trivyignore
           exit-code: "1"
