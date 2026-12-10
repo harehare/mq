@@ -56,6 +56,17 @@ fn test_cli_halt_exits_with_code(#[case] query: &str, #[case] code: i32, #[case]
 }
 
 #[rstest]
+#[case::negative_literal("-5 % 3", "-2\n")]
+#[case::unary_minus("-(1 + 2)", "-3\n")]
+fn test_cli_query_starting_with_hyphen(#[case] query: &str, #[case] stdout: &str) {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-I", "null", query])
+        .assert()
+        .success()
+        .stdout(stdout.to_owned());
+}
+
+#[rstest]
 #[case::text("text", ".h", "T\nS\n")]
 #[case::csv("csv", ".h", "value\n# T\n## S\n")]
 #[case::csv_list("csv", ".list", "value\n- a\n- b\n")]

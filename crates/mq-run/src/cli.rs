@@ -58,6 +58,17 @@ struct ProgramCache {
 /// Default limit on the decompressed size of a `.gz` input (1 GiB).
 const DEFAULT_MAX_DECOMPRESSED_SIZE: u64 = 1 << 30;
 
+/// Accepts a query starting with `-` (e.g. `-5 % 3`), but rejects unknown long options.
+fn parse_query(value: &str) -> Result<String, String> {
+    if value
+        .strip_prefix("--")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic()))
+    {
+        return Err("unknown option".to_string());
+    }
+    Ok(value.to_string())
+}
+
 fn parse_timeout(value: &str) -> Result<Duration, String> {
     let secs = value
         .parse::<f64>()
@@ -114,7 +125,7 @@ pub struct Cli {
     #[arg(short = 'P', long, default_value_t = 10)]
     parallel_threshold: usize,
 
-    #[arg(value_name = "QUERY OR FILE")]
+    #[arg(value_name = "QUERY OR FILE", allow_hyphen_values = true, value_parser = parse_query)]
     query: Option<String>,
     files: Option<Vec<PathBuf>>,
 
