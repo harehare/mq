@@ -1949,6 +1949,15 @@ fn test_csv_parse_no_header(#[case] csv: &str, #[case] expected: Result<RuntimeV
         "a\n\"x\ny\"\n\"z",
         Err(Error::Runtime("Failed to parse CSV: unterminated quote starting on line 4".to_string()))
     )]
+#[case::bom_before_multiline_quoted_header(
+        "\u{feff}\"a\n\",b\n1,2",
+        {
+            let mut row = DictMap::default();
+            row.insert(Ident::new("a\n"), RuntimeValue::String(Shared::new("1".to_string())));
+            row.insert(Ident::new("b"), RuntimeValue::String(Shared::new("2".to_string())));
+            Ok(RuntimeValue::Array(Shared::new(vec![RuntimeValue::Dict(Shared::new(row))])))
+        }
+    )]
 fn test_csv_parse_with_header(#[case] csv: &str, #[case] expected: Result<RuntimeValue, Error>) {
     let ident = Ident::new("_csv_parse");
     let result = eval_builtin(

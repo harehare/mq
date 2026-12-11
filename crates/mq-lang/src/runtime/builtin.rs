@@ -4636,10 +4636,15 @@ fn get_location_impl(
 /// follows its quoting rules: a quote only opens a field at the start of the
 /// field, and `""` inside a quoted field is an escaped quote.
 fn unterminated_csv_quote(input: &str, delimiter: u8) -> Option<usize> {
+    if !input.contains('"') {
+        return None;
+    }
+
     let mut line = 1;
     let mut quote_line = None;
     let mut field_start = true;
-    let mut bytes = input.bytes().peekable();
+    // The reader skips a leading BOM.
+    let mut bytes = input.strip_prefix('\u{feff}').unwrap_or(input).bytes().peekable();
 
     while let Some(b) = bytes.next() {
         if b == b'\n' {
