@@ -1312,7 +1312,9 @@ fn autolink_target(url: &str, values: &[Node]) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
     });
     let email = value != url;
-    (plain && (scheme || email) && escape_text(target.to_string()) != target).then(|| target.to_string())
+    // `_` counts even inside a word: `[label](url)` after a shortcut reference would become its label.
+    let needs_autolink = target.contains('_') || escape_text(target.to_string()) != target;
+    (plain && (scheme || email) && needs_autolink).then(|| target.to_string())
 }
 
 /// Whether `rest`, the text after an `&`, reads as the rest of a character reference.
@@ -1352,6 +1354,7 @@ fn is_email_domain(rest: &str) -> bool {
 /// Re-escapes markdown-significant characters so plain text can't be reinterpreted as
 /// syntax on re-parse. `# - + > =` only unsafe at line start, `. )` only after leading digits;
 /// a leading `\t` and runs of 2+ `\n` (only possible via decoded entities) use `&#N;` instead.
+/// An `_` between two alphanumerics cannot open or close emphasis and stays bare.
 fn escape_text(value: String) -> String {
     escape_text_with(value, false)
 }
@@ -1430,6 +1433,7 @@ fn escape_text_with(value: String, mdx: bool) -> String {
                 leading_digits = false;
                 continue;
             }
+            '_' if previous.is_some_and(char::is_alphanumeric) && rest.starts_with(char::is_alphanumeric) => {}
             '\\' | '`' | '*' | '_' | '[' | ']' | '|' | '~' | '$' | '<' => result.push('\\'),
             '{' if mdx => result.push('\\'),
             // The first letter as a character reference keeps the line from starting an ESM block.
@@ -1478,6 +1482,10 @@ mod tests {
     #[case::heading_seven_hashes_still_escaped("####### x", "\\####### x")]
     #[case::emphasis_star("*not emphasis*", "\\*not emphasis\\*")]
     #[case::emphasis_underscore("_not emphasis_", "\\_not emphasis\\_")]
+    #[case::intraword_underscore("a_b_c", "a_b_c")]
+    #[case::intraword_underscore_unicode("é_ü", "é_ü")]
+    #[case::underscore_next_to_punct("a_ b", "a\\_ b")]
+    #[case::double_underscore_intraword("a__b", "a\\_\\_b")]
     #[case::code_span("`not code`", "\\`not code\\`")]
     #[case::link_brackets("[not a link](x)", "\\[not a link\\](x)")]
     #[case::list_marker("- not a list item", "\\- not a list item")]
