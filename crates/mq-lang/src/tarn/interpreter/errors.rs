@@ -34,6 +34,10 @@ pub(crate) enum VmError {
     ZeroDivision,
     /// Carries the type name of the value that was called.
     NotCallable(Box<str>),
+    NotCallableArgument {
+        function: Ident,
+        actual: Box<str>,
+    },
     /// `next`/`send` was given a value that is not a coroutine.
     InvalidResumeTarget {
         /// `true` for `send`, `false` for `next`.
@@ -78,6 +82,9 @@ impl fmt::Display for VmError {
             VmError::Host(name, msg) => write!(f, "error in host function \"{name}\": {msg}"),
             VmError::ZeroDivision => write!(f, "division by zero"),
             VmError::NotCallable(actual) => write!(f, "cannot call a value of type {actual}"),
+            VmError::NotCallableArgument { function, actual } => {
+                write!(f, "`{function}` expects a function argument, but got {actual}")
+            }
             VmError::InvalidResumeTarget { send, actual } => {
                 write!(f, "invalid types for \"{}\", got {actual}", resume_name(*send))
             }
@@ -167,6 +174,9 @@ impl VmError {
             }
             VmError::ZeroDivision => RuntimeError::ZeroDivision(token),
             VmError::NotCallable(actual) => RuntimeError::NotCallable(token, actual.to_string()),
+            VmError::NotCallableArgument { function, actual } => {
+                RuntimeError::NotCallableArgument(token, function.to_string(), actual.to_string())
+            }
             VmError::InvalidResumeTarget { send, actual } => RuntimeError::InvalidTypes {
                 token,
                 name: resume_name(*send).to_string(),
@@ -441,6 +451,10 @@ mod tests {
     #[case::host(VmError::Host(Ident::new("f"), "boom".into()), "Error in host function \"f\": boom")]
     #[case::zero_division(VmError::ZeroDivision, "Division by zero")]
     #[case::not_callable(VmError::NotCallable("number".into()), "Cannot call a value of type number")]
+    #[case::not_callable_argument(
+        VmError::NotCallableArgument { function: Ident::new("map"), actual: "number".into() },
+        "`map` expects a function argument, but got number"
+    )]
     #[case::invalid_resume_target(
         VmError::InvalidResumeTarget { send: false, actual: "number".into() },
         "Invalid types for \"next\", got number"
@@ -497,6 +511,7 @@ mod tests {
             | VmError::Host(_, _)
             | VmError::ZeroDivision
             | VmError::NotCallable(_)
+            | VmError::NotCallableArgument { .. }
             | VmError::InvalidResumeTarget { .. }
             | VmError::EnvNotFound(_)
             | VmError::EnvNotAllowed(_)

@@ -309,6 +309,7 @@ impl Diagnostic for Error {
     fn url<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
         match &self.cause {
             InnerError::Runtime(RuntimeError::NotCallable(_, _))
+            | InnerError::Runtime(RuntimeError::NotCallableArgument(_, _, _))
             | InnerError::Runtime(RuntimeError::InvalidTypes { .. }) => {
                 Some(Box::new("https://mqlang.org/book") as Box<dyn std::fmt::Display>)
             }
@@ -389,6 +390,9 @@ impl Diagnostic for Error {
             InnerError::Runtime(RuntimeError::NotCallable(_, actual)) => Some(Cow::Owned(format!(
                 "Only functions can be called with `(...)`, but this value is a {actual}. Check for a variable shadowing a function name."
             ))),
+            InnerError::Runtime(RuntimeError::NotCallableArgument(_, _, _)) => {
+                Some(Cow::Borrowed("Pass a function, e.g. `fn(x): x;`."))
+            }
             InnerError::Runtime(RuntimeError::AssignToImmutable(_, name)) => Some(Cow::Owned(format!(
                 "Cannot assign to immutable variable '{name}'. Consider declaring it as mutable."
             ))),
@@ -797,7 +801,7 @@ mod test {
         let token = Token {
             range: Range::default(),
             kind: TokenKind::Eof,
-            module_id: ArenaId::new(1),
+            module_id: ArenaId::new(2),
         };
 
         let cause = InnerError::Runtime(RuntimeError::ZeroDivision(token));

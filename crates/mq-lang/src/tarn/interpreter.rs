@@ -1128,6 +1128,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
             Ok(FrameSliceOutcome::Complete(value)) => value,
             Err(e) => {
                 let e = relocate_user_error_to_caller(e, frames, root_chunks);
+                let e = relocate_builtin_call_error(e, frames, root_chunks, &execution.token_arena);
                 match unwind_frames(
                     e,
                     frames,
@@ -1278,6 +1279,44 @@ fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Sha
     let chunks = caller.chunks.as_ref().unwrap_or(root_chunks);
 
     locate(&chunks[caller.chunk_index as usize], caller.ip as usize, *inner)
+}
+
+/// Reports a non-function called inside the builtin module at the user code that passed it.
+#[cold]
+fn relocate_builtin_call_error(
+    e: VmError,
+    frames: &[Frame],
+    root_chunks: &Shared<Vec<Chunk>>,
+    token_arena: &crate::TokenArena,
+) -> VmError {
+    let VmError::Located(inner, token_id) = &e else {
+        return e;
+    };
+    let VmError::NotCallable(actual) = &**inner else {
+        return e;
+    };
+    let in_builtin = |token_id| crate::token_location(token_arena, token_id).1 == crate::Module::BUILTIN_MODULE_ID;
+    if !in_builtin(*token_id) {
+        return e;
+    }
+
+    for (at, caller) in frames.iter().enumerate().rev().skip(1) {
+        let chunk = &caller.chunks.as_ref().unwrap_or(root_chunks)[caller.chunk_index as usize];
+        let ip = caller.ip as usize;
+        if chunk.token_at(ip.saturating_sub(1)).is_none_or(in_builtin) {
+            continue;
+        }
+        // The outermost builtin frame is the function the user called.
+        let callee = &frames[at + 1];
+        let Some(function) = callee.chunks.as_ref().unwrap_or(root_chunks)[callee.chunk_index as usize].function_name
+        else {
+            return e;
+        };
+        let actual = actual.clone();
+        return locate(chunk, ip, VmError::NotCallableArgument { function, actual });
+    }
+
+    e
 }
 
 fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<Option<bool>, (VmError, Locals)> {

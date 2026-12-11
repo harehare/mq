@@ -36,6 +36,10 @@ pub enum RuntimeError {
     /// A call on a value that is not a function. The string is the value's type name.
     #[error("Cannot call a value of type {1}")]
     NotCallable(ErrorToken, String),
+    /// A builtin was given a non-function where it calls one. Holds the builtin name and the
+    /// value's type name.
+    #[error("`{1}` expects a function argument, but got {2}")]
+    NotCallableArgument(ErrorToken, FunctionName, String),
     #[error("Maximum recursion depth exceeded ({0})")]
     RecursionError(u32),
     /// Raised by `halt(code)`; not catchable by `try`.
@@ -92,6 +96,7 @@ impl RuntimeError {
             RuntimeError::UndefinedReference(token, _, _) => Some(token),
             RuntimeError::DateTimeFormatError(token, _) => Some(token),
             RuntimeError::NotCallable(token, _) => Some(token),
+            RuntimeError::NotCallableArgument(token, _, _) => Some(token),
             RuntimeError::RecursionError(_) => None,
             RuntimeError::Timeout(_) => None,
             RuntimeError::Halt(_) => None,

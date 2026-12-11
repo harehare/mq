@@ -157,6 +157,8 @@ impl Module {
     pub const TOP_LEVEL_MODULE: &str = "top-level";
     /// Id of the top-level module.
     pub const TOP_LEVEL_MODULE_ID: ModuleId = mq_syntax::TOP_LEVEL_MODULE_ID;
+    /// Id of the builtin module, reserved by every loader.
+    pub(crate) const BUILTIN_MODULE_ID: ModuleId = ModuleId::new(1);
 }
 
 /// Source of the modules bundled with mq, by name.
@@ -204,6 +206,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         loaded_modules.insert(Module::TOP_LEVEL_MODULE_ID);
         let mut module_names = Arena::new(10);
         module_names.alloc(Module::TOP_LEVEL_MODULE.into());
+        module_names.alloc(Module::BUILTIN_MODULE.into());
 
         Self {
             loaded_modules,
@@ -570,11 +573,9 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             return Ok(module);
         }
 
-        // Cache is only valid when both arenas are in their initial state (builtin
-        // module_id == 1, tokens right after the dummy EOF) and the arena's only token is the
-        // cache's first token. Fall back to full parse otherwise.
-        let builtin_id_is_one = self.peek_module_id_of(Module::BUILTIN_MODULE) == 1.into();
-        let pristine = self.loaded_modules.len() == 1 && builtin_id_is_one && {
+        // Cache is only valid when the token arena is in its initial state and its only token is
+        // the cache's first token. Fall back to full parse otherwise.
+        let pristine = self.loaded_modules.len() == 1 && {
             #[cfg(not(feature = "sync"))]
             {
                 token_arena.borrow().len() == 1
