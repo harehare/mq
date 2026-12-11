@@ -172,7 +172,7 @@ They are available via `import` without any additional installation.
 | `csv`  | `csv::tsv_parse(has_header)` | Parses TSV (`\t` delimiter) |
 | `csv`  | `csv::psv_parse(has_header)` | Parses PSV (`\|` delimiter) |
 
-These modules are also used automatically when you process a file whose extension matches (see [CLI auto-parsing](./cli.md#auto-parsing-by-file-extension)).
+These modules are also used automatically when you process a file whose extension matches (see [auto-parsing by file extension](../start/input-and-output.md#auto-parsing-by-file-extension)).
 
 ### Example
 
