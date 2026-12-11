@@ -154,21 +154,26 @@ def test(s, pattern): is_regex_match(s, pattern);
 #
 # Returns: string
 def regex_replace(text, pattern, f):
-  let r = _regex_replace_matches(text, pattern)
-  | let matches = r["matches"]
-  | if (is_empty(matches)):
-      text
-    else:
-      do
-        let tails = slice(r["segments"], 1, len(r["segments"]))
-        | fold(zip(matches, tails), first(r["segments"]), fn(acc, pair):
-            let replacement = f(pair[0])
-            | if (is_string(replacement)):
-                acc + replacement + pair[1]
-              else:
-                error("regex_replace: callback must return a string");
-          )
-      end
+  if (!is_function(f)):
+    error("regex_replace: third argument must be a function, e.g. fn(m): \"b\";")
+  else:
+    do
+      let r = _regex_replace_matches(text, pattern)
+      | let matches = r["matches"]
+      | if (is_empty(matches)):
+          text
+        else:
+          do
+            let tails = slice(r["segments"], 1, len(r["segments"]))
+            | fold(zip(matches, tails), first(r["segments"]), fn(acc, pair):
+                let replacement = f(pair[0])
+                | if (is_string(replacement)):
+                    acc + replacement + pair[1]
+                  else:
+                    error("regex_replace: callback must return a string");
+              )
+          end
+    end
 end
 
 # Returns true if the string is empty or contains only Unicode whitespace.
