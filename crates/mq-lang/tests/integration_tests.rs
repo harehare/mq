@@ -4769,3 +4769,33 @@ fn test_index_error_names_the_operation(mut engine: Engine, #[case] program: &st
     assert!(message.contains(expected), "{message}");
     assert!(!message.contains("Invalid types"), "{message}");
 }
+
+#[rstest]
+#[case::direct(r#"map([1], "b")"#, "`map` expects a function argument, but got string", 1)]
+#[case::nested_builtin(r#"1 | sum_by([1], 2)"#, "`sum_by` expects a function argument, but got number", 5)]
+#[case::in_user_closure(
+    r#"map([[1]], fn(x): map(x, "b");)"#,
+    "`map` expects a function argument, but got string",
+    19
+)]
+#[case::dict(r#"map({"a": 1}, 2)"#, "`map` expects a function argument, but got number", 1)]
+#[case::user_call("def g(f): f(1); | g(2)", "Cannot call a value of type number", 11)]
+fn non_function_argument_is_reported_at_user_code(
+    mut engine: DefaultEngine,
+    #[case] program: &str,
+    #[case] message: &str,
+    #[case] column: usize,
+) {
+    let error = engine.eval(program, vec![RuntimeValue::None].into_iter()).unwrap_err();
+    assert_eq!(error.to_string(), message);
+    assert_eq!(error.location.offset(), column - 1);
+}
+
+/// The called number was captured by `complement`, so `map` did receive a function.
+#[rstest]
+fn non_function_captured_by_builtin_closure_does_not_blame_caller(mut engine: DefaultEngine) {
+    let error = engine
+        .eval("map([1], complement(42))", vec![RuntimeValue::None].into_iter())
+        .unwrap_err();
+    assert_eq!(error.to_string(), "Cannot call a value of type number");
+}

@@ -1832,6 +1832,8 @@ impl<R: ModuleResolver> Compiler<R> {
         self.constant_indexes.push(ConstantIndex::default());
         let new_index = (self.chunks.len() - 1) as u16;
         self.chunks[new_index as usize].function_name = name_for_shadow;
+        let enclosing = self.function_names.iter().flatten().next().map(|&(name, ..)| name);
+        self.chunks[new_index as usize].owner_name = enclosing.or(name_for_shadow);
         self.current = new_index as usize;
 
         let mut scope = FunctionScope::default();

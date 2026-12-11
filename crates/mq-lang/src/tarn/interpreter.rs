@@ -1128,6 +1128,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
             Ok(FrameSliceOutcome::Complete(value)) => value,
             Err(e) => {
                 let e = relocate_user_error_to_caller(e, frames, root_chunks);
+                let e = relocate_builtin_call_error(e, frames, root_chunks, &execution.token_arena);
                 match unwind_frames(
                     e,
                     frames,
@@ -1278,6 +1279,62 @@ fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Sha
     let chunks = caller.chunks.as_ref().unwrap_or(root_chunks);
 
     locate(&chunks[caller.chunk_index as usize], caller.ip as usize, *inner)
+}
+
+/// Reports a non-function called inside the builtin module at the user code that passed it.
+#[cold]
+fn relocate_builtin_call_error(
+    e: VmError,
+    frames: &[Frame],
+    root_chunks: &Shared<Vec<Chunk>>,
+    token_arena: &crate::TokenArena,
+) -> VmError {
+    let VmError::Located(inner, token_id) = &e else {
+        return e;
+    };
+    let VmError::NotCallable(actual) = &**inner else {
+        return e;
+    };
+    let in_builtin = |token_id| crate::token_location(token_arena, token_id).1 == crate::Module::BUILTIN_MODULE_ID;
+    if !in_builtin(*token_id) {
+        return e;
+    }
+
+    for (at, caller) in frames.iter().enumerate().rev().skip(1) {
+        let chunk = &caller.chunks.as_ref().unwrap_or(root_chunks)[caller.chunk_index as usize];
+        let ip = caller.ip as usize;
+        if chunk.token_at(ip.saturating_sub(1)).is_none_or(in_builtin) {
+            continue;
+        }
+        let Some(function) = called_builtin(&frames[at + 1..], root_chunks) else {
+            return e;
+        };
+        let actual = actual.clone();
+        return locate(chunk, ip, VmError::NotCallableArgument { function, actual });
+    }
+
+    e
+}
+
+/// The builtin the user called, given the builtin frames above that call.
+///
+/// `None` if any frame runs code written in a builtin that is not among them, such as the closure
+/// returned by `complement`: the non-function it calls was not an argument of this call.
+fn called_builtin(frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>) -> Option<Ident> {
+    fn chunk<'a>(frame: &'a Frame, root_chunks: &'a [Chunk]) -> &'a Chunk {
+        &frame.chunks.as_deref().map_or(root_chunks, Vec::as_slice)[frame.chunk_index as usize]
+    }
+    let is_running = |name| {
+        frames
+            .iter()
+            .any(|frame| chunk(frame, root_chunks).function_name == Some(name))
+    };
+
+    frames
+        .iter()
+        .all(|frame| chunk(frame, root_chunks).owner_name.is_some_and(is_running))
+        .then(|| chunk(frames.first()?, root_chunks).function_name)
+        .flatten()
 }
 
 fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<Option<bool>, (VmError, Locals)> {
