@@ -30,6 +30,8 @@ pub struct Session<T: ModuleResolver = DefaultModuleResolver, IO: Io = Sandboxed
     bindings: SessionBindings,
     /// Source of each query, indexed by its module id.
     sources: Vec<String>,
+    /// Modules that queries added to the engine's prelude.
+    query_modules: Vec<VmModulePrelude>,
     /// Declared last, so the engine collects after the bindings are released.
     engine: Engine<T, IO>,
 }
@@ -42,6 +44,7 @@ impl<T: ModuleResolver, IO: Io> Session<T, IO> {
             engine,
             bindings: Shared::new(SharedCell::new(Vec::new())),
             sources: Vec::new(),
+            query_modules: Vec::new(),
         }
     }
 
@@ -58,6 +61,19 @@ impl<T: ModuleResolver, IO: Io> Session<T, IO> {
     /// Ends the session, returning its engine.
     pub fn into_engine(self) -> Engine<T, IO> {
         self.engine
+    }
+
+    /// Forgets the bindings and modules of earlier queries. The engine keeps its configuration,
+    /// defined values and the modules loaded outside queries. Module files are read again.
+    pub fn reset(&mut self) {
+        self.bindings = Shared::new(SharedCell::new(Vec::new()));
+        let query_modules = std::mem::take(&mut self.query_modules);
+        self.engine
+            .vm_module_prelude
+            .retain(|module| !query_modules.contains(module));
+        self.engine.vm.module_loader.forget_parsed_modules();
+        #[cfg(not(feature = "debugger"))]
+        self.engine.vm.invalidate_module_cache();
     }
 
     /// Evaluates `code` with the bindings and modules of the queries before it.
@@ -106,7 +122,8 @@ impl<T: ModuleResolver, IO: Io> Session<T, IO> {
                 _ => continue,
             };
             if !self.engine.vm_module_prelude.contains(&module) {
-                self.engine.vm_module_prelude.push(module);
+                self.engine.vm_module_prelude.push(module.clone());
+                self.query_modules.push(module);
             }
         }
     }
@@ -151,6 +168,29 @@ mod import_cache_tests {
 
     fn run(session: &mut Session, code: &str) -> MqResult {
         session.eval(code, crate::null_input().into_iter())
+    }
+
+    #[test]
+    fn test_reset_keeps_engine_state_only() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "base", "def base(): 1;");
+        write(dir.path(), "extra", "def extra(): 2;");
+        let mut session = session_in(dir.path());
+        session.engine_mut().import_module("base").unwrap();
+        session.engine().define_string_value("arg", "kept");
+
+        run(&mut session, r#"import "extra""#).unwrap();
+        run(&mut session, "let x = 1").unwrap();
+        session.reset();
+
+        assert!(run(&mut session, "x").is_err());
+        assert!(run(&mut session, "extra::extra()").is_err());
+        assert_eq!(run(&mut session, "base::base()").unwrap(), vec![1.into()].into());
+        assert_eq!(run(&mut session, "arg").unwrap(), vec!["kept".into()].into());
+
+        write(dir.path(), "extra", "def extra(): 3;");
+        run(&mut session, r#"import "extra""#).unwrap();
+        assert_eq!(run(&mut session, "extra::extra()").unwrap(), vec![3.into()].into());
     }
 
     fn tokens(session: &Session) -> usize {

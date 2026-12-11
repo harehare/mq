@@ -336,6 +336,11 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     /// Replaces the resolver search paths.
     pub fn set_search_paths(&mut self, paths: Vec<PathBuf>) {
         self.resolver.set_search_paths(paths);
+        self.forget_parsed_modules();
+    }
+
+    /// Makes persisted modules be parsed again on their next load.
+    pub(crate) fn forget_parsed_modules(&self) {
         if let Some(modules) = &self.persistent_modules {
             modules.clear();
         }

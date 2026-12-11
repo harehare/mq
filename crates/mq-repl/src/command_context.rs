@@ -417,12 +417,10 @@ impl CommandContext {
                 let mut hir = mq_hir::Hir::default();
                 let (source_id, scope_id) = hir.add_new_source(None);
                 hir.add_builtin();
-                let mut engine = mq_lang::DefaultEngine::default();
-                engine.load_builtin_module();
                 self.hir = hir;
                 self.source_id = source_id;
                 self.scope_id = scope_id;
-                self.session = mq_lang::Session::new(engine);
+                self.session.reset();
                 self.input = self.initial_input.clone();
                 self.reindex_document();
                 Ok(CommandOutput::None)
@@ -669,6 +667,18 @@ mod tests {
         assert!(std::env::var_os("MQ_REPL_TEST_ENV").is_none());
         let output = ctx.execute("$MQ_REPL_TEST_ENV").unwrap();
         assert!(matches!(output, CommandOutput::Value(v) if v[0].to_string() == "value"));
+    }
+
+    #[test]
+    fn test_reset_keeps_permissions() {
+        let mut engine = mq_lang::DefaultEngine::default();
+        engine.set_io(mq_lang::Shared::new(
+            mq_lang::SandboxedIo::new(mq_lang::NativeIo::default()).allow_env(true),
+        ));
+        let mut ctx = CommandContext::new(engine, vec![]);
+
+        ctx.execute("/reset").unwrap();
+        assert!(ctx.execute("/env MQ_REPL_RESET_ENV value").is_ok());
     }
 
     #[test]
