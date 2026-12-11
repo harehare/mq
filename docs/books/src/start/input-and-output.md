@@ -12,6 +12,34 @@ mq '.h1' docs/
 
 For other file types or custom filtering, use a shell glob or `walk_files`.
 
+## Auto-parsing by file extension
+
+Without `-I` or `-T`, mq picks the input format from each file's extension, ignoring case. For data formats, it also parses the input with the matching [built-in module](../reference/modules_and_imports.md#built-in-modules) before running the query.
+
+| Extension | Input format | Parsed with |
+| --------- | ------------ | ----------- |
+| `.md`, `.markdown` | `markdown` | |
+| `.mdx` | `mdx` | |
+| `.html`, `.htm` | `html` | |
+| `.txt`, `.log` | `raw` | |
+| `.json`, `.jsonl`, `.ndjson` | `json`, `jsonl` | `json::json_parse()` |
+| `.yaml`, `.yml` | `yaml` | `yaml::yaml_parse()` |
+| `.toml` | `toml` | `toml::toml_parse()` |
+| `.xml` | `xml` | `xml::xml_parse()` |
+| `.toon` | `toon` | `toon::toon_parse()` |
+| `.csv` | `csv` | `csv::csv_parse(true)` |
+| `.tsv` | `tsv` | `csv::tsv_parse(true)` |
+| `.psv` | `psv` | `csv::psv_parse(true)` |
+| `.gron` | `gron` | `gron::gron_parse()` |
+| `.cbor` | `cbor` | `cbor::cbor_parse()` |
+
+Any other extension is read as Markdown, and so is stdin. A `.gz` file uses the extension before `.gz`, so `data.json.gz` is read as JSON. `--no-header` and `--csv-delimiter` also apply to auto-parsed files.
+
+```sh
+mq '.' data.json         # the query receives the parsed value
+mq -I raw '.' data.json  # the query receives the file as a string
+```
+
 ## Text encoding
 
 Text input (files and stdin) is read as UTF-8. A UTF-8 BOM is removed, and UTF-16 (LE or BE) is decoded when the input starts with a BOM, such as a file written by Windows PowerShell's `>`. Output is always UTF-8.
