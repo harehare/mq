@@ -2174,6 +2174,19 @@ fn test_json_parse_error(#[case] input: impl Into<RuntimeValue>) {
             Ok(RuntimeValue::Dict(Shared::new(map)))
         }
     )]
+#[case::ordinary_alias(
+        "a: &a [1, 2]\nb: *a",
+        {
+            let arr = RuntimeValue::Array(Shared::new(vec![
+                RuntimeValue::Number(1.into()),
+                RuntimeValue::Number(2.into()),
+            ]));
+            let mut map = DictMap::default();
+            map.insert(Ident::new("a"), arr.clone());
+            map.insert(Ident::new("b"), arr);
+            Ok(RuntimeValue::Dict(Shared::new(map)))
+        }
+    )]
 fn test_yaml_parse(#[case] yaml: &str, #[case] expected: Result<RuntimeValue, Error>) {
     let ident = Ident::new("_yaml_parse");
     let result = eval_builtin(
@@ -2189,6 +2202,13 @@ fn test_yaml_parse(#[case] yaml: &str, #[case] expected: Result<RuntimeValue, Er
 #[case::invalid_type(RuntimeValue::Number(1.into()))]
 #[case::self_alias_in_sequence("a: &x [*x]")]
 #[case::self_alias_in_mapping("a: &x {b: *x}")]
+#[case::alias_expansion_node_limit(
+    "a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n\
+     b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n\
+     c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\n\
+     d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]\n\
+     e: &e [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]"
+)]
 fn test_yaml_parse_error(#[case] input: impl Into<RuntimeValue>) {
     let ident = Ident::new("_yaml_parse");
     let arg: RuntimeValue = match input.into() {
@@ -2196,6 +2216,22 @@ fn test_yaml_parse_error(#[case] input: impl Into<RuntimeValue>) {
         s => RuntimeValue::String(Shared::new(s.to_string())),
     };
     let result = eval_builtin(&RuntimeValue::None, &ident, vec![arg].into(), &VmEnv::default());
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_yaml_parse_alias_depth_limit() {
+    let mut yaml = String::from("a0: &a0 [1]\n");
+    for i in 1..=70 {
+        yaml.push_str(&format!("a{i}: &a{i} [*a{}]\n", i - 1));
+    }
+    let ident = Ident::new("_yaml_parse");
+    let result = eval_builtin(
+        &RuntimeValue::None,
+        &ident,
+        vec![RuntimeValue::String(Shared::new(yaml))].into(),
+        &VmEnv::default(),
+    );
     assert!(result.is_err());
 }
 

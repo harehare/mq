@@ -4846,8 +4846,8 @@ fn _json_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
 fn _yaml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => {
-            let mut docs = yaml_rust2::YamlLoader::load_from_str(s)
-                .and_then(|docs| check_yaml_alias_cycles(s).map(|_| docs))
+            let mut docs = check_yaml_aliases(s)
+                .and_then(|()| yaml_rust2::YamlLoader::load_from_str(s))
                 .map_err(|e| Error::Runtime(format!("Failed to parse YAML: {}", e)))?
                 .into_iter();
 
@@ -4871,29 +4871,111 @@ fn _yaml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
     }
 }
 
-/// Rejects an alias that refers to a collection its anchor is still defining.
-fn check_yaml_alias_cycles(s: &str) -> Result<(), yaml_rust2::ScanError> {
+/// Rejects cyclic YAML aliases and alias expansions that exceed depth or node-count limits.
+fn check_yaml_aliases(s: &str) -> Result<(), yaml_rust2::ScanError> {
+    use std::collections::HashMap;
     use yaml_rust2::{
         Event,
         parser::{MarkedEventReceiver, Parser},
         scanner::Marker,
     };
 
+    const MAX_YAML_ALIAS_DEPTH: usize = 64;
+    const MAX_YAML_ALIAS_NODES: usize = 100_000;
+
+    #[derive(Clone, Copy)]
+    struct AnchorMetrics {
+        nodes: usize,
+        depth: usize,
+    }
+
+    struct Frame {
+        anchor_id: usize,
+        nodes: usize,
+        max_child_depth: usize,
+    }
+
     #[derive(Default)]
     struct Check {
-        open: Vec<usize>,
+        open: Vec<Frame>,
+        anchors: HashMap<usize, AnchorMetrics>,
+        expanded_nodes: usize,
         error: Option<yaml_rust2::ScanError>,
+    }
+
+    impl Check {
+        fn record_child(&mut self, nodes: usize, depth: usize) {
+            if let Some(parent) = self.open.last_mut() {
+                parent.nodes = parent.nodes.saturating_add(nodes);
+                parent.max_child_depth = parent.max_child_depth.max(depth);
+            }
+        }
     }
 
     impl MarkedEventReceiver for Check {
         fn on_event(&mut self, ev: Event, mark: Marker) {
+            if self.error.is_some() {
+                return;
+            }
             match ev {
-                Event::SequenceStart(id, _) | Event::MappingStart(id, _) => self.open.push(id),
-                Event::SequenceEnd | Event::MappingEnd => {
-                    self.open.pop();
+                Event::DocumentStart => {
+                    self.open.clear();
+                    self.anchors.clear();
                 }
-                Event::Alias(id) if self.error.is_none() && self.open.contains(&id) => {
-                    self.error = Some(yaml_rust2::ScanError::new(mark, "alias refers to its own anchor"));
+                Event::SequenceStart(id, _) | Event::MappingStart(id, _) => {
+                    self.open.push(Frame {
+                        anchor_id: id,
+                        nodes: 1,
+                        max_child_depth: 0,
+                    });
+                }
+                Event::SequenceEnd | Event::MappingEnd => {
+                    if let Some(frame) = self.open.pop() {
+                        let depth = frame.max_child_depth.saturating_add(1);
+                        if frame.anchor_id != 0 {
+                            self.anchors.insert(
+                                frame.anchor_id,
+                                AnchorMetrics {
+                                    nodes: frame.nodes,
+                                    depth,
+                                },
+                            );
+                        }
+                        self.record_child(frame.nodes, depth);
+                    }
+                }
+                Event::Scalar(_, _, id, _) => {
+                    if id != 0 {
+                        self.anchors.insert(id, AnchorMetrics { nodes: 1, depth: 1 });
+                    }
+                    self.record_child(1, 1);
+                }
+                Event::Alias(id) => {
+                    if id != 0 && self.open.iter().any(|frame| frame.anchor_id == id) {
+                        self.error = Some(yaml_rust2::ScanError::new(mark, "alias refers to its own anchor"));
+                        return;
+                    }
+                    let metrics = self
+                        .anchors
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(AnchorMetrics { nodes: 1, depth: 1 });
+                    self.expanded_nodes = self.expanded_nodes.saturating_add(metrics.nodes);
+                    if self.expanded_nodes > MAX_YAML_ALIAS_NODES {
+                        self.error = Some(yaml_rust2::ScanError::new(
+                            mark,
+                            "alias expansion exceeds maximum node limit",
+                        ));
+                        return;
+                    }
+                    if self.open.len().saturating_add(metrics.depth) > MAX_YAML_ALIAS_DEPTH {
+                        self.error = Some(yaml_rust2::ScanError::new(
+                            mark,
+                            "alias expansion exceeds maximum depth limit",
+                        ));
+                        return;
+                    }
+                    self.record_child(metrics.nodes, metrics.depth);
                 }
                 _ => {}
             }
