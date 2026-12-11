@@ -144,6 +144,16 @@ impl<T: ModuleResolver, Inner: Io> Engine<T, SandboxedIo<Inner>> {
     pub fn is_env_allowed(&self) -> bool {
         self.vm.io.is_env_allowed()
     }
+
+    /// Sets a variable visible to this engine only, leaving the process environment untouched.
+    pub fn set_env_var(&self, name: &str, value: &str) -> Result<(), crate::IoError> {
+        self.vm.io.set_env_var(name, value)
+    }
+
+    /// Value previously set by [`Self::set_env_var`].
+    pub fn env_override(&self, name: &str) -> Option<String> {
+        self.vm.io.env_override(name)
+    }
 }
 
 impl<T: ModuleResolver, IO: Io> Engine<T, IO> {

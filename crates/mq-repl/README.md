@@ -35,7 +35,7 @@ Commands start with `/`. `/help` prints this list.
 | `/save`    | Save the current result to a file (`/save out.md`)                  |
 | `/vars`    | List bound variables                                                |
 | `/reset`   | Reset the REPL state (clear variables and input)                    |
-| `/env`     | Set an environment variable (`/env KEY value`)                      |
+| `/env`     | Set an environment variable for this session (`/env KEY value`)     |
 | `/edit`    | Edit the current buffer in your external editor                     |
 | `/history` | Show command history                                                |
 | `/more`    | Show the next page of truncated output                              |
