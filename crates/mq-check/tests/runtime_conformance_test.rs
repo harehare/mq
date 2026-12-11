@@ -9,8 +9,8 @@
 //!
 //! Slow (every statement is stepped), so it is ignored by default and run by the
 //! `test-conformance` CI job (`just test-conformance`). The result is pinned in
-//! `tests/runtime_conformance.snap`, without line numbers so that editing a `.mq` file does not
-//! invalidate it; regenerate it with `UPDATE_CORPUS=1`.
+//! `tests/runtime_conformance.snap`. It holds only the mismatches, without line numbers or counts,
+//! so that editing a `.mq` file does not invalidate it; regenerate it with `UPDATE_CORPUS=1`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -388,15 +388,16 @@ fn runtime_values_fit_the_inferred_types() {
         .iter()
         .filter(|key| !state.mismatches.contains_key(*key))
         .count();
-    writeln!(
-        report,
-        "TOTAL: sources={} bindings_observed={} mismatching={} seen_as_none_only={none_only}",
+    let observed = state.inferred.len();
+    eprintln!(
+        "sources={} steps={} checks={} bindings_observed={observed} mismatching={} seen_as_none_only={none_only}",
         state.models.len(),
-        state.inferred.len(),
+        state.steps,
+        state.checks,
         state.mismatches.len()
-    )
-    .unwrap();
-    eprintln!("steps={} checks={}", state.steps, state.checks);
+    );
+    // A run that stops early would see few bindings and could still match the snapshot.
+    assert!(observed > 1500, "only {observed} bindings observed");
 
     let snap = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/runtime_conformance.snap");
     if std::env::var_os("UPDATE_CORPUS").is_some() {
