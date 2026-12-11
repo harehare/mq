@@ -141,7 +141,7 @@ MQ_REPL_OUTPUT_LIMIT=20 mq repl README.md
 ...
 ```
 
-The variable is read on every evaluation, so it can also be changed inside the REPL with `/env`:
+The variable is read on every evaluation, so it can also be changed inside the REPL with `/env`, which applies to the REPL session only (requires `--allow-env`):
 
 ```
 ❯ /env MQ_REPL_OUTPUT_LIMIT 100

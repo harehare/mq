@@ -197,8 +197,8 @@ fn parse_output_limit(value: Option<&str>) -> usize {
 }
 
 /// Reads the output limit on every call so `/env` changes take effect immediately.
-fn output_limit() -> usize {
-    parse_output_limit(std::env::var(OUTPUT_LIMIT_ENV).ok().as_deref())
+fn output_limit(context: &CommandContext) -> usize {
+    parse_output_limit(context.env_var(OUTPUT_LIMIT_ENV).as_deref())
 }
 
 /// Holds output lines that have not been printed yet.
@@ -571,7 +571,8 @@ impl Repl {
                     };
                     editor.add_history_entry(&line).unwrap();
 
-                    match self.command_context.borrow_mut().execute(&line) {
+                    let result = self.command_context.borrow_mut().execute(&line);
+                    match result {
                         Ok(CommandOutput::String(s)) => {
                             if !s.is_empty() {
                                 println!("{}", s.join("\n"))
@@ -583,7 +584,7 @@ impl Repl {
                                 .filter_map(format_runtime_value)
                                 .collect::<Vec<_>>()
                                 .join("\n");
-                            let page = pager.start(&text, output_limit());
+                            let page = pager.start(&text, output_limit(&self.command_context.borrow()));
                             if !page.is_empty() {
                                 println!("{}", page.join("\n"))
                             }
@@ -591,7 +592,10 @@ impl Repl {
                         Ok(CommandOutput::More) | Ok(CommandOutput::All) if pager.is_empty() => {
                             println!("{}", "No more output.".dimmed());
                         }
-                        Ok(CommandOutput::More) => println!("{}", pager.take(output_limit()).join("\n")),
+                        Ok(CommandOutput::More) => println!(
+                            "{}",
+                            pager.take(output_limit(&self.command_context.borrow())).join("\n")
+                        ),
                         Ok(CommandOutput::All) => println!("{}", pager.take(usize::MAX).join("\n")),
                         Ok(CommandOutput::History) => {
                             let entries: Vec<String> = editor

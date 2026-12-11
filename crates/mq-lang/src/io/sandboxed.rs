@@ -2,7 +2,9 @@ use super::{
     EnvInherit, ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo, StdStream,
 };
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 
 mod env_access;
 mod net_access;
@@ -31,6 +33,8 @@ pub struct SandboxedIo<Inner: Io = NativeIo> {
     allow_net: NetAccess,
     allow_run: RunAccess,
     allow_env: EnvAccess,
+    /// Variables set through [`SandboxedIo::set_env_var`], shared between clones.
+    env_overrides: Arc<RwLock<BTreeMap<String, String>>>,
 }
 
 impl<Inner: Io + Default> Default for SandboxedIo<Inner> {
@@ -50,6 +54,7 @@ impl<Inner: Io> SandboxedIo<Inner> {
             allow_net: NetAccess::Denied,
             allow_run: RunAccess::Denied,
             allow_env: EnvAccess::Denied,
+            env_overrides: Arc::default(),
         }
     }
 
@@ -124,6 +129,43 @@ impl<Inner: Io> SandboxedIo<Inner> {
     /// Whether any environment-variable access is granted (fully or restricted to an allowlist).
     pub fn is_env_allowed(&self) -> bool {
         !self.allow_env.is_denied()
+    }
+
+    /// Sets a variable that shadows the process environment for this instance only.
+    /// Reading it is still subject to [`Self::allow_env`].
+    pub fn set_env_var(&self, name: &str, value: &str) -> Result<(), IoError> {
+        if self.allow_env.is_denied() {
+            return Err(denied("environment variable access is disabled"));
+        }
+        if name.is_empty() || name.contains(['=', '\0']) {
+            return Err(IoError::Other(Cow::Owned(format!(
+                "invalid environment variable name: {name:?}"
+            ))));
+        }
+        if value.contains('\0') {
+            return Err(IoError::Other(Cow::Borrowed(
+                "environment variable value must not contain NUL",
+            )));
+        }
+        self.env_overrides
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_string(), value.to_string());
+        Ok(())
+    }
+
+    /// Value set by [`Self::set_env_var`], ignoring the process environment and permissions.
+    pub fn env_override(&self, name: &str) -> Option<String> {
+        self.env_overrides
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
+    }
+
+    /// The override for `name`, or else the process value. Does not check permissions.
+    fn lookup_env(&self, name: &str) -> Result<String, IoError> {
+        self.env_override(name).map_or_else(|| self.inner.env_var(name), Ok)
     }
 
     /// Parent variables a child process inherits: the base set plus what `allow_env` grants.
@@ -223,8 +265,7 @@ impl<Inner: Io> SandboxedIo<Inner> {
         let cwd = self.inner.current_dir();
         // An unset or empty `PATH` is not an opt-in to local lookup, so it resolves nothing.
         let search_path = self
-            .inner
-            .env_var("PATH")
+            .lookup_env("PATH")
             .ok()
             .filter(|path| !path.is_empty())
             .ok_or_else(|| denied_unresolved(command))?;
@@ -381,7 +422,7 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         if !self.allow_env.permits(name) {
             return Err(denied_env(name));
         }
-        self.inner.env_var(name)
+        self.lookup_env(name)
     }
 
     fn env_vars(&self) -> Result<Vec<(String, String)>, IoError> {
@@ -389,10 +430,15 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
             return Err(denied("environment variable access is disabled"));
         }
         match &self.allow_env {
-            EnvAccess::Allowed => self.inner.env_vars(),
+            EnvAccess::Allowed => {
+                let mut vars: BTreeMap<String, String> = self.inner.env_vars()?.into_iter().collect();
+                let overrides = self.env_overrides.read().unwrap_or_else(PoisonError::into_inner);
+                vars.extend(overrides.iter().map(|(k, v)| (k.clone(), v.clone())));
+                Ok(vars.into_iter().collect())
+            }
             EnvAccess::AllowedNames(names) => Ok(names
                 .iter()
-                .filter_map(|name| self.inner.env_var(name).ok().map(|v| (name.clone(), v)))
+                .filter_map(|name| self.lookup_env(name).ok().map(|v| (name.clone(), v)))
                 .collect()),
             EnvAccess::Denied => unreachable!(),
         }
@@ -502,8 +548,20 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
                 "environment variable {name} cannot be set for an allowlisted command"
             ))));
         }
+        let inherit_env = self.child_inherit();
+        // Overrides pass the same filter as inherited variables; the query's `env` wins.
+        let mut env: Vec<(String, String)> = self
+            .env_overrides
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(name, _)| inherit_env.permits(name.as_ref()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        env.extend(options.env.iter().cloned());
         let options = ExecOptions {
-            inherit_env: self.child_inherit(),
+            env,
+            inherit_env,
             ..options.clone()
         };
         if restricted {
@@ -521,6 +579,28 @@ mod tests {
     use super::*;
     use crate::io::MemIo;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::empty_name("", "v")]
+    #[case::equals_in_name("a=b", "c")]
+    #[case::nul_in_name("a\0", "v")]
+    #[case::nul_in_value("A", "v\0")]
+    fn test_set_env_var_rejects_invalid(#[case] name: &str, #[case] value: &str) {
+        let io = SandboxedIo::new(MemIo::default()).allow_env(true);
+        assert!(io.set_env_var(name, value).is_err());
+        assert!(io.env_vars().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_set_env_var_respects_allowlist() {
+        let io = SandboxedIo::new(MemIo::default()).allow_env(Some(vec!["FOO".to_string()]));
+        io.set_env_var("FOO", "1").unwrap();
+        io.set_env_var("BAR", "2").unwrap();
+
+        assert_eq!(io.env_var("FOO").unwrap(), "1");
+        assert!(io.env_var("BAR").is_err());
+        assert_eq!(io.env_vars().unwrap(), vec![("FOO".to_string(), "1".to_string())]);
+    }
 
     #[test]
     fn test_exists_denied_by_default_then_allowed() {

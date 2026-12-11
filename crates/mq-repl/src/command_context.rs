@@ -395,6 +395,14 @@ impl CommandContext {
         }
     }
 
+    /// A variable set by `/env`, or else the process value.
+    pub(crate) fn env_var(&self, name: &str) -> Option<String> {
+        self.session
+            .engine()
+            .env_override(name)
+            .or_else(|| std::env::var(name).ok())
+    }
+
     pub fn execute(&mut self, to_run: &str) -> miette::Result<CommandOutput> {
         match to_run.to_string().into() {
             Command::Clear => {
@@ -409,21 +417,20 @@ impl CommandContext {
                 let mut hir = mq_hir::Hir::default();
                 let (source_id, scope_id) = hir.add_new_source(None);
                 hir.add_builtin();
-                let mut engine = mq_lang::DefaultEngine::default();
-                engine.load_builtin_module();
                 self.hir = hir;
                 self.source_id = source_id;
                 self.scope_id = scope_id;
-                self.session = mq_lang::Session::new(engine);
+                self.session.reset();
                 self.input = self.initial_input.clone();
                 self.reindex_document();
                 Ok(CommandOutput::None)
             }
             Command::Edit => {
                 // Get editor from environment variables
-                let editor = std::env::var("EDITOR")
-                    .or_else(|_| std::env::var("VISUAL"))
-                    .unwrap_or_else(|_| "vi".to_string());
+                let editor = self
+                    .env_var("EDITOR")
+                    .or_else(|| self.env_var("VISUAL"))
+                    .unwrap_or_else(|| "vi".to_string());
 
                 // Create a temporary file
                 let mut temp_file = tempfile::Builder::new()
@@ -483,7 +490,7 @@ impl CommandContext {
                 if !self.session.engine().is_env_allowed() {
                     return Err(miette::miette!("/env requires --allow-env"));
                 }
-                unsafe { std::env::set_var(&name, &value) };
+                self.session.engine().set_env_var(&name, &value).into_diagnostic()?;
                 Ok(CommandOutput::None)
             }
             Command::Help => {
@@ -643,6 +650,35 @@ mod tests {
             .expect("Failed to write to temp file");
 
         (temp_dir, temp_file_path)
+    }
+
+    #[test]
+    fn test_env_command() {
+        let mut engine = mq_lang::DefaultEngine::default();
+        engine.set_io(mq_lang::Shared::new(
+            mq_lang::SandboxedIo::new(mq_lang::NativeIo::default()).allow_env(true),
+        ));
+        let mut ctx = CommandContext::new(engine, vec![mq_lang::RuntimeValue::NONE]);
+
+        assert!(ctx.execute("/env a=b c").is_err());
+        assert!(ctx.env_var("a=b").is_none());
+
+        ctx.execute("/env MQ_REPL_TEST_ENV value").unwrap();
+        assert!(std::env::var_os("MQ_REPL_TEST_ENV").is_none());
+        let output = ctx.execute("$MQ_REPL_TEST_ENV").unwrap();
+        assert!(matches!(output, CommandOutput::Value(v) if v[0].to_string() == "value"));
+    }
+
+    #[test]
+    fn test_reset_keeps_permissions() {
+        let mut engine = mq_lang::DefaultEngine::default();
+        engine.set_io(mq_lang::Shared::new(
+            mq_lang::SandboxedIo::new(mq_lang::NativeIo::default()).allow_env(true),
+        ));
+        let mut ctx = CommandContext::new(engine, vec![]);
+
+        ctx.execute("/reset").unwrap();
+        assert!(ctx.execute("/env MQ_REPL_RESET_ENV value").is_ok());
     }
 
     #[test]
@@ -827,7 +863,7 @@ mod tests {
 
         let result = ctx.execute("/env TEST_VAR test_value");
         assert!(matches!(result, Ok(CommandOutput::None)));
-        assert_eq!(std::env::var("TEST_VAR").unwrap(), "test_value");
+        assert_eq!(ctx.env_var("TEST_VAR").as_deref(), Some("test_value"));
     }
 
     #[test]
