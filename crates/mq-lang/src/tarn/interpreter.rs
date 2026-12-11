@@ -1306,10 +1306,7 @@ fn relocate_builtin_call_error(
         if chunk.token_at(ip.saturating_sub(1)).is_none_or(in_builtin) {
             continue;
         }
-        // The outermost builtin frame is the function the user called.
-        let callee = &frames[at + 1];
-        let Some(function) = callee.chunks.as_ref().unwrap_or(root_chunks)[callee.chunk_index as usize].function_name
-        else {
+        let Some(function) = called_builtin(&frames[at + 1..], root_chunks) else {
             return e;
         };
         let actual = actual.clone();
@@ -1317,6 +1314,27 @@ fn relocate_builtin_call_error(
     }
 
     e
+}
+
+/// The builtin the user called, given the builtin frames above that call.
+///
+/// `None` if any frame runs code written in a builtin that is not among them, such as the closure
+/// returned by `complement`: the non-function it calls was not an argument of this call.
+fn called_builtin(frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>) -> Option<Ident> {
+    fn chunk<'a>(frame: &'a Frame, root_chunks: &'a [Chunk]) -> &'a Chunk {
+        &frame.chunks.as_deref().map_or(root_chunks, Vec::as_slice)[frame.chunk_index as usize]
+    }
+    let is_running = |name| {
+        frames
+            .iter()
+            .any(|frame| chunk(frame, root_chunks).function_name == Some(name))
+    };
+
+    frames
+        .iter()
+        .all(|frame| chunk(frame, root_chunks).owner_name.is_some_and(is_running))
+        .then(|| chunk(frames.first()?, root_chunks).function_name)
+        .flatten()
 }
 
 fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<Option<bool>, (VmError, Locals)> {

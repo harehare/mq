@@ -884,6 +884,8 @@ pub(crate) struct Chunk {
     pub(crate) param_shape: ParamShape,
     /// Source-level name for stack traces.
     pub(crate) function_name: Option<Ident>,
+    /// Outermost named function this chunk is written in, itself included.
+    pub(crate) owner_name: Option<Ident>,
     /// Sorted local slots whose cells are captured by a nested closure or default expression.
     /// All remaining slots can stay as direct values in the interpreter frame.
     pub(crate) captured_local_slots: Vec<u16>,
