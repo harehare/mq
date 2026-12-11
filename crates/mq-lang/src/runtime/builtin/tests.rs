@@ -1866,6 +1866,10 @@ fn collection_mutators_reject_oversized_indices(#[case] name: &str, #[case] args
             ])),
         ])))
     )]
+#[case::unterminated_quote_no_header(
+        "a,b\n1,\"x",
+        Err(Error::Runtime("Failed to parse CSV: unterminated quote starting on line 2".to_string()))
+    )]
 fn test_csv_parse_no_header(#[case] csv: &str, #[case] expected: Result<RuntimeValue, Error>) {
     let ident = Ident::new("_csv_parse");
     let result = eval_builtin(
@@ -1937,6 +1941,14 @@ fn test_csv_parse_no_header(#[case] csv: &str, #[case] expected: Result<RuntimeV
             Ok(RuntimeValue::Array(Shared::new(vec![RuntimeValue::Dict(Shared::new(row))])))
         }
     )]
+#[case::unterminated_quote(
+        "a,b\n1,2\n\"x\n",
+        Err(Error::Runtime("Failed to parse CSV: unterminated quote starting on line 3".to_string()))
+    )]
+#[case::unterminated_quote_after_multiline_field(
+        "a\n\"x\ny\"\n\"z",
+        Err(Error::Runtime("Failed to parse CSV: unterminated quote starting on line 4".to_string()))
+    )]
 fn test_csv_parse_with_header(#[case] csv: &str, #[case] expected: Result<RuntimeValue, Error>) {
     let ident = Ident::new("_csv_parse");
     let result = eval_builtin(
@@ -1981,6 +1993,12 @@ fn test_csv_parse_with_header(#[case] csv: &str, #[case] expected: Result<Runtim
             row.insert(Ident::new("age"), RuntimeValue::String(Shared::new("30".to_string())));
             Ok(RuntimeValue::Array(Shared::new(vec![RuntimeValue::Dict(Shared::new(row))])))
         }
+    )]
+#[case::tsv_unterminated_quote(
+        "a\tb\n1\t\"x",
+        "\t",
+        false,
+        Err(Error::Runtime("Failed to parse CSV: unterminated quote starting on line 2".to_string()))
     )]
 fn test_csv_parse_custom_delimiter(
     #[case] csv: &str,
