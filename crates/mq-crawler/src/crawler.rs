@@ -173,6 +173,29 @@ fn sanitize_filename_component(component: &str, max_len: usize) -> String {
     sanitized
 }
 
+fn base_output_stem(url: &Url) -> String {
+    let domain_str = url.host_str().unwrap_or("unknown_domain");
+    let path_str = url.path();
+    let sane_domain = sanitize_filename_component(domain_str, 50);
+    let sane_path = if path_str == "/" || path_str.is_empty() {
+        "index".to_string()
+    } else {
+        sanitize_filename_component(path_str.trim_matches('/'), 100)
+    };
+    format!("{}_{}", sane_domain, sane_path)
+}
+
+fn url_short_hash(url: &Url) -> String {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mut hash = FNV_OFFSET_BASIS;
+    for byte in url.as_str().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    format!("{:08x}", (hash ^ (hash >> 32)) as u32)
+}
+
 // Replace the placeholder extract_links function with this:
 /// Extensions that are never HTML, so the URL is not requested at all.
 const NON_HTML_EXTENSIONS: &[&str] = &[
@@ -264,6 +287,7 @@ pub struct Crawler {
     robots_cache: Arc<DashMap<String, Arc<RobotsTxt>>>,
     to_visit: Arc<SegQueue<(Url, usize)>>,
     notify: Arc<Notify>,
+    used_filenames: Arc<DashSet<String>>,
     user_agent: String,
     visited: Arc<DashSet<Url>>,
 }
@@ -416,6 +440,7 @@ impl Crawler {
             custom_robots_path,
             result: Arc::new(RwLock::new(initial_result)),
             notify: Arc::new(Notify::new()),
+            used_filenames: Arc::new(DashSet::new()),
             concurrency: concurrency.max(1),
             format,
             suppress_stats,
@@ -922,23 +947,46 @@ impl Crawler {
             .map_err(|e| format!("Failed to write urls.txt: {}", e))
     }
 
+    fn allocate_output_filename(&self, url: &Url) -> String {
+        let existing_dir = self
+            .resumed
+            .then(|| self.output_path.as_deref().map(Path::new))
+            .flatten();
+        let try_claim = |name: &str| {
+            if existing_dir.is_some_and(|dir| dir.join(name).exists()) {
+                return false;
+            }
+            self.used_filenames.insert(name.to_lowercase())
+        };
+
+        let stem = base_output_stem(url);
+        let candidate = format!("{}.md", stem);
+        if try_claim(&candidate) {
+            return candidate;
+        }
+
+        let hash = url_short_hash(url);
+        let hashed = format!("{}_{}.md", stem, hash);
+        if try_claim(&hashed) {
+            tracing::debug!("Filename collision for '{}': using '{}'", url, hashed);
+            return hashed;
+        }
+
+        let mut suffix = 2u32;
+        loop {
+            let fallback = format!("{}_{}_{}.md", stem, hash, suffix);
+            if try_claim(&fallback) {
+                tracing::debug!("Filename collision for '{}': using '{}'", url, fallback);
+                return fallback;
+            }
+            suffix += 1;
+        }
+    }
+
     fn output_markdown(&self, url: &Url, markdown: &str) -> Result<(), String> {
         tracing::debug!("Preparing to output markdown for {}", url);
+        let filename = self.allocate_output_filename(url);
         if let Some(ref output_dir_str) = self.output_path {
-            // Renamed path_str to output_dir_str
-            let domain_str = url.host_str().unwrap_or("unknown_domain");
-            let path_str = url.path();
-
-            // Sanitize domain and path components
-            let sane_domain = sanitize_filename_component(domain_str, 50);
-
-            let sane_path = if path_str == "/" || path_str.is_empty() {
-                "index".to_string()
-            } else {
-                sanitize_filename_component(path_str.trim_matches('/'), 100)
-            };
-
-            let filename = format!("{}_{}.md", sane_domain, sane_path);
             let output_dir = Path::new(output_dir_str);
             let output_file_path = output_dir.join(&filename);
             tracing::info!("Saving markdown for {} to: {:?}", url, output_file_path);
@@ -949,15 +997,6 @@ impl Crawler {
                 .map_err(|e| format!("Failed to write markdown to file '{:?}': {}", output_file_path, e))?;
             tracing::debug!("Successfully wrote {} bytes to {:?}", markdown.len(), output_file_path);
         } else {
-            let filename = format!(
-                "{}_{}.md",
-                sanitize_filename_component(url.host_str().unwrap_or("unknown_domain"), 50),
-                if url.path() == "/" || url.path().is_empty() {
-                    "index".to_string()
-                } else {
-                    sanitize_filename_component(url.path().trim_matches('/'), 100)
-                }
-            );
             writeln!(io::stderr().lock(), "Filename: {} --", filename)
                 .map_err(|e| format!("Failed to write to stderr: {}", e))?;
             let stdout = io::stdout();
@@ -2005,5 +2044,100 @@ mod tests {
         let failure = crawler.first_failure().await.unwrap();
         assert!(!failure.contains("hunter2"), "{failure}");
         assert!(failure.contains("/gone"));
+    }
+
+    #[tokio::test]
+    async fn test_output_markdown_colliding_urls_write_distinct_files() {
+        let out = tempfile::tempdir().unwrap();
+        let crawler = Crawler::new(
+            HttpClient::new_reqwest(30.0).unwrap(),
+            Url::parse("http://example.invalid/").unwrap(),
+            CrawlerOptions {
+                output_path: Some(out.path().to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let long_prefix = "a".repeat(105);
+        let cases = [
+            ("http://example.invalid/a/b", "page-slash"),
+            ("http://example.invalid/ab", "page-noslash"),
+            ("http://example.invalid/item?id=1", "query-1"),
+            ("http://example.invalid/item?id=2", "query-2"),
+            ("https://example.invalid/item?id=1", "https-query-1"),
+            ("http://example.invalid:8080/item?id=1", "port-query-1"),
+            (&format!("http://example.invalid/{long_prefix}1"), "long-1"),
+            (&format!("http://example.invalid/{long_prefix}2"), "long-2"),
+            ("http://example.invalid/CasePage", "case-upper"),
+            ("http://example.invalid/casepage", "case-lower"),
+        ];
+
+        for (url, body) in cases {
+            crawler.output_markdown(&Url::parse(url).unwrap(), body).unwrap();
+        }
+
+        let mut contents: Vec<String> = std::fs::read_dir(out.path())
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        contents.sort();
+
+        let mut expected: Vec<String> = cases.iter().map(|(_, body)| (*body).to_string()).collect();
+        expected.sort();
+        assert_eq!(contents, expected);
+    }
+
+    #[tokio::test]
+    async fn test_crawl_colliding_urls_preserve_all_pages() {
+        let server = MockServer::start_async().await;
+        let port = server.address().port();
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/");
+                then.status(200)
+                    .header("content-type", "text/html")
+                    .body(r#"<html><body><a href="/a/b">ab1</a><a href="/ab">ab2</a></body></html>"#);
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/a/b");
+                then.status(200)
+                    .header("content-type", "text/html")
+                    .body("<html><body><p>from-slash-a-b</p></body></html>");
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/ab");
+                then.status(200)
+                    .header("content-type", "text/html")
+                    .body("<html><body><p>from-ab</p></body></html>");
+            })
+            .await;
+
+        let out = tempfile::tempdir().unwrap();
+        let mut crawler = Crawler::new(
+            HttpClient::new_reqwest(30.0).unwrap(),
+            Url::parse(&format!("http://localhost:{}/", port)).unwrap(),
+            CrawlerOptions {
+                output_path: Some(out.path().to_string_lossy().into_owned()),
+                concurrency: 2,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        crawler.run().await.unwrap();
+
+        let files: Vec<String> = std::fs::read_dir(out.path())
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(files.len(), 3);
+        assert!(files.iter().any(|c| c.contains("from-slash-a-b")));
+        assert!(files.iter().any(|c| c.contains("from-ab")));
     }
 }
