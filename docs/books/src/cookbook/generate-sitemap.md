@@ -17,7 +17,17 @@ $ mq 'def sitemap(item, base_url):
 end
 | nodes
 | first
-| sitemap(__FILE__, "https://example.com/")' docs/**/*.md
+| sitemap(__FILE__, "https://example.com/")' docs/*.md
+```
+
+## Input (`docs/intro.md`, `docs/usage.md`)
+
+```markdown
+# Introduction
+```
+
+```markdown
+# Usage
 ```
 
 ## Output

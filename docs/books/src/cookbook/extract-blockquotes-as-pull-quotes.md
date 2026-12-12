@@ -14,7 +14,7 @@ Prerequisites: None.
 $ mq '.blockquote | to_text' post.md
 ```
 
-## Input
+## Input (`post.md`)
 
 ```markdown
 # Article

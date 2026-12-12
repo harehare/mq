@@ -6,29 +6,38 @@ Prerequisites: The built-in `cbor` module. Read a binary file with `-I cbor`. Fo
 
 ## Query
 
-A binary file:
-
 ```bash
 $ mq -I cbor -F json '.' payload.cbor
 ```
 
-A base64 string:
+## Input (`payload.cbor`)
 
-```bash
-$ echo 'o2JpZAdkdGFnc4JhYWFiYm9r9Q==' | mq -I raw -F json 'import "cbor" | cbor::cbor_parse'
-```
+The file holds these 19 bytes, shown as hex:
 
-## Input
-
-`payload.cbor` holds these 19 bytes (shown as hex), and the base64 string above is the same data:
-
-```
+```hex
 a3 62 69 64 07 64 74 61 67 73 82 61 61 61 62 62 6f 6b f5
 ```
 
 ## Output
 
-Both commands print:
+```json
+{
+  "id": 7,
+  "tags": [
+    "a",
+    "b"
+  ],
+  "ok": true
+}
+```
+
+## From a base64 string
+
+The same data as base64:
+
+```bash
+$ echo 'o2JpZAdkdGFnc4JhYWFiYm9r9Q==' | mq -I raw -F json 'import "cbor" | cbor::cbor_parse'
+```
 
 ```json
 {

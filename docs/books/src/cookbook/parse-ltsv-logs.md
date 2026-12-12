@@ -1,5 +1,7 @@
 # Parse LTSV logs
 
+<!-- doc-test: skip-file -->
+
 Goal: Read a [LTSV](http://ltsv.org/) (Labeled Tab-Separated Values) log, such as an nginx access log, and filter its records by field.
 
 Prerequisites: The [ltsv.mq](https://github.com/harehare/ltsv.mq) extension module. Copy `ltsv.mq` into your module directory, or import it over HTTP with `--allow-http-import` and `import "github.com/harehare/ltsv.mq"`. LTSV has no built-in input format, so read the file with `-I raw` to get its text as a single string.

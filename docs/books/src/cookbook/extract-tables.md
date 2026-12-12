@@ -18,7 +18,7 @@ import "table"
 | table::tables
 ```
 
-## Input
+## Input (`README.md`)
 
 ```markdown
 | Name  | Age |

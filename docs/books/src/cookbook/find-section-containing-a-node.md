@@ -19,7 +19,7 @@ import "section"
 | section::containing(n) | section::title
 ```
 
-## Input
+## Input (`README.md`)
 
 ````markdown
 # Introduction

@@ -69,7 +69,11 @@ JSON to XML:
 
 ## See the raw tree
 
-`mq -I xml -F json '.'` prints the tree that every `xml` function works on. For `<book id="b1"><title>Dune</title><year>1965</year></book>` it is:
+`mq -I xml -F json '.'` prints the tree that every `xml` function works on:
+
+```bash
+$ echo '<book id="b1"><title>Dune</title><year>1965</year></book>' | mq -I xml -F json '.'
+```
 
 ```json
 {

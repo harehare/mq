@@ -14,7 +14,7 @@ Prerequisites: None.
 $ mq '.link.url' README.md
 ```
 
-## Input
+## Input (`README.md`)
 
 ```markdown
 Check out [mq](https://mqlang.org) and [GitHub](https://github.com).

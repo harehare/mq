@@ -1,5 +1,7 @@
 # Turn command output into structured data
 
+<!-- doc-test: skip-file -->
+
 Goal: Parse the text printed by CLI commands such as `ps`, `df`, `ls -l` and `git log` into arrays of dicts, then filter it or render it as a Markdown table or JSON.
 
 Prerequisites: The [cmd.mq](https://github.com/harehare/cmd.mq) extension module. Copy `cmd.mq` into your module directory, or import it over HTTP with `--allow-http-import` and `import "github.com/harehare/cmd.mq"`. Pipe the command's output in and read it with `-I raw`, which gives the query the whole text as a single string.

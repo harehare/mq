@@ -10,7 +10,7 @@ Prerequisites: The `-U` flag.
 $ mq -U 'select(contains("1.2.0")) | replace("1.2.0", "1.3.0")' CHANGELOG.md
 ```
 
-## Input
+## Input (`CHANGELOG.md`)
 
 ```markdown
 # My Project v1.2.0
@@ -40,6 +40,7 @@ See the changelog for details.
 
 Before writing anything, preview what would change with `--diff`, which prints a unified diff instead of the full content:
 
+<!-- doc-test: skip -->
 ```bash
 $ mq -U --diff 'select(contains("1.2.0")) | replace("1.2.0", "1.3.0")' CHANGELOG.md
 --- CHANGELOG.md
@@ -58,6 +59,7 @@ $ mq -U --diff 'select(contains("1.2.0")) | replace("1.2.0", "1.3.0")' CHANGELOG
 
 To review the change by block rather than by line, use `--diff=structural`. It lists each inserted, deleted or updated heading, paragraph, list item or table row with the headings above it, and ignores changes that only reformat the Markdown:
 
+<!-- doc-test: skip -->
 ```sh
 $ mq -U --diff=structural '.h2 | update("Installation")' README.md
 --- README.md
@@ -70,6 +72,7 @@ The same comparison is available in queries as `structural_diff(old, new)`.
 
 `-i` / `--in-place` rewrites each input file with the `-U` result instead of printing it:
 
+<!-- doc-test: skip -->
 ```bash
 mq -U -i 'select(contains("1.2.0")) | replace("1.2.0", "1.3.0")' docs/*.md
 ```

@@ -59,12 +59,14 @@ $ echo '<users><user id="1" role="admin"/><user id="2" role="dev"/><user id="3" 
 
 ## Turn an RSS feed into a list
 
+<!-- doc-test: skip -->
 ```bash
 $ curl -s https://example.com/feed.xml | mq -I xml 'import "xml" | xml::xml_find_all("item") | map(fn(i): "- [" + xml::xml_text(xml::xml_find(i, "title")) + "](" + xml::xml_text(xml::xml_find(i, "link")) + ")";) | join("\n")'
 ```
 
 With a feed that has two `<item>` entries:
 
+<!-- doc-test: skip -->
 ```markdown
 - [v0.8.5](https://example.com/v0.8.5)
 - [v0.8.4](https://example.com/v0.8.4)

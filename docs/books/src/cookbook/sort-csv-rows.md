@@ -40,6 +40,14 @@ Pass `true` as the third argument. Give `self` explicitly when you pass more tha
 $ mq 'csv::sort_rows(self, "age", true) | csv::csv_stringify(",")' people.csv
 ```
 
+```csv
+name,age,city
+Carol,100,Tokyo
+Alice,30,Tokyo
+Bob,9,Osaka
+Dave,-5,Kyoto
+```
+
 Rows with equal keys keep their original order.
 
 ## Sort by several columns
@@ -48,6 +56,14 @@ Pass an array of columns. Later columns break ties:
 
 ```bash
 $ mq 'csv::sort_rows(["city", "age"]) | csv::csv_stringify(",")' people.csv
+```
+
+```csv
+name,age,city
+Dave,-5,Kyoto
+Bob,9,Osaka
+Alice,30,Tokyo
+Carol,100,Tokyo
 ```
 
 ## Mix ascending and descending
@@ -72,6 +88,7 @@ The third argument is ignored when `cols` is a dict.
 
 `-C` colors the header and typed values when the output format is CSV:
 
+<!-- doc-test: skip -->
 ```bash
 $ mq -C -F csv 'csv::sort_rows("age")' people.csv
 ```

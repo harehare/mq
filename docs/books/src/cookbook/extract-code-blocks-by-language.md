@@ -14,7 +14,7 @@ select(.code.lang == "js")
 $ mq 'select(.code.lang == "js")' README.md
 ```
 
-## Input
+## Input (`README.md`)
 
 ````markdown
 ```js
@@ -32,7 +32,16 @@ const y = 2;
 
 ## Output
 
-Returns only the two JavaScript code blocks (`const x = 1;` and `const y = 2;`), dropping the Python one.
+Only the two JavaScript code blocks are returned:
+
+````markdown
+```js
+const x = 1;
+```
+```js
+const y = 2;
+```
+````
 
 ## Notes
 

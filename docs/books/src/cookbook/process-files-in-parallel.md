@@ -1,5 +1,7 @@
 # Control when large file sets run in parallel
 
+<!-- doc-test: skip-file -->
+
 Goal: Understand and tune mq's automatic parallel processing for batches of many files, so a big run doesn't stall on I/O one file at a time.
 
 Prerequisites: None.

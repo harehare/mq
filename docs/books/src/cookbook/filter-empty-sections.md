@@ -10,7 +10,7 @@ Prerequisites: The `section` module, via `-A` or `nodes`.
 $ mq -A 'section::sections | filter(fn(s): !section::has_body(s);) | section::titles' README.md
 ```
 
-## Input
+## Input (`README.md`)
 
 ```markdown
 # Introduction

@@ -10,7 +10,7 @@ Prerequisites: The `table` module, via `-A` or `nodes`.
 $ mq -A 'import "table" | table::tables | first | table::to_csv' README.md
 ```
 
-## Input
+## Input (`README.md`)
 
 ```markdown
 | Name  | Age |

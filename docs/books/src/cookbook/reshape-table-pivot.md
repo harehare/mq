@@ -12,7 +12,7 @@ Unpivot a set of columns into `name`/`value` row pairs, keeping the remaining co
 $ mq -A 'import "table" | let t = first(table::tables()) | table::pivot_longer(t, [1, 2, 3], "quarter", "score")' README.md
 ```
 
-Input:
+### Input (`README.md`)
 
 ```markdown
 | Name  | Q1 | Q2 | Q3 |
@@ -21,7 +21,7 @@ Input:
 | Bob   | 5  | 15 | 25 |
 ```
 
-Output:
+### Output
 
 ```markdown
 | Name  | quarter | score |
@@ -39,10 +39,34 @@ Output:
 The inverse: spread a key/value column pair back out into one column per distinct key, grouping rows by the remaining identifier columns. `names_from` is the column index whose distinct values become new headers; `values_from` supplies the values. Combinations missing from the input become empty cells.
 
 ```bash
-$ mq -A 'import "table" | table::tables | first | table::pivot_wider(1, 2)' README.md
+$ mq -A 'import "table" | table::tables | first | table::pivot_wider(1, 2)' long.md
 ```
 
-Feeding the long output above back in with `pivot_wider(1, 2)` reproduces the original wide table.
+### Input (`long.md`)
+
+The long table from above:
+
+```markdown
+| Name  | quarter | score |
+| ----- | ------- | ----- |
+| Alice | Q1      | 10    |
+| Alice | Q2      | 20    |
+| Alice | Q3      | 30    |
+| Bob   | Q1      | 5     |
+| Bob   | Q2      | 15    |
+| Bob   | Q3      | 25    |
+```
+
+### Output
+
+The original wide table:
+
+```markdown
+| Name  | Q1 | Q2 | Q3 |
+| ----- | -- | -- | -- |
+| Alice | 10 | 20 | 30 |
+| Bob   | 5  | 15 | 25 |
+```
 
 ## Notes
 

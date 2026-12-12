@@ -14,7 +14,7 @@ Prerequisites: None.
 $ mq '.footnote' paper.md
 ```
 
-## Input
+## Input (`paper.md`)
 
 ```markdown
 # Doc

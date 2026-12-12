@@ -1,5 +1,7 @@
 # Fetch a web page and filter it
 
+<!-- doc-test: skip-file -->
+
 Goal: Pull a live web page straight into an mq pipeline and slice it down to just the parts you need (headings, links, ...), no separate `curl` + parsing script.
 
 Prerequisites: The `--allow-net` flag, since outbound requests are disabled by default. `--allow-net=DOMAIN` restricts requests to just that domain (and any path under it); a bare `--allow-net` allows any host. Only `https://` URLs are accepted, the client is SSRF-hardened (no automatic redirects, and loopback/private/link-local addresses are blocked even with `--allow-net` set). There's no file to read here, so also pass `-I null` (null input); without it, mq has zero input nodes to run the pipeline against and the query never executes. Add `-A` too, so the query, and any `http()` call inside it, runs exactly once instead of once per top-level input node.

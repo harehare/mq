@@ -14,7 +14,7 @@ Prerequisites: None.
 $ mq '.[1]' README.md
 ```
 
-## Input
+## Input (`README.md`)
 
 ```markdown
 - A1
