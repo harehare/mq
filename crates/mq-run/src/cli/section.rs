@@ -326,16 +326,14 @@ fn ends_inline(text: &str) -> bool {
     !text[text.rfind('\n').map_or(0, |i| i + 1)..].trim().is_empty()
 }
 
-pub(super) fn splice(source: &str, range: Range<usize>, rendered: &str, (before, after): (usize, usize)) -> String {
+pub(super) fn splice(
+    source: &str,
+    range: Range<usize>,
+    rendered: &str,
+    (before, after): (usize, usize),
+    line_ending: &str,
+) -> String {
     let rendered = rendered.trim_end_matches(['\n', '\r']);
-    let line_ending = if source.contains("\r\n") { "\r\n" } else { "\n" };
-    let crlf;
-    let rendered = if source.contains("\r\n") {
-        crlf = rendered.replace("\r\n", "\n").replace('\n', "\r\n");
-        crlf.as_str()
-    } else {
-        rendered
-    };
     let mut out = String::with_capacity(source.len() - range.len() + rendered.len());
 
     out.push_str(&source[..range.start]);
@@ -431,8 +429,10 @@ mod tests {
         let range = super::source_range(source, &input, &mask).unwrap();
 
         assert_eq!(&source[range.clone()].replace("\r\n", "\n"), "## Install\n\nRun.");
+        let eol = mq_markdown::LineEnding::detect(source).as_str();
+        let rendered = "## Setup\n\nRun.\n".replace('\n', eol);
         assert_eq!(
-            super::splice(source, range, "## Setup\n\nRun.\n", (0, 0)),
+            super::splice(source, range, &rendered, (0, 0), eol),
             source.replace("## Install", "## Setup")
         );
     }

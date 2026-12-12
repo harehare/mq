@@ -2829,6 +2829,7 @@ impl Cli {
         runtime_values: mq_lang::RuntimeValues,
         grep_input: Option<Vec<mq_lang::RuntimeValue>>,
         file: &Option<PathBuf>,
+        eol: mq_markdown::LineEnding,
     ) -> miette::Result<()> {
         let runtime_values = if self.output.skip.is_some() || self.output.limit.is_some() {
             let compact = runtime_values.compact();
@@ -2853,7 +2854,7 @@ impl Cli {
         };
 
         if self.quiet {
-            return self.print(runtime_values, self.is_mdx_input(file));
+            return self.print(runtime_values, self.is_mdx_input(file), eol);
         }
 
         if let Some(input) = grep_input {
@@ -2868,7 +2869,7 @@ impl Cli {
             )?;
             grep::print_grep(runtime_values, &input, file, handle, before, after)
         } else {
-            self.print(runtime_values, self.is_mdx_input(file))
+            self.print(runtime_values, self.is_mdx_input(file), eol)
         }
     }
 
@@ -3154,7 +3155,7 @@ impl Cli {
         #[cfg(feature = "vm-profile")]
         self.emit_vm_profile(vm_profile, &None);
 
-        self.emit_results(runtime_values, grep_input, &None)
+        self.emit_results(runtime_values, grep_input, &None, mq_markdown::LineEnding::Lf)
     }
 
     /// Runs `program` on one input, with any file-scoped globals already installed. `batched` is
@@ -3172,6 +3173,7 @@ impl Cli {
     ) -> miette::Result<()> {
         let input = self.resolve_input(file, content)?;
         let mask = self.section_mask(section, &input, file)?;
+        let eol = self.line_ending(content);
         // `-U` writes back over the whole input, so only then is it kept beside the section.
         let (input, scoped) = if self.output.update {
             let scoped = section::apply_mask(input.clone(), mask.as_deref());
@@ -3207,13 +3209,13 @@ impl Cli {
         self.emit_vm_profile(vm_profile, file);
 
         if self.output.update && self.output.diff.is_some() {
-            let rendered = self.render_update(&runtime_values, file, content, scope)?;
+            let rendered = self.render_update(&runtime_values, file, content, scope, eol)?;
             self.record_exit_status(runtime_values.values());
             return self.emit_diff(&rendered, file, content);
         }
 
         if self.output.in_place {
-            let rendered = self.render_update(&runtime_values, file, content, scope)?;
+            let rendered = self.render_update(&runtime_values, file, content, scope, eol)?;
             self.record_exit_status(runtime_values.values());
             return self.write_in_place(&rendered, file, content);
         }
@@ -3222,14 +3224,10 @@ impl Cli {
             && matches!(self.resolved_output_format(), OutputFormat::Markdown)
             && !self.use_color()
         {
-            let mut rendered = self.render_update(&runtime_values, file, content, Some(scope))?;
+            let mut rendered = self.render_update(&runtime_values, file, content, Some(scope), eol)?;
             // The next input's output follows on the same destination, so this one must end its line.
             if batched && !rendered.is_empty() && !rendered.ends_with(b"\n") {
-                rendered.extend_from_slice(if content.as_str().is_some_and(|s| s.contains("\r\n")) {
-                    b"\r\n"
-                } else {
-                    b"\n"
-                });
+                rendered.extend_from_slice(eol.as_str().as_bytes());
             }
             self.record_exit_status(runtime_values.values());
             return self.print_rendered(&rendered);
@@ -3242,10 +3240,10 @@ impl Cli {
                     vec![mq_lang::RuntimeValue::String(Shared::new("".to_string()))].into_iter(),
                 )
                 .map_err(|e| *e)?;
-            self.print(separator, false)?;
+            self.print(separator, false, eol)?;
         }
 
-        self.emit_results(runtime_values, grep_input, file)
+        self.emit_results(runtime_values, grep_input, file, eol)
     }
 
     fn count_file(
@@ -3747,7 +3745,20 @@ impl Cli {
         value
     }
 
-    fn build_markdown(&self, runtime_values: Vec<mq_lang::RuntimeValue>, mdx: bool) -> mq_markdown::Markdown {
+    /// The line ending `-U` keeps from `content`; other modes write LF.
+    fn line_ending(&self, content: &ContentData) -> mq_markdown::LineEnding {
+        match content.as_str() {
+            Some(source) if self.output.update => mq_markdown::LineEnding::detect(source),
+            _ => mq_markdown::LineEnding::Lf,
+        }
+    }
+
+    fn build_markdown(
+        &self,
+        runtime_values: Vec<mq_lang::RuntimeValue>,
+        mdx: bool,
+        eol: mq_markdown::LineEnding,
+    ) -> mq_markdown::Markdown {
         let mut nodes = Vec::with_capacity(runtime_values.len());
         runtime_values
             .into_iter()
@@ -3770,6 +3781,7 @@ impl Cli {
             },
             mdx,
             table_padding: !self.output.no_table_padding,
+            line_ending: eol,
         });
         markdown
     }
@@ -3777,7 +3789,13 @@ impl Cli {
     /// Renders `runtime_values` to a byte buffer without writing anywhere.
     /// `emit_diff` always passes `colorize: false`; it needs plain text to diff
     /// against the uncolored original, and colors the diff lines itself.
-    fn render(&self, runtime_values: Vec<mq_lang::RuntimeValue>, colorize: bool, mdx: bool) -> miette::Result<Vec<u8>> {
+    fn render(
+        &self,
+        runtime_values: Vec<mq_lang::RuntimeValue>,
+        colorize: bool,
+        mdx: bool,
+        eol: mq_markdown::LineEnding,
+    ) -> miette::Result<Vec<u8>> {
         let mut buf = Vec::new();
 
         match self.resolved_output_format() {
@@ -3812,21 +3830,21 @@ impl Cli {
                 buf.extend_from_slice(jsonl_str.as_bytes());
             }
             OutputFormat::Html => {
-                let markdown = self.build_markdown(runtime_values, mdx);
+                let markdown = self.build_markdown(runtime_values, mdx, eol);
                 buf.extend_from_slice(markdown.to_html().as_bytes());
             }
             OutputFormat::Text => {
                 let runtime_values = runtime_values.into_iter().filter(|v| !is_unmatched(v)).collect();
-                let markdown = self.build_markdown(runtime_values, mdx);
+                let markdown = self.build_markdown(runtime_values, mdx, eol);
                 buf.extend_from_slice(markdown.to_text().as_bytes());
             }
             OutputFormat::Markdown if colorize => {
-                let markdown = self.build_markdown(runtime_values, mdx);
+                let markdown = self.build_markdown(runtime_values, mdx, eol);
                 let theme = mq_markdown::ColorTheme::from_env();
                 buf.extend_from_slice(markdown.to_colored_string_with_theme(&theme).as_bytes());
             }
             OutputFormat::Markdown => {
-                let markdown = self.build_markdown(runtime_values, mdx);
+                let markdown = self.build_markdown(runtime_values, mdx, eol);
                 buf.extend_from_slice(markdown.to_string().as_bytes());
             }
             OutputFormat::Table => {
@@ -3835,7 +3853,7 @@ impl Cli {
                 buf.extend_from_slice(format!("{}\n", table).as_bytes());
             }
             OutputFormat::Grep => {
-                let markdown = self.build_markdown(runtime_values, mdx);
+                let markdown = self.build_markdown(runtime_values, mdx, eol);
                 buf.extend_from_slice(markdown.to_string().as_bytes());
             }
             OutputFormat::Gron => {
@@ -3893,7 +3911,12 @@ impl Cli {
         }
     }
 
-    fn print(&self, runtime_values: mq_lang::RuntimeValues, mdx: bool) -> miette::Result<()> {
+    fn print(
+        &self,
+        runtime_values: mq_lang::RuntimeValues,
+        mdx: bool,
+        eol: mq_markdown::LineEnding,
+    ) -> miette::Result<()> {
         let runtime_values: Vec<mq_lang::RuntimeValue> = if self.output.no_position {
             runtime_values.into_iter().map(Self::strip_markdown_position).collect()
         } else {
@@ -3915,7 +3938,7 @@ impl Cli {
         )?;
 
         let colorize = self.use_color();
-        let buf = self.render(runtime_values, colorize, mdx)?;
+        let buf = self.render(runtime_values, colorize, mdx, eol)?;
         Self::write_ignore_pipe(&mut handle, &buf)?;
         handle.finish()?;
 
@@ -3930,19 +3953,20 @@ impl Cli {
         file: &Option<PathBuf>,
         content: &ContentData,
         scope: Option<(Vec<bool>, std::ops::Range<usize>)>,
+        eol: mq_markdown::LineEnding,
     ) -> miette::Result<Vec<u8>> {
         let mdx = self.is_mdx_input(file);
 
         match (scope, content.as_str()) {
             (Some((mask, range)), Some(source)) if matches!(self.resolved_output_format(), OutputFormat::Markdown) => {
                 let selected = section::apply_mask(runtime_values.values().clone(), Some(&mask));
-                let rendered = self.render(selected, false, mdx)?;
+                let rendered = self.render(selected, false, mdx, eol)?;
                 let rendered = String::from_utf8_lossy(&rendered);
                 let breaks = section::boundary_breaks(source, &range, runtime_values.values(), &mask, &rendered);
 
-                Ok(section::splice(source, range, &rendered, breaks).into_bytes())
+                Ok(section::splice(source, range, &rendered, breaks, eol.as_str()).into_bytes())
             }
-            _ => self.render(runtime_values.values().clone(), false, mdx),
+            _ => self.render(runtime_values.values().clone(), false, mdx, eol),
         }
     }
 

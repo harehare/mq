@@ -119,7 +119,7 @@ impl Node {
                         .split('\n')
                         .map(|line| format!("{}> {}{}", bs, be, line))
                         .join("\n");
-                    format!("{}\n{}", header_line, body_lines)
+                    format!("{}{}{}", header_line, options.line_ending.as_str(), body_lines)
                 }
             }
             #[cfg(feature = "embed")]
@@ -130,41 +130,7 @@ impl Node {
                     _ => format!("![[{}]]", target),
                 }
             }
-            Self::Code(inner) => {
-                let Code {
-                    value,
-                    lang,
-                    fence,
-                    meta,
-                    position,
-                } = &**inner;
-                let (cs, ce) = &theme.code;
-                if lang.is_some() || *fence {
-                    let meta = meta.as_deref().map(|meta| format!(" {}", meta)).unwrap_or_default();
-                    let info = format!("{}{}", lang.as_deref().unwrap_or(""), meta);
-                    // Empty body skips the content line so it doesn't gain a blank one.
-                    let fence_str = code_fence(value, &info);
-                    if value.is_empty() {
-                        // Blank lines are not in the value, but the lines of the block tell of them.
-                        let blank = position
-                            .as_ref()
-                            .map_or(0, |p| p.end.line.saturating_sub(p.start.line).saturating_sub(1));
-                        format!(
-                            "{}{}{}\n{}{}{}",
-                            cs,
-                            fence_str,
-                            info,
-                            "\n".repeat(blank as usize),
-                            fence_str,
-                            ce
-                        )
-                    } else {
-                        format!("{}{}{}\n{}\n{}{}", cs, fence_str, info, value, fence_str, ce)
-                    }
-                } else {
-                    value.lines().map(|line| format!("{}    {}{}", cs, line, ce)).join("\n")
-                }
-            }
+            Self::Code(inner) => render_code(inner, options, theme),
             Self::Definition(inner) => {
                 let Definition {
                     ident,
@@ -223,7 +189,7 @@ impl Node {
                 // Multi-line content must stay setext for depths 1-2; ATX has no setext form.
                 if text.contains('\n') && *depth <= HeadingDepth::H2 {
                     let underline = if *depth == HeadingDepth::H1 { "===" } else { "---" };
-                    format!("{}{}\n{}{}", hs, text, underline, he)
+                    format!("{}{}{}{}{}", hs, text, options.line_ending.as_str(), underline, he)
                 } else {
                     // A trailing `#` run reads back as an ATX closing sequence and gets
                     // stripped as syntax rather than kept as heading text.
@@ -355,17 +321,7 @@ impl Node {
                     format!("{}[{}]{}", ls, rendered, le)
                 }
             }
-            Self::Math(Math { value, .. }) => {
-                let (ms, me) = &theme.math;
-                let fence = "$".repeat((longest_run(value, '$') + 1).max(2));
-                if value.is_empty() {
-                    format!("{}{}\n{}{}", ms, fence, fence, me)
-                } else {
-                    format!("{}{}\n{}\n{}{}", ms, fence, value, fence, me)
-                }
-            }
-            // Only escape text parsed from real markdown (has a position); programmatic
-            // values like JSON output or attr lookups must stay untouched.
+            Self::Math(Math { value, .. }) => render_math(value, options, theme),
             Self::Text(Text { value, position }) => {
                 if position.is_some() {
                     escape_text_with(value.clone(), options.mdx)
@@ -401,19 +357,20 @@ impl Node {
                 } else {
                     // Each tag and the children sit on their own lines, or the children would read as
                     // inline content of the tag.
+                    let eol = options.line_ending.as_str();
                     let children = render_values_block(&mdx_jsx_flow_element.children, options, theme);
                     // The lines of an expression are indented as they are written, which indenting them
                     // again would add to each time they are read.
                     if HTML_TARGET.get() {
                         // Blank lines end the tags as HTML blocks, so the children are Markdown.
-                        return format!("<{}{}>\n\n{}\n\n</{}>", name, attributes, children, name);
+                        return format!("<{name}{attributes}>{eol}{eol}{children}{eol}{eol}</{name}>");
                     }
                     let children = if mdx_jsx_flow_element.children.iter().any(has_multiline_expression) {
                         children
                     } else {
                         indent_continuation(&format!("  {}", children), 2)
                     };
-                    format!("<{}{}>\n{}\n</{}>", name, attributes, children, name)
+                    format!("<{name}{attributes}>{eol}{children}{eol}</{name}>")
                 }
             }
             Self::MdxJsxTextElement(mdx_jsx_text_element) => {
@@ -453,15 +410,9 @@ impl Node {
             }
             Self::MdxJsEsm(mdxjs_esm) => mdxjs_esm.value.to_string(),
             Self::Strong(Strong { values, .. }) => render_strong(values, "**", options, theme),
-            Self::Yaml(Yaml { value, .. }) => {
-                let (fs, fe) = &theme.frontmatter;
-                format!("{}---\n{}\n---{}", fs, value, fe)
-            }
-            Self::Toml(Toml { value, .. }) => {
-                let (fs, fe) = &theme.frontmatter;
-                format!("{}+++\n{}\n+++{}", fs, value, fe)
-            }
-            Self::Break(_) => "\\\n".to_string(),
+            Self::Yaml(Yaml { value, .. }) => render_frontmatter("---", value, options, theme),
+            Self::Toml(Toml { value, .. }) => render_frontmatter("+++", value, options, theme),
+            Self::Break(_) => hard_break(options),
             Self::HorizontalRule(HorizontalRule { marker, .. }) => {
                 let (hs, he) = &theme.horizontal_rule;
                 let marker = match marker {
@@ -475,7 +426,7 @@ impl Node {
                 .iter()
                 .filter(|value| !value.is_empty() && !value.is_empty_fragment())
                 .map(|value| value.render_with_theme(options, theme))
-                .join("\n"),
+                .join(options.line_ending.as_str()),
             Self::Empty => String::new(),
         }
     }
@@ -540,6 +491,68 @@ fn quote_attribute_value(value: &str) -> String {
     }
 }
 
+#[inline(never)]
+fn render_code(code: &Code, options: &RenderOptions, theme: &ColorTheme<'_>) -> String {
+    let Code {
+        value,
+        lang,
+        fence,
+        meta,
+        position,
+    } = code;
+    let (cs, ce) = &theme.code;
+    let eol = options.line_ending.as_str();
+    if lang.is_some() || *fence {
+        let meta = meta.as_deref().map(|meta| format!(" {}", meta)).unwrap_or_default();
+        let info = format!("{}{}", lang.as_deref().unwrap_or(""), meta);
+        // Empty body skips the content line so it doesn't gain a blank one.
+        let fence_str = code_fence(value, &info);
+        if value.is_empty() {
+            // Blank lines are not in the value, but the lines of the block tell of them.
+            let blank = position
+                .as_ref()
+                .map_or(0, |p| p.end.line.saturating_sub(p.start.line).saturating_sub(1));
+            format!(
+                "{}{}{}{eol}{}{}{}",
+                cs,
+                fence_str,
+                info,
+                eol.repeat(blank as usize),
+                fence_str,
+                ce
+            )
+        } else {
+            format!("{cs}{fence_str}{info}{eol}{value}{eol}{fence_str}{ce}")
+        }
+    } else {
+        value.lines().map(|line| format!("{}    {}{}", cs, line, ce)).join(eol)
+    }
+}
+
+#[inline(never)]
+fn render_math(value: &str, options: &RenderOptions, theme: &ColorTheme<'_>) -> String {
+    let (ms, me) = &theme.math;
+    let fence = "$".repeat((longest_run(value, '$') + 1).max(2));
+    let eol = options.line_ending.as_str();
+    if value.is_empty() {
+        format!("{ms}{fence}{eol}{fence}{me}")
+    } else {
+        format!("{ms}{fence}{eol}{value}{eol}{fence}{me}")
+    }
+}
+
+#[inline(never)]
+fn render_frontmatter(marker: &str, value: &str, options: &RenderOptions, theme: &ColorTheme<'_>) -> String {
+    let (fs, fe) = &theme.frontmatter;
+    let eol = options.line_ending.as_str();
+    format!("{fs}{marker}{eol}{value}{eol}{marker}{fe}")
+}
+
+#[inline(never)]
+fn hard_break(options: &RenderOptions) -> String {
+    format!("\\{}", options.line_ending.as_str())
+}
+
 /// The content of an expression as it is written: the lines after the first are indented, as the
 /// indentation of up to two characters is removed from them when they are read.
 fn indent_expression(value: &str) -> String {
@@ -561,13 +574,17 @@ pub(crate) fn values_to_string(values: &[Node], options: &RenderOptions) -> Stri
     render_values(values, options, &ColorTheme::PLAIN)
 }
 
+fn is_blank_line(line: &str) -> bool {
+    line.is_empty() || line == "\r"
+}
+
 /// Indents every line, the first included, by `width` spaces, except empty ones.
 pub(crate) fn indent_lines(content: &str, width: usize) -> String {
     let pad = " ".repeat(width);
     content
         .split('\n')
         .map(|line| {
-            if line.is_empty() {
+            if is_blank_line(line) {
                 line.to_string()
             } else {
                 format!("{pad}{line}")
@@ -587,10 +604,10 @@ fn indent_continuation(content: &str, width: usize) -> String {
     result.push_str(first);
     for line in rest.split('\n') {
         result.push('\n');
-        if !line.is_empty() {
+        if !is_blank_line(line) {
             result.push_str(&pad);
-            result.push_str(line);
         }
+        result.push_str(line);
     }
     result
 }
@@ -791,6 +808,7 @@ pub(crate) fn render_before(
 pub(crate) fn render_values(values: &[Node], options: &RenderOptions, theme: &ColorTheme<'_>) -> String {
     let mut pre_position: Option<Position> = None;
     let mut previous: Option<String> = None;
+    let eol = options.line_ending.as_str();
     values
         .iter()
         .enumerate()
@@ -824,12 +842,12 @@ pub(crate) fn render_values(values: &[Node], options: &RenderOptions, theme: &Co
                 pre_position = Some(pos);
 
                 let piece = if space.is_empty() {
-                    format!("{}{}", "\n".repeat(new_line_count as usize), rendered())
+                    format!("{}{}", eol.repeat(new_line_count as usize), rendered())
                 } else {
                     format!(
                         "{}{}",
-                        "\n".repeat(new_line_count as usize),
-                        rendered().lines().map(|line| format!("{}{}", space, line)).join("\n")
+                        eol.repeat(new_line_count as usize),
+                        rendered().lines().map(|line| format!("{}{}", space, line)).join(eol)
                     )
                 };
                 previous = Some(raw);
@@ -926,6 +944,7 @@ fn render_list_item(
 /// the marker that holds it. Returns whether `node` follows other content on its line. Not inlined,
 /// to keep the frame of the container loop small.
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn separate(
     result: &mut String,
     rendered: &mut String,
@@ -934,6 +953,7 @@ fn separate(
     previous: Option<&Node>,
     previous_inline: bool,
     node: &Node,
+    eol: &str,
 ) -> bool {
     let inline = |result: &String| !result.is_empty() && !result.ends_with('\n');
     if let Some(pos) = position {
@@ -943,7 +963,7 @@ fn separate(
             .unwrap_or_default();
         let new_line_count = separated_from(new_line_count, previous, previous_inline, node, rendered);
         *pre_position = Some(pos);
-        result.push_str(&"\n".repeat(new_line_count as usize));
+        result.push_str(&eol.repeat(new_line_count as usize));
         // An item that starts on the line of the marker that holds it follows it directly.
         if new_line_count == 0 && matches!((previous, node), (Some(Node::List(_)), Node::List(_))) {
             *rendered = rendered.trim_start().to_string();
@@ -952,7 +972,8 @@ fn separate(
     } else {
         // Text never follows text inside one paragraph, so without positions that is a new one.
         if pre_position.is_none() && matches!((previous, node), (Some(Node::Text(_)), Node::Text(_))) {
-            result.push_str("\n\n");
+            result.push_str(eol);
+            result.push_str(eol);
         }
         *pre_position = None;
         inline(result)
@@ -1021,6 +1042,7 @@ pub(crate) fn render_values_block(values: &[Node], options: &RenderOptions, them
             previous,
             previous_inline,
             first,
+            options.line_ending.as_str(),
         );
         previous = Some(&values[index - 1]);
         result.push_str(&rendered);
@@ -1139,7 +1161,7 @@ pub(crate) fn reindent_all_lines(content: &str, delta: isize) -> String {
     content
         .split('\n')
         .map(|line| {
-            if line.is_empty() {
+            if is_blank_line(line) {
                 line.to_string()
             } else {
                 let leading = line.bytes().take_while(|&b| b == b' ').count();
