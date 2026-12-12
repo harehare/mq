@@ -388,15 +388,16 @@ fn runtime_values_fit_the_inferred_types() {
         .iter()
         .filter(|key| !state.mismatches.contains_key(*key))
         .count();
-    writeln!(
-        report,
-        "TOTAL: sources={} bindings_observed={} mismatching={} seen_as_none_only={none_only}",
+    // Counts are only printed: pinning them would fail the test on unrelated edits.
+    eprintln!(
+        "steps={} checks={} sources={} bindings_observed={} mismatching={} seen_as_none_only={none_only}",
+        state.steps,
+        state.checks,
         state.models.len(),
         state.inferred.len(),
         state.mismatches.len()
-    )
-    .unwrap();
-    eprintln!("steps={} checks={}", state.steps, state.checks);
+    );
+    assert!(!state.inferred.is_empty(), "no binding was observed");
 
     let snap = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/runtime_conformance.snap");
     if std::env::var_os("UPDATE_CORPUS").is_some() {
