@@ -44,9 +44,15 @@ fn is_word_like_selector(selector: &str) -> bool {
         .is_some_and(|c| c.is_ascii_alphabetic())
 }
 
+// `.a` on JSON would otherwise be one edit from `.h`; names this short are field accesses.
+const MIN_SUGGEST_NAME_LEN: usize = 3;
+
 /// Closest known selector (e.g. `.h1`, `.code`) to `name`, or `None` if nothing is close enough.
 #[cold]
 pub fn suggest_selector(name: &str) -> Option<&'static str> {
+    if name.strip_prefix('.').unwrap_or(name).chars().count() < MIN_SUGGEST_NAME_LEN {
+        return None;
+    }
     closest_match(
         name,
         SELECTOR_NAMES.iter().copied().filter(|s| is_word_like_selector(s)),
@@ -60,14 +66,29 @@ pub fn selector_help(sel: &UnknownSelector) -> Cow<'static, str> {
         TokenKind::Selector(s) => s.as_str(),
         _ => "",
     };
-    match suggest_selector(raw) {
-        Some(similar) => Cow::Owned(format!(
+    let field = field_name(raw);
+    match (suggest_selector(raw), field) {
+        (Some(similar), Some(field)) => Cow::Owned(format!(
+            "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`. For non-Markdown input, read a field with `self.{field}` or `get(\"{field}\")`."
+        )),
+        (Some(similar), None) => Cow::Owned(format!(
             "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`."
         )),
-        None => Cow::Borrowed(
+        (None, Some(field)) => Cow::Owned(format!(
+            "Unknown selector `{raw}`. For JSON, YAML or other non-Markdown input, read a field with `self.{field}` or `get(\"{field}\")`. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m])."
+        )),
+        (None, None) => Cow::Borrowed(
             "Unknown selector. Valid selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m]).",
         ),
     }
+}
+
+fn field_name(raw: &str) -> Option<&str> {
+    let name = raw.strip_prefix('.')?;
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    ((first.is_ascii_alphabetic() || first == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then_some(name)
 }
 
 #[cfg(test)]
@@ -107,6 +128,22 @@ mod tests {
     #[case::symbolic_brackets(".[]", false)]
     fn test_is_word_like_selector(#[case] selector: &str, #[case] expected: bool) {
         assert_eq!(is_word_like_selector(selector), expected);
+    }
+
+    #[rstest]
+    #[case::one_char(".a")]
+    #[case::two_chars(".ab")]
+    fn test_suggest_selector_skips_short_names(#[case] name: &str) {
+        assert_eq!(suggest_selector(name), None);
+    }
+
+    #[rstest]
+    #[case::ident(".a", Some("a"))]
+    #[case::snake(".user_id", Some("user_id"))]
+    #[case::symbolic(".[0]", None)]
+    #[case::digit_first(".1a", None)]
+    fn test_field_name(#[case] raw: &str, #[case] expected: Option<&str>) {
+        assert_eq!(field_name(raw), expected);
     }
 
     #[test]

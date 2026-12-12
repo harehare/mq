@@ -127,7 +127,7 @@ mod tests {
         let err = ParseError::UnknownSelector(selector::UnknownSelector::new(token));
         assert_eq!(
             err.hint(),
-            Some("Unknown selector `.hedaing`. A selector with a similar name exists: `.heading`.".to_string())
+            Some("Unknown selector `.hedaing`. A selector with a similar name exists: `.heading`. For non-Markdown input, read a field with `self.hedaing` or `get(\"hedaing\")`.".to_string())
         );
     }
 }

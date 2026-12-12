@@ -1286,7 +1286,7 @@ mod test {
         let help = error.help().map(|h| h.to_string());
         assert_eq!(
             help,
-            Some("Unknown selector `.hedaing`. A selector with a similar name exists: `.heading`.".to_string())
+            Some("Unknown selector `.hedaing`. A selector with a similar name exists: `.heading`. For non-Markdown input, read a field with `self.hedaing` or `get(\"hedaing\")`.".to_string())
         );
     }
 
@@ -1306,7 +1306,7 @@ mod test {
         assert_eq!(
             help,
             Some(
-                "Unknown selector. Valid selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m]).".to_string()
+                "Unknown selector `.totally_unrelated_gibberish_zz`. For JSON, YAML or other non-Markdown input, read a field with `self.totally_unrelated_gibberish_zz` or `get(\"totally_unrelated_gibberish_zz\")`. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m]).".to_string()
             )
         );
     }
