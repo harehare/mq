@@ -21,6 +21,7 @@ mod mdx_flow;
 mod render_html;
 mod resolve;
 mod scan;
+mod split;
 mod table;
 mod tree;
 
@@ -29,6 +30,8 @@ use flavor::Flavor;
 
 pub use error::{MdxDiagnostic, MdxError, MdxErrorKind, MdxFound, MdxPlace};
 pub(crate) use inline::{is_autolink_email, normalize, unescape};
+pub use resolve::References;
+pub use split::{BlockSplitter, Chunk};
 
 /// Parses `content` into a flat list of nodes.
 #[cfg(test)]
@@ -40,7 +43,8 @@ pub(crate) fn parse(content: &str) -> miette::Result<Vec<Node>> {
 pub(crate) fn parse_with(content: &str, frontmatter: bool) -> miette::Result<Vec<Node>> {
     let content = replace_nul(content);
     let content = content.as_ref();
-    resolve::resolve(block::parse(content, Flavor::Markdown, frontmatter), Flavor::Markdown)
+    let blocks = block::parse(content, Flavor::Markdown, frontmatter, 1);
+    resolve::resolve(blocks, Flavor::Markdown, &References::default())
         .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 
@@ -68,7 +72,8 @@ pub(crate) fn parse_mdx(content: &str) -> miette::Result<Vec<Node>> {
 pub(crate) fn parse_mdx_with(content: &str, frontmatter: bool) -> miette::Result<Vec<Node>> {
     let content = replace_nul(content);
     let content = content.as_ref();
-    resolve::resolve(block::parse(content, Flavor::Mdx, frontmatter), Flavor::Mdx)
+    let blocks = block::parse(content, Flavor::Mdx, frontmatter, 1);
+    resolve::resolve(blocks, Flavor::Mdx, &References::default())
         .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 

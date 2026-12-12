@@ -123,6 +123,19 @@ fn test_stream_matches_single_file_runs(#[case] query: &str) {
 }
 
 #[rstest]
+fn test_stream_matches_batch_on_markdown(#[values(".h", ".code", ".link_ref", "self")] query: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let content = "---\n# comment\n---\n\n# a\n\n```sh\necho 1\n\n# not heading\n```\n\n<!--\n\n# hidden\n\n-->\n\n\
+                   [x][l]\n\npara\n\n[l]: /u\n";
+    fs::write(dir.path().join("s.md"), content).unwrap();
+
+    assert_eq!(
+        stdout(dir.path(), &["--stream", query], &["s.md"]),
+        stdout(dir.path(), &[query], &["s.md"])
+    );
+}
+
+#[rstest]
 fn test_mqc_matches_single_file_runs(
     #[values(&["-P", "1000"], &["-P", "0"])] mode: &[&str],
     #[values(&[], &["-S", r#""---""#])] flags: &[&str],

@@ -26,6 +26,7 @@ use crate::output::csv::{runtime_values_to_csv, runtime_values_to_tsv};
 use crate::output::is_unmatched;
 use exit_status::{ExitReason, HAD_RESULT, ReadFailure};
 use mq_help as help;
+use stream::{BlockGap, StreamBlocks};
 
 #[cfg(feature = "debug-trace")]
 mod bytecode;
@@ -38,6 +39,7 @@ mod module_search;
 mod module_update;
 mod mqc;
 mod section;
+mod stream;
 mod text_input;
 
 /// A file's query prefix and, for a `.mqc` program, its input format.
@@ -723,7 +725,8 @@ struct InputArgs {
     #[arg(long = "slurpfile", num_args = 2, value_names = ["NAME", "FILE"])]
     slurp_file: Option<Vec<String>>,
 
-    /// Enable streaming mode for processing large files line by line
+    /// Process large inputs piece by piece: Markdown block by block, MDX as a whole, others line by
+    /// line. Markdown read from a pipe resolves references only to earlier definitions
     #[arg(long, default_value_t = false)]
     stream: bool,
 
@@ -3160,6 +3163,7 @@ impl Cli {
     /// Runs `program` on one input, with any file-scoped globals already installed. `batched` is
     /// set when other inputs write to the same destination.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn run_program(
         &self,
         engine: &mut mq_lang::DefaultEngine,
@@ -3171,6 +3175,23 @@ impl Cli {
         batched: bool,
     ) -> miette::Result<()> {
         let input = self.resolve_input(file, content)?;
+        self.run_program_on(engine, program, separator, section, file, content, input, batched, None)
+    }
+
+    /// Like [`Self::run_program`], with `content` already parsed into `input`.
+    #[allow(clippy::too_many_arguments)]
+    fn run_program_on(
+        &self,
+        engine: &mut mq_lang::DefaultEngine,
+        program: &mq_lang::CompiledProgram,
+        separator: Option<&mq_lang::CompiledProgram>,
+        section: &mut Option<section::Filter>,
+        file: &Option<PathBuf>,
+        content: &ContentData,
+        input: Vec<mq_lang::RuntimeValue>,
+        batched: bool,
+        gap: Option<&mut BlockGap>,
+    ) -> miette::Result<()> {
         let mask = self.section_mask(section, &input, file)?;
         // `-U` writes back over the whole input, so only then is it kept beside the section.
         let (input, scoped) = if self.output.update {
@@ -3243,6 +3264,13 @@ impl Cli {
                 )
                 .map_err(|e| *e)?;
             self.print(separator, false)?;
+        }
+
+        if let Some(gap) = gap
+            && matches!(self.resolved_output_format(), OutputFormat::Markdown)
+            && gap.separates(runtime_values.values())
+        {
+            self.print_rendered(b"\n")?;
         }
 
         self.emit_results(runtime_values, grep_input, file)
@@ -3339,75 +3367,122 @@ impl Cli {
         // path so short queries do not spend their time allocating query strings or recreating
         // `__FILE__` values.
         let mut cache = ProgramCache::default();
-        let mut program_index = 0;
-        let mut active_file: Option<Option<PathBuf>> = None;
 
-        self.process_lines(|file, line_no, line| {
-            let file_changed = active_file
-                .as_ref()
-                .is_none_or(|current_file| current_file.as_ref() != file);
-            if file_changed {
-                active_file = Some(file.cloned());
-                let current_file = active_file
-                    .as_ref()
-                    .ok_or_else(|| miette!("streaming input did not retain its active file"))?;
-                self.set_file_vars(&mut engine, &mut cache, current_file.as_deref());
+        let sources = match self.resolved_files()? {
+            Some(files) => files.into_iter().map(Some).collect(),
+            None => vec![None],
+        };
+        for source in sources {
+            let reader_file = source.filter(|file| !Self::is_stdin_path(file));
+            let file = reader_file.clone();
+            let format = self.resolved_input_format(&file, false);
+            // Markdown is run block by block, as a line alone does not tell what it is part of.
+            let mut blocks = (format == InputFormat::Markdown).then(|| StreamBlocks::new(self.parse_options()));
+            // MDX tags and expressions can span any number of blocks, so the whole input is needed.
+            let mut document = (format == InputFormat::Mdx).then(String::new);
 
-                program_index = self.program_index(&mut engine, &mut cache, &query, current_file)?;
+            // Definitions can follow the references to them.
+            if let Some(blocks) = &mut blocks
+                && StreamBlocks::can_reread(file.as_deref())
+            {
+                Self::read_lines(reader_file.as_ref(), |_, line| {
+                    blocks.scan(&line);
+                    Ok(())
+                })?;
+                blocks.rewind();
             }
-            let current_file = active_file
-                .as_ref()
-                .ok_or_else(|| miette!("streaming input did not select an active file"))?;
-            if self.resolved_input_format(current_file, false) == InputFormat::Jsonl {
-                if line.trim().is_empty() {
+
+            let blocks_gap = blocks.is_some();
+            let mut program_index = None;
+            let mut gap = BlockGap::default();
+            let mut run = |content: String, input: Option<Vec<mq_lang::RuntimeValue>>| {
+                let index = match program_index {
+                    Some(index) => index,
+                    None => {
+                        self.set_file_vars(&mut engine, &mut cache, file.as_deref());
+                        let index = self.program_index(&mut engine, &mut cache, &query, &file)?;
+                        program_index = Some(index);
+                        index
+                    }
+                };
+                let content: ContentData = content.into();
+                let input = match input {
+                    Some(input) => {
+                        gap.enter(content.as_str().unwrap_or_default());
+                        input
+                    }
+                    None => self.resolve_input(&file, &content)?,
+                };
+                let gap = blocks_gap.then_some(&mut gap);
+                self.run_program_on(
+                    &mut engine,
+                    &cache.programs[index].1,
+                    None,
+                    &mut cache.section,
+                    &file,
+                    &content,
+                    input,
+                    false,
+                    gap,
+                )
+            };
+
+            Self::read_lines(reader_file.as_ref(), |line_no, line| {
+                if let Some(blocks) = &mut blocks {
+                    return match blocks.push(&line) {
+                        Some(chunk) => {
+                            let (input, content) = blocks.parse(chunk)?;
+                            run(content, Some(input))
+                        }
+                        None => Ok(()),
+                    };
+                }
+                if let Some(document) = &mut document {
+                    document.push_str(&line);
+                    document.push('\n');
                     return Ok(());
                 }
-                check_jsonl_line(current_file.as_deref(), line_no, &line)?;
-            }
-            self.run_program(
-                &mut engine,
-                &cache.programs[program_index].1,
-                None,
-                &mut cache.section,
-                current_file,
-                &line.into(),
-                false,
-            )
-        })
-    }
-
-    fn process_lines<F>(&self, mut process: F) -> miette::Result<()>
-    where
-        F: FnMut(Option<&PathBuf>, usize, String) -> miette::Result<()>,
-    {
-        if let Some(files) = self.resolved_files()? {
-            for file in &files {
-                if Self::is_stdin_path(file) {
-                    Self::process_reader_lines(io::stdin().lock(), None, &mut process)?;
-                    continue;
+                if format == InputFormat::Jsonl {
+                    if line.trim().is_empty() {
+                        return Ok(());
+                    }
+                    check_jsonl_line(file.as_deref(), line_no, &line)?;
                 }
-                let file_handle = fs::File::open(file)
-                    .into_diagnostic()
-                    .wrap_err_with(|| ReadFailure(file.clone()))?;
-                Self::process_reader_lines(io::BufReader::new(file_handle), Some(file), &mut process)?;
+                run(line, None)
+            })?;
+
+            if let Some(mut blocks) = blocks
+                && let Some(chunk) = blocks.finish()
+            {
+                let (input, content) = blocks.parse(chunk)?;
+                run(content, Some(input))?;
             }
-        } else {
-            Self::process_reader_lines(io::stdin().lock(), None, &mut process)?;
+            if let Some(document) = document.filter(|document| !document.is_empty()) {
+                run(document, None)?;
+            }
         }
         Ok(())
     }
 
-    fn process_reader_lines<R, F>(reader: R, file: Option<&PathBuf>, process: &mut F) -> miette::Result<()>
+    /// Calls `process` with each line of `file`, or of stdin, and its number.
+    fn read_lines<F>(file: Option<&PathBuf>, mut process: F) -> miette::Result<()>
     where
-        R: BufRead,
-        F: FnMut(Option<&PathBuf>, usize, String) -> miette::Result<()>,
+        F: FnMut(usize, String) -> miette::Result<()>,
     {
         let wrap = |e: miette::Report| match file {
             Some(f) => e.wrap_err(ReadFailure(f.clone())),
             None => e,
         };
+        let reader: Box<dyn BufRead> = match file {
+            Some(file) => Box::new(io::BufReader::new(
+                fs::File::open(file)
+                    .into_diagnostic()
+                    .wrap_err_with(|| ReadFailure(file.clone()))?,
+            )),
+            None => Box::new(io::stdin().lock()),
+        };
         for (i, line) in text_input::lines(reader).map_err(wrap)?.enumerate() {
-            process(file, i + 1, line.map_err(wrap)?)?;
+            process(i + 1, line.map_err(wrap)?)?;
         }
         Ok(())
     }
