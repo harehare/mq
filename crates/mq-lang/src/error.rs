@@ -234,10 +234,19 @@ fn foreign_literal(name: &str) -> Option<&'static str> {
 
 // Context-specific hint for a token the parser rejected, from the source text before it.
 #[cold]
-fn unexpected_token_hint(source: &str, offset: usize, token: &Token) -> Option<Cow<'static, str>> {
-    let before = source.get(..offset)?.trim_end();
+fn unexpected_token_hint(source: &str, location: SourceSpan, token: &Token) -> Option<Cow<'static, str>> {
+    let (before, rest) = source.split_at_checked(location.offset())?;
+    let before = before.trim_end();
     // Checked first: a token rejected right after `let`/`var` is a bad binding, whatever its kind.
     if let Some(kw) = binding_keyword(before) {
+        // Use the source spelling: a string literal like `"nodes"` displays without quotes.
+        if let Some(word) = rest.get(..location.len())
+            && crate::KEYWORDS.contains(&word)
+        {
+            return Some(Cow::Owned(format!(
+                "`{word}` is a reserved word. Choose a different variable name."
+            )));
+        }
         return Some(Cow::Owned(format!(
             "Expected a variable name or destructuring pattern after `{kw}`."
         )));
@@ -324,11 +333,9 @@ impl Diagnostic for Error {
                 Some(Cow::Borrowed(UNPARSED_SOURCE_HELP))
             }
             InnerError::Syntax(SyntaxError::UnexpectedToken(token)) => Some(
-                unexpected_token_hint(self.source_code.inner(), self.location.offset(), token).unwrap_or(
-                    Cow::Borrowed(
-                        "This token is not valid here. Check for typos, missing operators, or misplaced punctuation.",
-                    ),
-                ),
+                unexpected_token_hint(self.source_code.inner(), self.location, token).unwrap_or(Cow::Borrowed(
+                    "This token is not valid here. Check for typos, missing operators, or misplaced punctuation.",
+                )),
             ),
             InnerError::Syntax(SyntaxError::UnexpectedEOFDetected(_)) => Some(Cow::Borrowed(
                 "Unexpected end of input. Check for missing closing brackets, parentheses, or incomplete expressions.",
@@ -1222,6 +1229,26 @@ mod test {
     }
 
     #[rstest]
+    #[case(
+        "let nodes = 1 | nodes",
+        "`nodes` is a reserved word. Choose a different variable name."
+    )]
+    #[case(
+        "let until = 1 | until",
+        "`until` is a reserved word. Choose a different variable name."
+    )]
+    #[case("var if = 1", "`if` is a reserved word. Choose a different variable name.")]
+    #[case(
+        r#"let "nodes" = 1"#,
+        "Expected a variable name or destructuring pattern after `let`."
+    )]
+    fn test_binding_name_help(#[case] query: &str, #[case] expected: &str) {
+        let token_arena = Shared::new(SharedCell::new(Arena::new(10)));
+        let error = crate::parse(query, token_arena).unwrap_err();
+        assert_eq!(error.help().unwrap().to_string(), expected);
+    }
+
+    #[rstest]
     #[case::call_on_literal("1(2)", 1, TokenKind::LParen, Some("Only a function name"))]
     #[case::paren_binding_after_let("let (x) = 1", 4, TokenKind::LParen, Some("after `let`"))]
     #[case::missing_let_name("let = 1", 4, TokenKind::Equal, Some("after `let`"))]
@@ -1243,7 +1270,8 @@ mod test {
             kind,
             module_id: ArenaId::new(0),
         };
-        let hint = unexpected_token_hint(source, offset, &token);
+        let location = (offset, token.to_string().len()).into();
+        let hint = unexpected_token_hint(source, location, &token);
         match expected {
             Some(text) => assert!(hint.is_some_and(|h| h.contains(text))),
             None => assert!(hint.is_none()),
