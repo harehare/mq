@@ -71,13 +71,13 @@ pub fn selector_help(sel: &UnknownSelector) -> Cow<'static, str> {
     };
     match (similar, field) {
         (Some(similar), Some(field)) => Cow::Owned(format!(
-            "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`. For non-Markdown input, read a field with `.\"{field}\"`."
+            "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`. For non-Markdown input, read a field with `.\"{field}\"`, or `| .\"{field}\"` after another selector."
         )),
         (Some(similar), None) => Cow::Owned(format!(
             "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`."
         )),
         (None, Some(field)) => Cow::Owned(format!(
-            "Unknown selector `{raw}`. For JSON, YAML or other non-Markdown input, read a field with `.\"{field}\"`. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m])."
+            "Unknown selector `{raw}`. For JSON, YAML or other non-Markdown input, read a field with `.\"{field}\"`, or `| .\"{field}\"` after another selector. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m])."
         )),
         (None, None) => Cow::Borrowed(
             "Unknown selector. Valid selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m]).",
@@ -154,8 +154,7 @@ mod tests {
                 .tokenize(query, crate::TOP_LEVEL_MODULE_ID)
                 .unwrap();
             let mut arena = crate::arena::Arena::new(10);
-            let result =
-                crate::ast::parser::Parser::new(tokens.iter(), &mut arena, crate::TOP_LEVEL_MODULE_ID).parse();
+            let result = crate::ast::parser::Parser::new(tokens.iter(), &mut arena, crate::TOP_LEVEL_MODULE_ID).parse();
             assert!(result.is_ok(), "{query}: {result:?}");
         }
     }

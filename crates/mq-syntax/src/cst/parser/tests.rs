@@ -7822,7 +7822,7 @@ fn test_error_reporter_diagnostics_unknown_selector_hint_matches_error_help() {
     let diagnostics = reporter.diagnostics("");
     assert_eq!(
         diagnostics[0].hints[0],
-        "Unknown selector `.hedaing`. A selector with a similar name exists: `.heading`. For non-Markdown input, read a field with `.\"hedaing\"`."
+        "Unknown selector `.hedaing`. A selector with a similar name exists: `.heading`. For non-Markdown input, read a field with `.\"hedaing\"`, or `| .\"hedaing\"` after another selector."
     );
 }
 
