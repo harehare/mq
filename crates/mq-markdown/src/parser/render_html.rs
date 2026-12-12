@@ -21,7 +21,7 @@ const SAFE_PROTOCOL_SRC: [&str; 2] = ["http", "https"];
 
 /// Renders `content` as HTML.
 pub(super) fn render(content: &str) -> String {
-    let blocks = super::block::parse(content, Flavor::Markdown, true);
+    let blocks = super::block::parse(content, Flavor::Markdown, true, 1);
     let mut references = References::default();
     resolve::collect(&blocks, &mut references);
 

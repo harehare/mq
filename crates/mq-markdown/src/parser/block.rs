@@ -42,9 +42,16 @@ struct Interrupt {
     list: bool,
 }
 
-pub(super) fn parse(src: &str, flavor: Flavor, read_frontmatter: bool) -> Vec<Block> {
+/// Parses `src`, numbering its lines from `first_line`.
+pub(super) fn parse(src: &str, flavor: Flavor, read_frontmatter: bool, first_line: usize) -> Vec<Block> {
     let source = Source::new(src, flavor);
     let mut lines = split_lines(&source);
+    if first_line > 1 {
+        let skipped = to_u32(first_line - 1);
+        lines
+            .iter_mut()
+            .for_each(|line| line.number = line.number.saturating_add(skipped));
+    }
     // A byte order mark at the start of the document is not content.
     if let Some(first) = lines.first_mut().filter(|line| line.text.starts_with(BOM)) {
         let mark = BOM.len_utf8();
