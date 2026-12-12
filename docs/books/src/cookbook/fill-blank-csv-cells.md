@@ -74,6 +74,14 @@ West,banana,Lee
 $ mq 'csv::forward_fill(self, ["region"], [], "both", 1) | csv::csv_stringify(",")' stores.csv
 ```
 
+```csv
+region,product,owner
+East,apple,Kim
+East,banana,
+West,apple,
+West,banana,Lee
+```
+
 ## Notes
 
 - By default both `""` and a missing key count as blank. Pass `"empty"` or `"none"` as the fourth argument (`missing`) to fill only one of them.

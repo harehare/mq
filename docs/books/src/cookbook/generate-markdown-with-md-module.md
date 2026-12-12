@@ -41,6 +41,7 @@ $ mq -I json 'import "md" | let users = get("users") | md::doc(md::h2("Team"), m
 
 Add `-F html` to the same query to get HTML instead of Markdown:
 
+<!-- doc-test: skip -->
 ```html
 <h2>Team</h2>
 <table>
@@ -67,6 +68,27 @@ Add `-F html` to the same query to get HTML instead of Markdown:
 
 ```bash
 $ mq -I json 'import "md" | md::doc(md::from_data(.))' project.json
+```
+
+### Input (`project.json`)
+
+```json
+{"name": "demo", "owners": [{"name": "Alice", "team": "core"}], "tags": ["cli", "jq"]}
+```
+
+### Output
+
+```markdown
+|Key|Value|
+|---|---|
+|name|demo|
+## owners
+|name|team|
+|---|---|
+|Alice|core|
+## tags
+- cli
+- jq
 ```
 
 Pass a second argument to set the first heading level (default 2, capped at 6): `md::from_data(., 3)`.

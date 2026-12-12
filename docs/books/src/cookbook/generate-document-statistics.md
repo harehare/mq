@@ -14,13 +14,29 @@ $ mq -A 'let headers = count_by(fn(x): x | select(.h);)
 | s"Headers: ${headers}, Paragraphs: ${paragraphs}, Code: ${code_blocks}, Links: ${links}"' README.md
 ```
 
+## Input
+
+````markdown
+# Title
+
+Paragraph one.
+
+## Section
+
+Paragraph two.
+
+```js
+code block
+```
+
+[a link](https://example.com)
+````
+
 ## Output
 
 ```
-Headers: 15, Paragraphs: 48, Code: 7, Links: 18
+Headers: 2, Paragraphs: 2, Code: 1, Links: 1
 ```
-
-(Numbers above are from running this query against mq's own `README.md`; they'll drift as the README changes, so treat them as illustrative, not exact.)
 
 ## Notes
 

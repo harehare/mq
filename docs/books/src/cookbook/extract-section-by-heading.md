@@ -12,12 +12,6 @@ Prerequisites: None for `--section`. Inside a query, the `section` module, whose
 $ mq --section Installation . README.md
 ```
 
-`-A` flag with the `section` module:
-
-```bash
-$ mq -A 'section::section("Installation")' README.md
-```
-
 `import` + `nodes` (inline query or script):
 
 ```mq
@@ -51,6 +45,20 @@ Use the tool like this.
 ```
 
 ## Output
+
+```markdown
+## Installation
+
+Run the following command.
+```
+
+## With the `section` module
+
+`-A` flag with the `section` module:
+
+```bash
+$ mq -A 'section::section("Installation")' README.md
+```
 
 ```markdown
 ## Installation

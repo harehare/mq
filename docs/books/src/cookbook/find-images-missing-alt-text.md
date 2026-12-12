@@ -14,12 +14,6 @@ select(.image.alt == "")
 $ mq 'select(.image.alt == "")' README.md
 ```
 
-Just the file paths, for a punch list:
-
-```bash
-$ mq 'select(.image.alt == "") | .image.url' README.md
-```
-
 ## Input
 
 ```markdown
@@ -34,6 +28,16 @@ $ mq 'select(.image.alt == "") | .image.url' README.md
 
 ```markdown
 ![](missing-alt.png)
+```
+
+Just the file paths, for a punch list:
+
+```bash
+$ mq 'select(.image.alt == "") | .image.url' README.md
+```
+
+```
+missing-alt.png
 ```
 
 ## Notes

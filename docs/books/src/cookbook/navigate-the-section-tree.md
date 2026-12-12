@@ -21,7 +21,7 @@ import "section"
 | map(section::tree::flatten(t), fn(s): join(section::tree::breadcrumb(t, s), " > ");)
 ```
 
-## Input
+## Input (`guide.md`)
 
 ````markdown
 # Guide

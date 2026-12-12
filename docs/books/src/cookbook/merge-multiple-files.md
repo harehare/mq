@@ -7,10 +7,10 @@ Prerequisites: None.
 ## Query
 
 ```bash
-$ mq -S 's"\n${__FILE__}\n"' 'identity' docs/**/*.md
+$ mq -S 's"\n${__FILE__}\n"' 'identity' docs/*.md
 ```
 
-## Input
+## Input (`docs/intro.md`, `docs/usage.md`)
 
 `docs/intro.md`:
 

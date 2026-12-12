@@ -1,5 +1,7 @@
 # Inline local images as base64
 
+<!-- doc-test: skip-file -->
+
 Goal: Make a document self-contained by embedding its local image files directly into it as `data:` URIs, handy for pasting a doc somewhere that can't resolve relative image paths (a Slack message, a single-file export).
 
 Prerequisites: The `--allow-read` flag, since this reads image files from disk. Only local images are touched; URLs with a scheme (`https://`, ...) or already-`data:` URIs are left alone.

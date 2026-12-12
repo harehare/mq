@@ -10,9 +10,13 @@ Prerequisites: `-A` (or `nodes` in a script), so the result can be collected int
 $ mq -A 'nodes | filter(fn(n): n | select(.h || .code) | !is_none();) | take(5)' README.md
 ```
 
-## Output
+## Input
 
-```markdown
+````markdown
+# mq
+
+A jq-like tool for Markdown.
+
 ## Why mq?
 
 ## Features
@@ -24,7 +28,21 @@ $ mq -A 'nodes | filter(fn(n): n | select(.h || .code) | !is_none();) | take(5)'
 ```bash
 curl -sSL https://mqlang.org/install.sh | bash
 ```
-```
+````
+
+## Output
+
+````markdown
+# mq
+
+## Why mq?
+
+## Features
+
+## Installation
+
+### Quick Install
+````
 
 ## Notes
 

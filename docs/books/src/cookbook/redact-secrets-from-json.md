@@ -19,6 +19,12 @@ redact(
 )
 ```
 
+## Input (`config.json`)
+
+```json
+{"name": "demo", "api_key": "sk-abc123def456", "config": {"db_password": "hunter2"}}
+```
+
 ## Output
 
 ```json
@@ -39,7 +45,7 @@ redact(
 $ mq 'redact(., [{type: "value", pattern: "sk-[a-z0-9]+"}])' notes.md
 ```
 
-Given `notes.md`:
+### Input (`notes.md`)
 
 ````markdown
 ---
@@ -49,7 +55,7 @@ api_key: sk-abc123def456
 Run with `sk-abc123def456` set as the key.
 ````
 
-the output is:
+### Output
 
 ````markdown
 ---

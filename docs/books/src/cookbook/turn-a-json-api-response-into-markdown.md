@@ -1,5 +1,7 @@
 # Turn a JSON API response into Markdown
 
+<!-- doc-test: skip-file -->
+
 Goal: Call a JSON API and render the response as a Markdown report, with nested objects and arrays expanded into headings, tables, and lists.
 
 Prerequisites: The `--allow-net` flag, since outbound requests are disabled by default (see [Fetch a web page and filter it](fetch-and-filter-a-web-page.md) for the details). Pass `-I null -A` because there is no input file, so the query runs exactly once.

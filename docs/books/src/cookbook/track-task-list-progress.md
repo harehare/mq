@@ -6,12 +6,6 @@ Prerequisites: `-A`, since the counts are computed across the whole document at 
 
 ## Query
 
-List only the completed items:
-
-```bash
-$ mq 'select(.list.checked == true)' TODO.md
-```
-
 Count done vs. total:
 
 ```bash
@@ -20,7 +14,7 @@ $ mq -A 'let total = count_by(fn(x): x | select(.list))
 | s"${done}/${total} done"' TODO.md
 ```
 
-## Input
+## Input (`TODO.md`)
 
 ```markdown
 # TODO
@@ -35,6 +29,17 @@ $ mq -A 'let total = count_by(fn(x): x | select(.list))
 
 ```
 2/4 done
+```
+
+## List the completed items
+
+```bash
+$ mq 'select(.list.checked == true)' TODO.md
+```
+
+```markdown
+- [x] Write docs
+- [x] Fix bug
 ```
 
 ## Notes

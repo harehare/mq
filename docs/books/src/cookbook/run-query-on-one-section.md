@@ -10,12 +10,6 @@ Prerequisites: None. `--section` works with Markdown and MDX input.
 $ mq --section Installation '.code' README.md
 ```
 
-Edit only one section and leave the rest of the document as is:
-
-```bash
-$ mq -U --section Usage '.h2 | update("Quick start")' README.md
-```
-
 ## Input
 
 ````markdown
@@ -58,7 +52,42 @@ git clone https://github.com/harehare/mq
 ```
 ````
 
-For `-U --section Usage ...`, the whole document with only the `Usage` heading changed to `## Quick start`.
+## Edit only one section
+
+Leave the rest of the document as is:
+
+```bash
+$ mq -U --section Usage '.h2 | update("Quick start")' README.md
+```
+
+The whole document is printed, with only the `Usage` heading changed:
+
+````markdown
+# Project
+
+## Installation
+
+Install with cargo.
+
+```bash
+cargo install mq-run
+```
+
+### From source
+
+```bash
+git clone https://github.com/harehare/mq
+```
+
+## Quick start
+
+```bash
+mq . README.md
+```
+
+- Run it
+- Check output
+````
 
 ## Notes
 

@@ -33,6 +33,10 @@ json.dependencies.react = "^18.2.0";
 
 Without the `grep`, every value gets its own line, rooted at `json`:
 
+```bash
+$ mq -I json -F gron '.' package.json
+```
+
 ```
 json = {};
 json.name = "demo";

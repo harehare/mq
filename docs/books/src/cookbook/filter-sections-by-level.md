@@ -10,12 +10,6 @@ Prerequisites: The `section` module. Section functions need all document nodes a
 $ mq -A 'section::sections | section::by_level(1)' README.md
 ```
 
-`by_level` also accepts a range:
-
-```bash
-$ mq -A 'section::sections | section::by_level(1..2)' README.md
-```
-
 ## Input
 
 ```markdown
@@ -38,6 +32,28 @@ Content.
 # Chapter 1
 
 Intro.
+
+# Chapter 2
+
+Content.
+```
+
+## A range of levels
+
+`by_level` also accepts a range:
+
+```bash
+$ mq -A 'section::sections | section::by_level(1..2)' README.md
+```
+
+```markdown
+# Chapter 1
+
+Intro.
+
+## Section 1.1
+
+Detail.
 
 # Chapter 2
 

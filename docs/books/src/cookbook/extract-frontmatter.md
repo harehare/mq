@@ -14,7 +14,7 @@ Prerequisites: None.
 $ mq '.yaml | frontmatter' post.md
 ```
 
-## Input
+## Input (`post.md`)
 
 ```markdown
 ---

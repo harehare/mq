@@ -43,10 +43,12 @@ Oct 01, 2026
 
 `date_relative(base, expr)` resolves an expression such as `"7 days ago"` against a base timestamp. Use `now()` as the base:
 
+<!-- doc-test: skip -->
 ```bash
 $ mq '.yaml | frontmatter | if (is_string(get("date"))): do let t = from_date(get("date")) | if (t >= date_relative(now(), "7 days ago")): get("title") else: None end else: None' a.md b.md
 ```
 
+<!-- doc-test: skip -->
 ```text
 Release notes
 ```
@@ -55,6 +57,9 @@ Pass a fixed timestamp instead of `now()` for a reproducible result:
 
 ```bash
 $ mq -I null 'strftime(date_relative(from_date("2026-11-15T00:00:00Z"), "7 days ago"), "%Y-%m-%d")'
+```
+
+```text
 2026-11-08
 ```
 

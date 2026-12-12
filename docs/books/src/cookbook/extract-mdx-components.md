@@ -14,7 +14,7 @@ select(is_mdx())
 $ mq -I mdx 'select(is_mdx())' page.mdx
 ```
 
-## Input
+## Input (`page.mdx`)
 
 ```markdown
 Regular paragraph.

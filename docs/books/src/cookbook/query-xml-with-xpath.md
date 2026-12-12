@@ -1,5 +1,7 @@
 # Query XML with XPath
 
+<!-- doc-test: skip-file -->
+
 Goal: Select elements, attributes, and text from an XML file with a path expression such as `//user[@role="dev"]/name/text()`, instead of walking the tree by hand.
 
 Prerequisites: The [xpath.mq](https://github.com/harehare/xpath.mq) extension module. Copy `xpath.mq` into your module directory, place it anywhere and point at it with `-L <dir>`, or import it over HTTP with `--allow-http-import` and `import "github.com/harehare/xpath.mq"`. Read the file with `-I xml`, so the query's input is the parsed tree.

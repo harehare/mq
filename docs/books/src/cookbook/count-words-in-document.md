@@ -12,7 +12,7 @@ $ mq -A 'nodes
 | fold(0, fn(acc, x): acc + x)' post.md
 ```
 
-## Input
+## Input (`post.md`)
 
 ```markdown
 # Title
