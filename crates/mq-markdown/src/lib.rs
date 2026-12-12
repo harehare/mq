@@ -98,7 +98,7 @@ pub use node::{
     UrlSurroundStyle, Yaml, attr_value::AttrValue, separated_from,
 };
 pub use node_kind::{AttrSpec, AttrType, NodeKind};
-pub use parser::{MdxDiagnostic, MdxError, MdxErrorKind, MdxFound, MdxPlace};
+pub use parser::{BlockSplitter, Chunk, MdxDiagnostic, MdxError, MdxErrorKind, MdxFound, MdxPlace, References};
 
 #[cfg(feature = "wikilink")]
 pub use node::WikiLink;

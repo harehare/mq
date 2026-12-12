@@ -12,16 +12,16 @@ use crate::node::{
 use rustc_hash::FxHashSet;
 
 /// The identifiers that references can resolve to.
-#[derive(Default)]
-pub(super) struct References {
+#[derive(Clone, Debug, Default)]
+pub struct References {
     /// Normalized labels of link reference definitions.
     pub(super) definitions: FxHashSet<String>,
     /// Normalized labels of footnote definitions.
     pub(super) footnotes: FxHashSet<String>,
 }
 
-pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor) -> Result<Vec<Node>, MdxError> {
-    let mut references = References::default();
+pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor, outer: &References) -> Result<Vec<Node>, MdxError> {
+    let mut references = outer.clone();
     collect(&blocks, &mut references);
 
     let mut nodes = Vec::new();
