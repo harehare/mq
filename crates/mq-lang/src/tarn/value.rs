@@ -821,9 +821,7 @@ pub(crate) fn add_to_cell_in_place(cell: &Cell, rhs: &RuntimeValue) -> Result<bo
         #[cfg(feature = "sync")]
         let mut guard = cell.write().unwrap();
         match &mut *guard {
-            StackValue::Value(target @ (RuntimeValue::String(_) | RuntimeValue::Array(_))) => {
-                builtin::add_in_place(target, rhs)?
-            }
+            StackValue::Value(target) if builtin::can_add_in_place(target) => builtin::add_in_place(target, rhs)?,
             _ => false,
         }
     };

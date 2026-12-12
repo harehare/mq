@@ -524,7 +524,7 @@ fn append_to_string_local(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -
     true
 }
 
-/// Applies `local + rhs` to a directly stored string or array local in place.
+/// Applies `local + rhs` to a directly stored collection local in place.
 ///
 /// Kept out of line and off the numeric update paths, which only reach it after their own fast
 /// paths decline.
@@ -539,9 +539,7 @@ fn add_to_local_in_place(locals: &mut Locals, local: u16, rhs: &RuntimeValue) ->
         return add_to_cell_in_place(cell, rhs).map_err(VmError::from);
     }
     match locals.direct_runtime_value_mut(local) {
-        Some(target @ (RuntimeValue::String(_) | RuntimeValue::Array(_))) => {
-            builtin::add_in_place(target, rhs).map_err(VmError::from)
-        }
+        Some(target) if builtin::can_add_in_place(target) => builtin::add_in_place(target, rhs).map_err(VmError::from),
         _ => Ok(false),
     }
 }
@@ -819,7 +817,7 @@ fn add_assign_path_local(
 }
 
 /// Runs `AddAssignLocal` for everything but a number added to a directly stored number:
-/// `local = local + rhs`, in place when the local is a directly stored string or array.
+/// `local = local + rhs`, in place when the local is a directly stored collection.
 #[inline(never)]
 fn add_assign_local(
     locals: &mut Locals,
@@ -2567,18 +2565,32 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     break 'dispatch FrameOutcome::Complete(locals.get(*slot));
                 }
                 OpCode::ReturnBinaryLocalLocal { op, left, right } => {
-                    let value = eval_local_local_binary_op(*op, locals, *left, *right, chunks, execution)
-                        .map_err(|e| locate(chunk, ip, e))?;
+                    let value = if can_take_for_add(*op, locals, *left, frame.chunk_index) {
+                        add_local_to_taken_local(locals, *left, *right, chunks, execution)
+                    } else {
+                        eval_local_local_binary_op(*op, locals, *left, *right, chunks, execution)
+                    }
+                    .map_err(|e| locate(chunk, ip, e))?;
                     break 'dispatch FrameOutcome::Complete(StackValue::Value(value));
                 }
                 OpCode::ReturnBinaryLocalConst { op, local, constant } => {
-                    let value = eval_local_const_binary_op(*op, locals, *local, chunk, *constant, chunks, execution)
-                        .map_err(|e| locate(chunk, ip, e))?;
+                    let value = if can_take_for_add(*op, locals, *local, frame.chunk_index) {
+                        let rhs = chunk.constants[*constant as usize].clone();
+                        add_to_taken_local(locals, *local, rhs, chunks, execution)
+                    } else {
+                        eval_local_const_binary_op(*op, locals, *local, chunk, *constant, chunks, execution)
+                    }
+                    .map_err(|e| locate(chunk, ip, e))?;
                     break 'dispatch FrameOutcome::Complete(StackValue::Value(value));
                 }
                 OpCode::ReturnBinaryLocalNumberConst { op, local, constant } => {
-                    let value = eval_local_number_const_binary_op(*op, locals, *local, *constant, chunks, execution)
-                        .map_err(|e| locate(chunk, ip, e))?;
+                    let value = if can_take_for_add(*op, locals, *local, frame.chunk_index) {
+                        let rhs = RuntimeValue::Number(Number::new(*constant as f64));
+                        add_to_taken_local(locals, *local, rhs, chunks, execution)
+                    } else {
+                        eval_local_number_const_binary_op(*op, locals, *local, *constant, chunks, execution)
+                    }
+                    .map_err(|e| locate(chunk, ip, e))?;
                     break 'dispatch FrameOutcome::Complete(StackValue::Value(value));
                 }
                 OpCode::Return => {
@@ -3125,6 +3137,51 @@ fn is_comparison(op: BinaryOp) -> bool {
 }
 
 #[inline(always)]
+fn can_take_for_add(op: BinaryOp, locals: &Locals, slot: u16, chunk_index: u16) -> bool {
+    // Entry chunk locals can be read after the program finishes.
+    op == BinaryOp::Add
+        && chunk_index != 0
+        && slot != SELF_SLOT
+        && locals.direct_runtime_value(slot).is_some_and(builtin::can_add_in_place)
+}
+
+#[inline(never)]
+fn add_local_to_taken_local(
+    locals: &mut Locals,
+    left: u16,
+    right: u16,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
+    // Read before the take, for `a + a`.
+    let rhs = local_runtime_value(locals, right, chunks)?;
+    add_to_taken_local(locals, left, rhs, chunks, execution)
+}
+
+#[inline(never)]
+fn add_to_taken_local(
+    locals: &mut Locals,
+    slot: u16,
+    rhs: RuntimeValue,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
+    let lhs = locals
+        .direct_runtime_value_mut(slot)
+        .map(std::mem::take)
+        .ok_or(VmError::Corrupt("returning add on an indirect local"))?;
+    binop(
+        BinaryOp::Add,
+        lhs,
+        rhs,
+        locals,
+        chunks,
+        execution.env,
+        execution.host_functions,
+    )
+}
+
+#[inline(always)]
 fn eval_local_local_binary_op(
     op: BinaryOp,
     locals: &Locals,
@@ -3454,7 +3511,7 @@ fn binop(
     }
 
     if op == BinaryOp::Add
-        && matches!(a, RuntimeValue::Array(_) | RuntimeValue::String(_))
+        && builtin::can_add_in_place(&a)
         && builtin::add_in_place(&mut a, &b).map_err(VmError::from)?
     {
         return Ok(a);
