@@ -192,9 +192,9 @@ fn map_values_into_owned_moves_nodes_through_the_callback() {
 #[case::image(Node::from(Image {alt: "test".to_string(), url: "test".to_string(), title: None, position: None }),
        "test".to_string(),
        Node::from(Image {alt: "test".to_string(), url: "test".to_string(), title: None, position: None }))]
-#[case::code(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None }),
+#[case::code(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }),
        "test".to_string(),
-       Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None }))]
+       Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }))]
 #[case::footnote_ref(Node::from(FootnoteRef {ident: "test".to_string(), label: None, position: None }),
        "test".to_string(),
        Node::from(FootnoteRef {ident: "test".to_string(), label: Some("test".to_string()), position: None }))]
@@ -382,10 +382,10 @@ fn test_with_value(#[case] node: Node, #[case] input: String, #[case] expected: 
     "new",
     0,
     Node::Text(Text{value: "plain text".to_string(), position: None}))]
-#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}),
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }),
     "new",
     0,
-    Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}))]
+    Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }))]
 #[case(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 1, checked: Some(true), ordered: false, values: vec![
     Node::Text(Text{value: "first".to_string(), position: None})
 ], position: None}),
@@ -568,10 +568,10 @@ fn test_is_image_ref(#[case] node: Node, #[case] expected: bool) {
 }
 
 #[rstest]
-#[case(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), true, Some("rust".into()))]
-#[case(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), false, Some("python".into()))]
-#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), true, None)]
-#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None}), true, None)]
+#[case(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None, verbatim: false }), true, Some("rust".into()))]
+#[case(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None, verbatim: false }), false, Some("python".into()))]
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), true, None)]
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None, verbatim: false }), true, None)]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}), false, None)]
 fn test_is_code(#[case] node: Node, #[case] expected: bool, #[case] lang: Option<SmolStr>) {
     assert_eq!(node.is_code(lang), expected);
@@ -806,13 +806,13 @@ fn test_is_msx_js_esm(#[case] node: Node, #[case] expected: bool) {
 #[case::table_align(Node::TableAlign(TableAlign{align: vec![TableAlignKind::Left, TableAlignKind::Right, TableAlignKind::Center, TableAlignKind::None], position: None}), RenderOptions::default(), "|:---|---:|:---:|---|")]
 #[case::block_quote(Node::Blockquote(Blockquote{values: vec!["test".to_string().into()], position: None}), RenderOptions::default(), "> test")]
 #[case::block_quote(Node::Blockquote(Blockquote{values: vec!["test\ntest2".to_string().into()], position: None}), RenderOptions::default(), "> test\n> test2")]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}), RenderOptions::default(), "```rust\ncode\n```")]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "```\ncode\n```")]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None}), RenderOptions::default(), "    code")]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: Some("meta".to_string()), position: None}), RenderOptions::default(), "```rust meta\ncode\n```")]
-#[case::code_empty_body_no_blank_line(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "```\n```")]
-#[case::code_fence_escalates_past_backtick_run_in_body(Node::from(Code {value: "aaa\n```".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "````\naaa\n```\n````")]
-#[case::code_fence_escalates_past_longer_run(Node::from(Code {value: "`````".to_string(), lang: None, fence: true, meta: None, position: None}), RenderOptions::default(), "``````\n`````\n``````")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None, verbatim: false }), RenderOptions::default(), "```rust\ncode\n```")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), RenderOptions::default(), "```\ncode\n```")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None, verbatim: false }), RenderOptions::default(), "    code")]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: Some("meta".to_string()), position: None, verbatim: false }), RenderOptions::default(), "```rust meta\ncode\n```")]
+#[case::code_empty_body_no_blank_line(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), RenderOptions::default(), "```\n```")]
+#[case::code_fence_escalates_past_backtick_run_in_body(Node::from(Code {value: "aaa\n```".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), RenderOptions::default(), "````\naaa\n```\n````")]
+#[case::code_fence_escalates_past_longer_run(Node::from(Code {value: "`````".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), RenderOptions::default(), "``````\n`````\n``````")]
 #[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: None, label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: url")]
 #[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new(attr_keys::URL.to_string()), title: Some(Title::new(attr_keys::TITLE.to_string())), label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: url \"title\"")]
 #[case::definition(Node::from(Definition {ident: "id".to_string(), url: Url::new("".to_string()), title: None, label: Some(attr_keys::LABEL.to_string()), position: None}), RenderOptions::default(), "[label]: <>")]
@@ -1018,6 +1018,7 @@ fn test_node_partial_ord() {
         fence: true,
         meta: None,
         position: None,
+        verbatim: false,
     });
 
     assert_eq!(node6.partial_cmp(&node4), Some(std::cmp::Ordering::Less));
@@ -1052,7 +1053,7 @@ fn test_node_partial_ord() {
 #[case(Node::TableAlign(TableAlign{align: Vec::new(), position: None}), "table_align")]
 #[case(Node::TableRow(TableRow{values: Vec::new(), position: None}), "table_row")]
 #[case(Node::TableCell(TableCell{column: 0, row: 0, values: Vec::new(), position: None}), "table_cell")]
-#[case(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: None}), "code")]
+#[case(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), "code")]
 #[case(Node::Strong(Strong{values: Vec::new(), position: None}), "strong")]
 #[case(Node::HorizontalRule(HorizontalRule{ marker: None,position: None}), "Horizontal_rule")]
 #[case(Node::MdxFlowExpression(MdxFlowExpression{value: "".into(), position: None}), "mdx_flow_expression")]
@@ -1084,7 +1085,7 @@ fn test_name(#[case] node: Node, #[case] expected: &str) {
 #[case(Node::from(Link {url: Url::new("test".to_string()), title: None, values: Vec::new(), position: None}), "test")]
 #[case(Node::from(LinkRef {ident: "test".to_string(), values: Vec::new(), label: None, position: None}), "test")]
 #[case(Node::Math(Math{value: "test".to_string(), position: None}), "test")]
-#[case(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None}), "test")]
+#[case(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), "test")]
 #[case(Node::Strong(Strong{values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
 #[case(Node::TableCell(TableCell{column: 0, row: 0, values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None}), "test")]
 #[case(Node::TableRow(TableRow{values: vec![Node::TableCell(TableCell{column: 0, row: 0, values: vec![Node::Text(Text{value: "test".to_string(), position: None})], position: None})], position: None}), "test")]
@@ -1121,7 +1122,7 @@ fn test_value(#[case] node: Node, #[case] expected: &str) {
 #[case(Node::from(Link {url: Url("".to_string()), title: None, values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::from(LinkRef {ident: "".to_string(), values: Vec::new(), label: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Math(Math{value: "".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
-#[case(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
+#[case(Node::from(Code {value: "".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}), verbatim: false}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::Strong(Strong{values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::TableCell(TableCell{column: 0, row: 0, values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
 #[case(Node::TableRow(TableRow{values: Vec::new(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}), Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}}))]
@@ -1199,7 +1200,7 @@ fn test_position(#[case] node: Node, #[case] expected: Option<Position>) {
     Node::TableCell(TableCell{column: 1, row: 0, values: Vec::new(), position: None})
 ], position: None}), 1, Some(Node::TableCell(TableCell{column: 1, row: 0, values: Vec::new(), position: None})))]
 #[case(Node::Text(Text{value: "plain text".to_string(), position: None}), 0, None)]
-#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}), 0, None)]
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }), 0, None)]
 #[case(Node::Html(Html{value: "<div>".to_string(), position: None}), 0, None)]
 fn test_find_at_index(#[case] node: Node, #[case] index: usize, #[case] expected: Option<Node>) {
     assert_eq!(node.find_at_index(index), expected);
@@ -1232,7 +1233,7 @@ fn test_find_at_index(#[case] node: Node, #[case] index: usize, #[case] expected
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
 #[case(Node::Text(Text{value: "test".to_string(), position: None}),
        Node::Empty)]
-#[case(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None}),
+#[case(Node::from(Code {value: "test".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }),
        Node::Empty)]
 #[case(Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
        Node::Empty)]
@@ -1459,9 +1460,9 @@ fn test_apply_fragment(#[case] node: &mut Node, #[case] fragment: Node, #[case] 
 #[case(Node::Text(Text{value: "test".to_string(), position: None}),
    Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
    Node::Text(Text{value: "test".to_string(), position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
-#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None}),
+#[case(Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false }),
    Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}},
-   Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}})}))]
+   Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 3, column: 3}}), verbatim: false}))]
 #[case(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 1, checked: None, ordered: false, values: vec![], position: None}),
    Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}},
    Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 1, checked: None, ordered: false, values: vec![], position: Some(Position{start: Point{line: 1, column: 1}, end: Point{line: 1, column: 5}})}))]
@@ -1731,11 +1732,11 @@ fn test_is_empty_fragment(#[case] node: Node, #[case] expected: bool) {
 #[case::html(Node::Html(Html{value: "<div>test</div>".to_string(), position: None}), "unknown", None)]
 #[case::text(Node::Text(Text{value: "text".to_string(), position: None}), attr_keys::VALUE, Some(AttrValue::String("text".to_string())))]
 #[case::text(Node::Text(Text{value: "text".to_string(), position: None}), "unknown", None)]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::VALUE, Some(AttrValue::String("code".to_string())))]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::LANG, Some(AttrValue::String("rust".to_string())))]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), "meta", Some(AttrValue::String("meta".to_string())))]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None}), attr_keys::FENCE, Some(AttrValue::Boolean(true)))]
-#[case::code(Node::from(Code {value: "code".to_string(), lang: None, meta: None, fence: false, position: None}), attr_keys::FENCE, Some(AttrValue::Boolean(false)))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None, verbatim: false }), attr_keys::VALUE, Some(AttrValue::String("code".to_string())))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None, verbatim: false }), attr_keys::LANG, Some(AttrValue::String("rust".to_string())))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None, verbatim: false }), "meta", Some(AttrValue::String("meta".to_string())))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), meta: Some("meta".to_string()), fence: true, position: None, verbatim: false }), attr_keys::FENCE, Some(AttrValue::Boolean(true)))]
+#[case::code(Node::from(Code {value: "code".to_string(), lang: None, meta: None, fence: false, position: None, verbatim: false }), attr_keys::FENCE, Some(AttrValue::Boolean(false)))]
 #[case::code_inline(Node::CodeInline(CodeInline{value: "inline".into(), position: None}), attr_keys::VALUE, Some(AttrValue::String("inline".to_string())))]
 #[case::math_inline(Node::MathInline(MathInline{value: "math".into(), position: None}), attr_keys::VALUE, Some(AttrValue::String("math".to_string())))]
 #[case::math(Node::Math(Math{value: "math".to_string(), position: None}), attr_keys::VALUE, Some(AttrValue::String("math".to_string())))]
@@ -1995,6 +1996,7 @@ fn test_attr(#[case] node: Node, #[case] attr: &str, #[case] expected: Option<At
             start: Point { line: 3, column: 1 },
             end: Point { line: 5, column: 4 },
         }),
+    verbatim: false,
     }),
     attr_keys::END_LINE,
     Some(AttrValue::Integer(5))
@@ -2113,22 +2115,22 @@ fn test_set_children(#[case] mut node: Node, #[case] children: Vec<Node>, #[case
     Node::Text(Text{value: "new".to_string(), position: None})
 )]
 #[case(
-    Node::from(Code {value: "old".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}),
+    Node::from(Code {value: "old".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None, verbatim: false }),
     attr_keys::VALUE,
     "new_code",
-    Node::from(Code {value: "new_code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None})
+    Node::from(Code {value: "new_code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None, verbatim: false })
 )]
 #[case(
-    Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None}),
+    Node::from(Code {value: "code".to_string(), lang: Some("rust".to_string()), fence: true, meta: None, position: None, verbatim: false }),
     attr_keys::LANG,
     "python",
-    Node::from(Code {value: "code".to_string(), lang: Some("python".to_string()), fence: true, meta: None, position: None})
+    Node::from(Code {value: "code".to_string(), lang: Some("python".to_string()), fence: true, meta: None, position: None, verbatim: false })
 )]
 #[case(
-    Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None}),
+    Node::from(Code {value: "code".to_string(), lang: None, fence: false, meta: None, position: None, verbatim: false }),
     attr_keys::FENCE,
     "true",
-    Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None})
+    Node::from(Code {value: "code".to_string(), lang: None, fence: true, meta: None, position: None, verbatim: false })
 )]
 #[case(
     Node::from(Image {alt: attr_keys::ALT.to_string(), url: attr_keys::URL.to_string(), title: None, position: None}),
@@ -2923,7 +2925,7 @@ fn set_attr_clamps_heading_depth(#[case] value: AttrValue, #[case] expected: Hea
 #[case::unknown_attr(Node::Text(Text { value: "a".into(), position: None }), "lang", AttrValue::String("x".into()))]
 #[case::read_only(Node::Text(Text { value: "a".into(), position: None }), "line", AttrValue::Integer(1))]
 #[case::bad_integer(Node::Heading(Heading { depth: HeadingDepth::H1, values: Vec::new(), position: None }), "depth", AttrValue::String("deep".into()))]
-#[case::bad_bool(Node::from(Code { value: "a".into(), lang: None, meta: None, fence: true, position: None }), "fence", AttrValue::String("yes".into()))]
+#[case::bad_bool(Node::from(Code { value: "a".into(), lang: None, meta: None, fence: true, position: None, verbatim: false }), "fence", AttrValue::String("yes".into()))]
 #[case::negative_index(Node::List(List { values: Vec::new(), ordered: false, level: 0, index: 0, checked: None, marker: None, spread: false, start: None, position: None }), "index", AttrValue::Integer(-1))]
 #[case::float_beyond_usize(Node::List(List { values: Vec::new(), ordered: false, level: 0, index: 0, checked: None, marker: None, spread: false, start: None, position: None }), "index", AttrValue::Number(1e20))]
 #[case::float_beyond_usize_cell(Node::TableCell(TableCell { values: Vec::new(), row: 0, column: 0, position: None }), "row", AttrValue::Number(1e20))]
@@ -2964,6 +2966,7 @@ fn code_node(lang: Option<&str>, meta: Option<&str>, fence: bool) -> Node {
         meta: meta.map(Into::into),
         fence,
         position: None,
+        verbatim: false,
     })
 }
 

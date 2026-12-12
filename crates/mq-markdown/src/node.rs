@@ -590,6 +590,9 @@ pub struct Code {
     pub meta: Option<String>,
     /// Whether the block is fenced rather than indented.
     pub fence: bool,
+    /// Whether `value` is still the text read from the source, line separators included.
+    #[cfg_attr(feature = "json", serde(skip))]
+    pub verbatim: bool,
 }
 
 /// An inline image.
@@ -2251,6 +2254,7 @@ impl Node {
             }
             Self::Code(mut code) => {
                 code.value = value.to_string();
+                code.verbatim = false;
                 Self::Code(code)
             }
             Self::Image(mut image) => {

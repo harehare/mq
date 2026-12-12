@@ -499,11 +499,12 @@ fn render_code(code: &Code, options: &RenderOptions, theme: &ColorTheme<'_>) -> 
         fence,
         meta,
         position,
+        verbatim,
     } = code;
     let (cs, ce) = &theme.code;
     let eol = options.line_ending.as_str();
     let normalized;
-    let value = if eol == "\r\n" && value.contains('\n') && !is_parsed_body(value, position.as_ref()) {
+    let value = if eol == "\r\n" && value.contains('\n') && !(*verbatim && is_parsed_body(value, position.as_ref())) {
         normalized = value.replace("\r\n", "\n").replace('\n', eol);
         &normalized
     } else {

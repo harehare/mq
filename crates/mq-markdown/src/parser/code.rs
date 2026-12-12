@@ -107,6 +107,7 @@ pub(super) fn fenced_code(
             meta: meta.filter(|m| !m.is_empty()).map(inline::unescape),
             fence: true,
             position,
+            verbatim: true,
         })
     };
     blocks.push(Block::Fenced(FencedBlock {
@@ -177,6 +178,7 @@ pub(super) fn indented_code(lines: &[Line<'_>], start: usize, blocks: &mut Vec<B
         meta: None,
         fence: false,
         position: Some(position),
+        verbatim: true,
     })));
 
     last_code + 1

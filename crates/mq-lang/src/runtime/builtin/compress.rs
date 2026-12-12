@@ -398,6 +398,7 @@ mod tests {
             position: None,
             meta: None,
             fence: true,
+            verbatim: false,
         })
     }
 

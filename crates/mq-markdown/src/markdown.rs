@@ -1588,6 +1588,19 @@ mod json_tests {
         assert_eq!(md.to_string(), input);
     }
 
+    #[test]
+    fn test_crlf_render_normalizes_replaced_code_body_with_position() {
+        let mut md = "```sh\r\nold1\r\nold2\r\n```\r\n".parse::<Markdown>().unwrap();
+        let Node::Code(code) = &mut md.nodes[0] else { panic!() };
+        code.value = "first\nsecond".to_string();
+        code.verbatim = false;
+        md.set_options(RenderOptions {
+            line_ending: crate::LineEnding::CrLf,
+            ..RenderOptions::default()
+        });
+        assert_eq!(md.to_string(), "```sh\r\nfirst\r\nsecond\r\n```\r\n");
+    }
+
     #[rstest]
     #[case("a\r\nb", crate::LineEnding::CrLf)]
     #[case("a\nb\r\n", crate::LineEnding::Lf)]
