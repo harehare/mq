@@ -4769,3 +4769,19 @@ fn test_index_error_names_the_operation(mut engine: Engine, #[case] program: &st
     assert!(message.contains(expected), "{message}");
     assert!(!message.contains("Invalid types"), "{message}");
 }
+
+/// Quoting a field in place after an index would search nested values too, so the help pipes it.
+#[rstest]
+fn unknown_field_help_after_index_does_not_search_nested_values(mut engine: Engine) {
+    let data = r#"[{"a": 1, "nested": {"a": 2}}]"#;
+    let err = engine
+        .eval(&format!("{data} | .[0].a"), std::iter::once(RuntimeValue::None))
+        .unwrap_err();
+    let help = miette::Diagnostic::help(&*err).unwrap().to_string();
+    assert!(help.contains(r#"`| ."a"`"#), "{help}");
+
+    let values = engine
+        .eval(&format!(r#"{data} | .[0] | ."a""#), std::iter::once(RuntimeValue::None))
+        .unwrap();
+    assert_eq!(values, vec![RuntimeValue::Number(1.into())].into());
+}
