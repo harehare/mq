@@ -1166,14 +1166,14 @@ mod test {
                 kind: TokenKind::Eof,
                 module_id: ArenaId::new(0),
             },
-            "totally_unrelated_gibberish_zz".to_string(),
+            "qwxz".to_string(),
             Box::new([]),
         ));
         let error = Error::from_error("source code", cause, module_loader);
         let help = error.help().map(|h| h.to_string());
         assert_eq!(
             help,
-            Some("'totally_unrelated_gibberish_zz' is not defined. Did you forget to declare it?".to_string())
+            Some("'qwxz' is not defined. Did you forget to declare it?".to_string())
         );
     }
 
@@ -1295,7 +1295,7 @@ mod test {
         let module_loader: ModuleLoader = ModuleLoader::default();
         let token = Token {
             range: Range::default(),
-            kind: TokenKind::Selector(smol_str::SmolStr::new(".totally_unrelated_gibberish_zz")),
+            kind: TokenKind::Selector(smol_str::SmolStr::new(".username")),
             module_id: ArenaId::new(0),
         };
         let cause = InnerError::Syntax(SyntaxError::UnknownSelector(mq_syntax::selector::UnknownSelector::new(
@@ -1306,7 +1306,7 @@ mod test {
         assert_eq!(
             help,
             Some(
-                "Unknown selector `.totally_unrelated_gibberish_zz`. For JSON, YAML or other non-Markdown input, read a field with `.\"totally_unrelated_gibberish_zz\"`, or `| .\"totally_unrelated_gibberish_zz\"` after another selector. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m]).".to_string()
+                "Unknown selector `.username`. For JSON, YAML or other non-Markdown input, read a field with `.\"username\"`, or `| .\"username\"` after another selector. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m]).".to_string()
             )
         );
     }
