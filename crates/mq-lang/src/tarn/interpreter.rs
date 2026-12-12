@@ -2567,13 +2567,24 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     break 'dispatch FrameOutcome::Complete(locals.get(*slot));
                 }
                 OpCode::ReturnBinaryLocalLocal { op, left, right } => {
-                    let value = eval_local_local_binary_op(*op, locals, *left, *right, chunks, execution)
-                        .map_err(|e| locate(chunk, ip, e))?;
+                    let value = if can_take_for_add(*op, locals, *left, frame.chunk_index) {
+                        // `right` is read first, so `a + a` still sees both operands.
+                        local_runtime_value(locals, *right, chunks)
+                            .and_then(|rhs| add_to_taken_local(locals, *left, rhs, chunks, execution))
+                    } else {
+                        eval_local_local_binary_op(*op, locals, *left, *right, chunks, execution)
+                    }
+                    .map_err(|e| locate(chunk, ip, e))?;
                     break 'dispatch FrameOutcome::Complete(StackValue::Value(value));
                 }
                 OpCode::ReturnBinaryLocalConst { op, local, constant } => {
-                    let value = eval_local_const_binary_op(*op, locals, *local, chunk, *constant, chunks, execution)
-                        .map_err(|e| locate(chunk, ip, e))?;
+                    let value = if can_take_for_add(*op, locals, *local, frame.chunk_index) {
+                        let rhs = chunk.constants[*constant as usize].clone();
+                        add_to_taken_local(locals, *local, rhs, chunks, execution)
+                    } else {
+                        eval_local_const_binary_op(*op, locals, *local, chunk, *constant, chunks, execution)
+                    }
+                    .map_err(|e| locate(chunk, ip, e))?;
                     break 'dispatch FrameOutcome::Complete(StackValue::Value(value));
                 }
                 OpCode::ReturnBinaryLocalNumberConst { op, local, constant } => {
@@ -3121,6 +3132,42 @@ fn is_comparison(op: BinaryOp) -> bool {
     matches!(
         op,
         BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    )
+}
+
+/// Whether a returning `local + x` may move a string or array out of `slot` and extend it in place.
+/// Entry chunk locals can be read after the program finishes, so they are never moved.
+#[inline(always)]
+fn can_take_for_add(op: BinaryOp, locals: &Locals, slot: u16, chunk_index: u16) -> bool {
+    op == BinaryOp::Add
+        && chunk_index != 0
+        && slot != SELF_SLOT
+        && matches!(
+            locals.direct_runtime_value(slot),
+            Some(RuntimeValue::String(_) | RuntimeValue::Array(_))
+        )
+}
+
+#[inline(never)]
+fn add_to_taken_local(
+    locals: &mut Locals,
+    slot: u16,
+    rhs: RuntimeValue,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
+    let lhs = locals
+        .direct_runtime_value_mut(slot)
+        .map(std::mem::take)
+        .ok_or(VmError::Corrupt("returning add on an indirect local"))?;
+    binop(
+        BinaryOp::Add,
+        lhs,
+        rhs,
+        locals,
+        chunks,
+        execution.env,
+        execution.host_functions,
     )
 }
 
