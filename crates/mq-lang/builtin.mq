@@ -1650,6 +1650,8 @@ def between(value, min, max): value >= min && value <= max;
 def sum_by(arr, f): fold(arr, 0, fn(acc, x): acc + f(x););
 
 # Creates a dictionary indexed by a key extracted from each element.
+# Keys are the `to_string` of the function result. When keys collide, the last element wins.
+# Use `group_by` to keep every element.
 #
 # Example:
 # ```
@@ -1658,14 +1660,7 @@ def sum_by(arr, f): fold(arr, 0, fn(acc, x): acc + f(x););
 # ```
 #
 # Returns: dict
-def index_by(arr, f):
-  fold(arr, dict(), fn(acc, item):
-    let key = to_string(f(item))
-    | let existing = get(acc, key)
-    | let new_value = if (is_none(existing)): item else: existing + item
-    | set(acc, key, new_value);
-  )
-end
+def index_by(arr, f): fold(arr, dict(), fn(acc, item): set(acc, to_string(f(item)), item););
 
 # Joins two arrays of dict records on `left_key`/`right_key`, similar to a SQL join.
 # Matching records are merged with `+` (right's fields win on collision). `kind` is one

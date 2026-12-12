@@ -1094,6 +1094,9 @@ end
 # @parametrize([
 #   [[{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}], fn(item): item["id"];, {"1": {"id": 1, "name": "Alice"}, "2": {"id": 2, "name": "Bob"}}],
 #   [[], fn(item): item["id"];, dict()],
+#   [[1, 2, 3], fn(x): "k";, {"k": 3}],
+#   [["a", "b"], fn(x): 0;, {"0": "b"}],
+#   [[{"id": 1, "a": 1}, {"id": 1, "b": 2}], fn(item): item["id"];, {"1": {"id": 1, "b": 2}}],
 # ])
 def test_index_by(value, f, expected):
   let result = index_by(value, f)
