@@ -16,11 +16,10 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use std::{fs, path::PathBuf};
 
-use crate::atomic_output::{AtomicOutput, ClobberMode, OutputSink};
+use crate::atomic_output::{AtomicOutput, ClobberMode, OutputSink, OutputState};
 use crate::grep;
 use crate::output::csv::{runtime_values_to_csv, runtime_values_to_tsv};
 use crate::output::is_unmatched;
@@ -920,9 +919,9 @@ struct OutputArgs {
     )]
     append: bool,
 
-    /// Whether this process has already opened `output_file` once.
+    /// What this process has done with `output_file` so far.
     #[clap(skip)]
-    output_claimed: std::sync::Arc<AtomicBool>,
+    output_state: std::sync::Arc<OutputState>,
 
     /// When to colorize output. `-C` alone means `always`
     #[arg(
@@ -2864,7 +2863,7 @@ impl Cli {
                 self.output.atomic_output,
                 self.output.unbuffered,
                 self.clobber_mode(),
-                &self.output.output_claimed,
+                &self.output.output_state,
             )?;
             grep::print_grep(runtime_values, &input, file, handle, before, after)
         } else {
@@ -3300,7 +3299,7 @@ impl Cli {
             self.output.atomic_output,
             self.output.unbuffered,
             self.clobber_mode(),
-            &self.output.output_claimed,
+            &self.output.output_state,
         )?;
 
         for (file, content) in files {
@@ -3793,23 +3792,9 @@ impl Cli {
                     }
                 }
             }
-            OutputFormat::Json => {
-                let theme = colorize.then(mq_markdown::ColorTheme::from_env);
-                let json_str = crate::output::json::runtime_values_to_json(
-                    &runtime_values,
-                    theme.as_ref(),
-                    self.output.compact,
-                    &self.output.json_indent_unit(),
-                )?;
-                buf.extend_from_slice(json_str.as_bytes());
-                if !json_str.ends_with('\n') {
-                    buf.push(b'\n');
-                }
-            }
-            OutputFormat::Jsonl => {
-                let theme = colorize.then(mq_markdown::ColorTheme::from_env);
-                let jsonl_str = crate::output::json::runtime_values_to_jsonl(&runtime_values, theme.as_ref())?;
-                buf.extend_from_slice(jsonl_str.as_bytes());
+            OutputFormat::Json | OutputFormat::Jsonl => {
+                self.write_json_output(&mut buf, &runtime_values, colorize)
+                    .into_diagnostic()?;
             }
             OutputFormat::Html => {
                 let markdown = self.build_markdown(runtime_values, mdx);
@@ -3886,6 +3871,28 @@ impl Cli {
         Ok(buf)
     }
 
+    /// Serializes `values` as `-F json` or `-F jsonl`.
+    fn write_json_output<W: Write>(
+        &self,
+        out: &mut W,
+        values: &[mq_lang::RuntimeValue],
+        colorize: bool,
+    ) -> serde_json::Result<()> {
+        let theme = colorize.then(mq_markdown::ColorTheme::from_env);
+
+        if matches!(self.resolved_output_format(), OutputFormat::Jsonl) {
+            crate::output::json::write_jsonl(out, values, theme.as_ref())
+        } else {
+            crate::output::json::write_document(
+                out,
+                values,
+                theme.as_ref(),
+                self.output.compact,
+                &self.output.json_indent_unit(),
+            )
+        }
+    }
+
     /// Records whether `values` has a result for --exit-status.
     fn record_exit_status(&self, values: &[mq_lang::RuntimeValue]) {
         if self.output.exit_status {
@@ -3911,12 +3918,26 @@ impl Cli {
             self.output.atomic_output,
             self.output.unbuffered,
             self.clobber_mode(),
-            &self.output.output_claimed,
+            &self.output.output_state,
         )?;
 
         let colorize = self.use_color();
-        let buf = self.render(runtime_values, colorize, mdx)?;
-        Self::write_ignore_pipe(&mut handle, &buf)?;
+        if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) {
+            // Written as it is serialized: the text can be many times the size of the input.
+            let mut writer = BufWriter::new(&mut handle);
+            let written = self
+                .write_json_output(&mut writer, &runtime_values, colorize)
+                .map_err(io::Error::from)
+                .and_then(|()| writer.flush());
+            drop(writer);
+            match written {
+                Err(e) if e.kind() != io::ErrorKind::BrokenPipe => return Err(miette!(e)),
+                _ => {}
+            }
+        } else {
+            let buf = self.render(runtime_values, colorize, mdx)?;
+            Self::write_ignore_pipe(&mut handle, &buf)?;
+        }
         handle.finish()?;
 
         Ok(())
@@ -3957,7 +3978,7 @@ impl Cli {
             self.output.atomic_output,
             self.output.unbuffered,
             self.clobber_mode(),
-            &self.output.output_claimed,
+            &self.output.output_state,
         )?;
 
         Self::write_ignore_pipe(&mut handle, rendered)?;
@@ -4052,7 +4073,7 @@ impl Cli {
             self.output.atomic_output,
             self.output.unbuffered,
             self.clobber_mode(),
-            &self.output.output_claimed,
+            &self.output.output_state,
         )?;
         Self::write_ignore_pipe(&mut handle, out.as_bytes())?;
         handle.finish()?;

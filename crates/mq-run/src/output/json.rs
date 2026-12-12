@@ -5,7 +5,6 @@
 
 use std::io::{self, Write};
 
-use miette::miette;
 use mq_lang::RuntimeValue;
 use mq_markdown::ColorTheme;
 #[cfg(test)]
@@ -227,25 +226,20 @@ impl serde_json::ser::Formatter for ThemedFormatter<'_> {
     }
 }
 
-/// Appends `value` to `out`: colored by `theme`, pretty-printed when `indent_unit` is set.
-fn write_json<T: Serialize>(
-    out: &mut Vec<u8>,
+/// Writes `value` to `out`: colored by `theme`, pretty-printed when `indent_unit` is set.
+fn write_json<W: Write, T: Serialize>(
+    out: &mut W,
     value: &T,
     theme: Option<&ColorTheme<'_>>,
     indent_unit: Option<&str>,
-) -> miette::Result<()> {
-    let result = match (theme, indent_unit) {
+) -> serde_json::Result<()> {
+    match (theme, indent_unit) {
         (None, None) => serde_json::to_writer(out, value),
         (theme, indent_unit) => {
             let formatter = ThemedFormatter::new(theme.unwrap_or(&ColorTheme::PLAIN), indent_unit);
             value.serialize(&mut serde_json::Serializer::with_formatter(out, formatter))
         }
-    };
-    result.map_err(|e| miette!("Failed to serialize to JSON: {}", e))
-}
-
-fn into_json_string(out: Vec<u8>) -> miette::Result<String> {
-    String::from_utf8(out).map_err(|e| miette!("Failed to serialize to JSON: {}", e))
+    }
 }
 
 /// Replaces every non-finite number in `values` with the result of `replace`.
@@ -289,36 +283,36 @@ pub(crate) fn runtime_values_to_json_value(runtime_values: &[mq_lang::RuntimeVal
     )
 }
 
-/// Serializes each value as one compact JSON line; empty Markdown nodes are skipped.
-pub(crate) fn runtime_values_to_jsonl(
+/// Writes each value as one compact JSON line; empty Markdown nodes are skipped.
+pub(crate) fn write_jsonl<W: Write>(
+    out: &mut W,
     runtime_values: &[RuntimeValue],
     theme: Option<&ColorTheme<'_>>,
-) -> miette::Result<String> {
-    let mut out = Vec::new();
+) -> serde_json::Result<()> {
     for value in runtime_values.iter().filter(|value| !is_skipped(value)) {
-        write_json(&mut out, &Json(value), theme, None)?;
-        out.push(b'\n');
+        write_json(out, &Json(value), theme, None)?;
+        out.write_all(b"\n").map_err(serde_json::Error::io)?;
     }
-    into_json_string(out)
+    Ok(())
 }
 
-/// Converts a list of [`mq_lang::RuntimeValue`]s into a JSON string.
+/// Writes [`mq_lang::RuntimeValue`]s as one JSON document followed by a newline.
 /// `theme` enables ANSI color; `compact` renders a single line; `indent_unit`
 /// (e.g. `"  "` or `"\t"`) sets the per-level indent for pretty output.
-pub(crate) fn runtime_values_to_json(
+pub(crate) fn write_document<W: Write>(
+    out: &mut W,
     runtime_values: &[RuntimeValue],
     theme: Option<&ColorTheme<'_>>,
     compact: bool,
     indent_unit: &str,
-) -> miette::Result<String> {
-    let mut out = Vec::new();
+) -> serde_json::Result<()> {
     write_json(
-        &mut out,
+        out,
         &JsonOutput(runtime_values),
         theme,
         (!compact).then_some(indent_unit),
     )?;
-    into_json_string(out)
+    out.write_all(b"\n").map_err(serde_json::Error::io)
 }
 
 #[cfg(test)]
@@ -326,6 +320,24 @@ mod tests {
     use super::*;
     use mq_lang::RuntimeValue;
     use rstest::rstest;
+
+    fn runtime_values_to_json(
+        values: &[RuntimeValue],
+        theme: Option<&ColorTheme<'_>>,
+        compact: bool,
+        indent_unit: &str,
+    ) -> serde_json::Result<String> {
+        let mut out = Vec::new();
+        write_document(&mut out, values, theme, compact, indent_unit)?;
+        assert_eq!(out.pop(), Some(b'\n'));
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    fn runtime_values_to_jsonl(values: &[RuntimeValue], theme: Option<&ColorTheme<'_>>) -> serde_json::Result<String> {
+        let mut out = Vec::new();
+        write_jsonl(&mut out, values, theme)?;
+        Ok(String::from_utf8(out).unwrap())
+    }
 
     #[test]
     fn test_jsonl_one_line_per_value() {
