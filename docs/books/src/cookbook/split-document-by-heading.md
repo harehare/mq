@@ -10,7 +10,7 @@ Prerequisites: The `section` module, via `-A` or `nodes`.
 $ mq -A 'section::split(2)' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 # Chapter 1

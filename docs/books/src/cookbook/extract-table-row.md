@@ -14,7 +14,7 @@ Prerequisites: None.
 $ mq '.[2][]' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 | Name  | Age | City |

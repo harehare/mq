@@ -1,7 +1,8 @@
 //! Runs every recipe in `docs/books/src/cookbook` as written.
 //!
 //! - A `bash` block holds `$ ` commands. Each command pairs, in order, with the next output block.
-//! - Blocks under an `Input (`file`, ...)` heading are written to those files. `hex` blocks are decoded.
+//! - A block under an `Input` heading is written to `README.md`, or to the files named as in
+//!   `Input (`a.md`, `b.md`)`. `hex` blocks are decoded.
 //! - `mq` blocks are not run.
 //! - `<!-- doc-test: skip -->` before a block excludes it, `skip-file` the whole recipe.
 #![cfg(unix)]
@@ -88,14 +89,9 @@ fn parse(blocks: Vec<Block>) -> Recipe {
             "heading" => {
                 // `Input (a.md, b.md)`: the heading text has no backticks.
                 inputs = block.value.strip_prefix("Input").map(|names| {
-                    names
-                        .trim()
-                        .trim_start_matches('(')
-                        .trim_end_matches(')')
-                        .split(',')
-                        .map(|name| name.trim().to_string())
-                        .filter(|name| !name.is_empty())
-                        .collect()
+                    let names = names.trim().trim_start_matches('(').trim_end_matches(')');
+                    let names = if names.is_empty() { "README.md" } else { names };
+                    names.split(',').map(|name| name.trim().to_string()).collect()
                 });
             }
             "html" if block.value.trim() == SKIP_FILE => {

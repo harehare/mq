@@ -19,7 +19,7 @@ Prerequisites: None. Works on any document containing headings.
 $ mq '.h | let text = to_text() | let anchor = downcase(replace(text, " ", "-")) | let link = to_link("#" + anchor, text, "") | let level = .h.depth | if (!is_none(level)): to_md_list(link, level - 1)' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 # Introduction

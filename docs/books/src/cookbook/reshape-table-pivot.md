@@ -12,7 +12,7 @@ Unpivot a set of columns into `name`/`value` row pairs, keeping the remaining co
 $ mq -A 'import "table" | let t = first(table::tables()) | table::pivot_longer(t, [1, 2, 3], "quarter", "score")' README.md
 ```
 
-### Input (`README.md`)
+### Input
 
 ```markdown
 | Name  | Q1 | Q2 | Q3 |

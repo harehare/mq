@@ -10,7 +10,7 @@ Prerequisites: The `section` module. Section functions need all document nodes a
 $ mq -A 'section::sections | section::by_level(1)' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 # Chapter 1

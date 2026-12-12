@@ -18,7 +18,7 @@ import "section"
 | section::filter_sections(fn(s): section::title(s) != "Deprecated";)
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 # Introduction

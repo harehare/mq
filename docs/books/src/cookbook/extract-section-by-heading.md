@@ -28,7 +28,7 @@ include "section"
 | section("Installation")
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 # Introduction

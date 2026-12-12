@@ -14,7 +14,7 @@ select(.code.lang == "js")
 $ mq 'select(.code.lang == "js")' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ````markdown
 ```js

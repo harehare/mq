@@ -14,7 +14,7 @@ select(.image.alt == "")
 $ mq 'select(.image.alt == "")' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 ![A cute cat](cat.png)

@@ -10,7 +10,7 @@ Prerequisites: `-A` (or `nodes` in a script), so the result can be collected int
 $ mq -A 'nodes | filter(fn(n): n | select(.h || .code) | !is_none();) | take(5)' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ````markdown
 # mq

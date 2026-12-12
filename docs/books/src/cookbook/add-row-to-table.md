@@ -10,7 +10,7 @@ Prerequisites: The `table` module, via `-A` or `nodes`.
 $ mq -A 'import "table" | table::tables | first | table::add_row(["Charlie", "35"])' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 | Name  | Age |

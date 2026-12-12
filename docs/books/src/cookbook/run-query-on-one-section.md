@@ -10,7 +10,7 @@ Prerequisites: None. `--section` works with Markdown and MDX input.
 $ mq --section Installation '.code' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ````markdown
 # Project

@@ -14,7 +14,7 @@ Prerequisites: None.
 $ mq '.html' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ```markdown
 # Doc

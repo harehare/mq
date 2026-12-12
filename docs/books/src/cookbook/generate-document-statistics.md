@@ -14,7 +14,7 @@ $ mq -A 'let headers = count_by(fn(x): x | select(.h);)
 | s"Headers: ${headers}, Paragraphs: ${paragraphs}, Code: ${code_blocks}, Links: ${links}"' README.md
 ```
 
-## Input (`README.md`)
+## Input
 
 ````markdown
 # Title
