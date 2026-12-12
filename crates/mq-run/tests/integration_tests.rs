@@ -2133,6 +2133,31 @@ fn test_in_place_keeps_line_ending(
     Ok(())
 }
 
+#[test]
+fn test_in_place_section_keeps_crlf_in_multiline_code() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, file) = create_file(
+        "test_in_place_section_crlf_code.md",
+        "# a\r\n\r\n## Install\r\n\r\n```sh\r\nold\r\n```\r\n\r\n## Usage\r\n",
+    );
+    let file_clone = file.clone();
+    defer! {
+        std::fs::remove_file(&file_clone).ok();
+    }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "-i", "--section", "Install", ".code | update(\"first\\nsecond\")"])
+        .arg(&file)
+        .assert()
+        .success();
+
+    assert_eq!(
+        std::fs::read(&file)?,
+        b"# a\r\n\r\n## Install\r\n\r\n```sh\r\nfirst\r\nsecond\r\n```\r\n\r\n## Usage\r\n"
+    );
+
+    Ok(())
+}
+
 #[rstest]
 #[case::stdout(&["-U", ".h | upcase()"], "# title\r\n\r\ntext\r\n", "# TITLE\r\n\r\ntext\r\n")]
 #[case::section(
