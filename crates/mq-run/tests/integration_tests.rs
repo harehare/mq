@@ -2105,6 +2105,141 @@ fn test_in_place_rewrites_changed_files_only() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+#[rstest]
+#[case::crlf(
+    "# title\r\n\r\ntext\r\nmore\r\n\r\n- a\r\n- b\r\n",
+    "# TITLE\r\n\r\ntext\r\nmore\r\n\r\n- a\r\n- b\r\n"
+)]
+#[case::crlf_no_final_newline("# title\r\n\r\ntext", "# TITLE\r\n\r\ntext\r\n")]
+#[case::lf("# title\n\ntext\n", "# TITLE\n\ntext\n")]
+fn test_in_place_keeps_line_ending(
+    #[case] input: &str,
+    #[case] expected: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_, file) = create_file(
+        &format!("test_in_place_eol_{}.md", input.len() * 31 + expected.len()),
+        input,
+    );
+    let file_clone = file.clone();
+    defer! {
+        std::fs::remove_file(&file_clone).ok();
+    }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "-i", ".h | upcase()"]).arg(&file).assert().success();
+
+    assert_eq!(std::fs::read(&file)?, expected.as_bytes());
+
+    Ok(())
+}
+
+#[test]
+fn test_in_place_section_keeps_crlf_in_multiline_code() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, file) = create_file(
+        "test_in_place_section_crlf_code.md",
+        "# a\r\n\r\n## Install\r\n\r\n```sh\r\nold\r\n```\r\n\r\n## Usage\r\n",
+    );
+    let file_clone = file.clone();
+    defer! {
+        std::fs::remove_file(&file_clone).ok();
+    }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "-i", "--section", "Install", ".code | update(\"first\\nsecond\")"])
+        .arg(&file)
+        .assert()
+        .success();
+
+    assert_eq!(
+        std::fs::read(&file)?,
+        b"# a\r\n\r\n## Install\r\n\r\n```sh\r\nfirst\r\nsecond\r\n```\r\n\r\n## Usage\r\n"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn test_in_place_heading_keeps_mixed_endings_in_code() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, file) = create_file(
+        "test_in_place_heading_mixed_code.md",
+        "# title\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n",
+    );
+    let file_clone = file.clone();
+    defer! {
+        std::fs::remove_file(&file_clone).ok();
+    }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "-i", ".h | upcase()"]).arg(&file).assert().success();
+
+    assert_eq!(
+        std::fs::read(&file)?,
+        b"# TITLE\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n"
+    );
+
+    Ok(())
+}
+
+#[rstest]
+#[case::stdout(&["-U", ".h | upcase()"], "# title\r\n\r\ntext\r\n", "# TITLE\r\n\r\ntext\r\n")]
+#[case::section(
+    &["-U", "--section", "Install", ".h | upcase()"],
+    "# a\r\n\r\n## Install\r\n\r\nRun.\r\n\r\n## Usage\r\n\r\nGo.\r\n",
+    "# a\r\n\r\n## INSTALL\r\n\r\nRun.\r\n\r\n## Usage\r\n\r\nGo.\r\n"
+)]
+#[case::list_and_code(
+    &["-U", ".h | upcase()"],
+    "# a\r\n\r\n- x\r\n\r\n  ```\r\n  y\r\n  ```\r\n\r\n> q\r\n",
+    "# A\r\n\r\n- x\r\n\r\n  ```\r\n  y\r\n  ```\r\n\r\n> q\r\n"
+)]
+#[case::utf8_bom(&["-U", ".h | upcase()"], "\u{feff}# a\r\n\r\nb\r\n", "# A\r\n\r\nb\r\n")]
+fn test_update_to_stdout_keeps_line_ending(
+    #[case] args: &[&str],
+    #[case] input: &str,
+    #[case] expected: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_, file) = create_file(
+        &format!("test_update_stdout_eol_{}.md", input.len() * 31 + args.len()),
+        input,
+    );
+    let file_clone = file.clone();
+    defer! {
+        std::fs::remove_file(&file_clone).ok();
+    }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(args)
+        .arg(&file)
+        .assert()
+        .success()
+        .stdout(expected.to_string());
+
+    Ok(())
+}
+
+#[test]
+fn test_in_place_keeps_each_files_line_ending() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, crlf) = create_file("test_in_place_each_crlf.md", "# a\r\n\r\nb\r\n");
+    let (_, lf) = create_file("test_in_place_each_lf.md", "# a\n\nb\n");
+    let (crlf_clone, lf_clone) = (crlf.clone(), lf.clone());
+    defer! {
+        std::fs::remove_file(&crlf_clone).ok();
+        std::fs::remove_file(&lf_clone).ok();
+    }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "-i", ".h | upcase()"])
+        .arg(&crlf)
+        .arg(&lf)
+        .assert()
+        .success();
+
+    assert_eq!(std::fs::read(&crlf)?, b"# A\r\n\r\nb\r\n");
+    assert_eq!(std::fs::read(&lf)?, b"# A\n\nb\n");
+
+    Ok(())
+}
+
 #[test]
 fn test_in_place_backup() -> Result<(), Box<dyn std::error::Error>> {
     let (_, file) = create_file("test_in_place_backup.md", "# title\n");
