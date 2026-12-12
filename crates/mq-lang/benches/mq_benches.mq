@@ -39,7 +39,6 @@ def bench_string_pipeline():
   | join(split(text, "  "), "-")
 end
 
-# The callback's `acc + x` must extend `acc` in place rather than copy it.
 def bench_fold_concat():
   let items = range(0, 4999)
   | let array = fold(items, [], fn(acc, x): acc + [x];)

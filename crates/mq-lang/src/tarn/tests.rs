@@ -111,6 +111,12 @@ fn run_with_call_depth_limit(code: &str, limit: u32) -> Result<RuntimeValue, Box
 #[case::string_const(r#"let f = fn(a): a + "y"; | let s = "x" | [f(s), s]"#, r#"["xy", "x"]"#)]
 #[case::array_local("let f = fn(a, b): a + b; | let t = [1] | [f(t, [2]), t]", "[[1, 2], [1]]")]
 #[case::same_local_twice("let f = fn(a): a + a; | f([1])", "[1, 1]")]
+#[case::number_const("let f = fn(a): a + 2; | let t = [1] | [f(t), t]", "[[1, 2], [1]]")]
+#[case::dict(
+    r#"let f = fn(a, b): a + b; | let t = {"a": 1} | [f(t, {"b": 2}), t]"#,
+    r#"[{"a": 1, "b": 2}, {"a": 1}]"#
+)]
+#[case::bytes(r#"let f = fn(a): a + b"y"; | let t = b"x" | [f(t), t]"#, r#"[b"xy", b"x"]"#)]
 #[case::captured_local(r#"let f = fn(a): let g = fn(): a; | a + "z"; | f("q")"#, r#""qz""#)]
 #[case::entry_chunk("let a = [1] | let b = [2] | a + b", "[1, 2]")]
 fn returning_add_leaves_the_caller_value_untouched(#[case] code: &str, #[case] expected: &str) {
@@ -1200,6 +1206,9 @@ fn failed_index_assignment_keeps_local_intact() {
 #[case::alias_receives_suffix("var a = [1] | var b = a | b += [2] | b == [1, 2]")]
 #[case::nested_copy_unchanged("var a = [1] | var xs = [a] | a += [2] | xs == [[1]]")]
 #[case::captured_local("var a = [1] | def f(): a += [2]; | f() | a == [1, 2]")]
+#[case::dict(r#"var a = {"x": 1} | var b = a | b += {"y": 2} | a == {"x": 1} && b == {"x": 1, "y": 2}"#)]
+#[case::bytes(r#"var a = b"x" | var b = a | b += b"y" | a == b"x" && b == b"xy""#)]
+#[case::captured_dict(r#"var a = {"x": 1} | def f(): a += {"y": 2}; | f() | a == {"x": 1, "y": 2}"#)]
 #[case::string_from_expression(r#"var s = "a" | s += upcase("b") | s == "aB""#)]
 #[case::number_from_expression("var n = 1 | n += 2 * 3 | n == 7")]
 #[case::string_number_expression(r#"var s = "a" | s += 1 + 2 | s == "a3""#)]
