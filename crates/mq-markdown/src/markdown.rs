@@ -179,6 +179,7 @@ impl Markdown {
         };
         let holds_next = |index: usize| reordered.as_ref().is_some_and(|reordered| reordered.holds_next[index]);
         let mut buffer = String::with_capacity(nodes.len() * 50);
+        let eol = self.options.line_ending.as_str();
 
         for (i, node) in nodes.iter().enumerate() {
             let prev_node = prev_index.and_then(|j| nodes.get(j));
@@ -204,12 +205,13 @@ impl Markdown {
 
                 if is_new_row {
                     if current_table_row.is_some() {
-                        buffer.push_str(" |\n");
+                        buffer.push_str(" |");
+                        buffer.push_str(eol);
                     }
                     if is_new_table {
                         if in_table {
                             // Adjacent table: restore the blank line GFM needs to keep them separate.
-                            buffer.push('\n');
+                            buffer.push_str(eol);
                         } else if let Some(pos) = node.position() {
                             // Insert newlines before the first row of a table
                             let mut new_line_count = line_gap(&pos, pre_position.as_ref(), prev_node, node, is_first);
@@ -222,7 +224,7 @@ impl Markdown {
                                 new_line_count = 2;
                             }
                             for _ in 0..new_line_count {
-                                buffer.push('\n');
+                                buffer.push_str(eol);
                             }
                         }
                     }
@@ -244,7 +246,8 @@ impl Markdown {
                 );
 
                 if next_is_different_row {
-                    buffer.push_str(" |\n");
+                    buffer.push_str(" |");
+                    buffer.push_str(eol);
                     current_table_row = None;
                 }
 
@@ -262,7 +265,7 @@ impl Markdown {
                 }
                 let table = current_table.as_ref().unwrap();
                 buffer.push_str(&table.render_separator());
-                buffer.push('\n');
+                buffer.push_str(eol);
                 pre_position = node.position();
                 prev_index = Some(i);
                 is_first = false;
@@ -378,14 +381,14 @@ impl Markdown {
                 previous_inline = new_line_count == 0 && !buffer.is_empty() && !buffer.ends_with('\n');
 
                 for _ in 0..new_line_count {
-                    buffer.push('\n');
+                    buffer.push_str(eol);
                 }
                 buffer.push_str(&value);
             } else {
                 if !is_first {
-                    buffer.push('\n');
+                    buffer.push_str(eol);
                     if prev_node.is_some_and(Node::is_blockquote_like) {
-                        buffer.push('\n');
+                        buffer.push_str(eol);
                     }
                 }
                 pre_position = None;
@@ -398,12 +401,13 @@ impl Markdown {
         }
 
         if !buffer.is_empty() && !buffer.ends_with('\n') {
-            buffer.push('\n');
+            buffer.push_str(eol);
         }
         // A rule of dashes first and a line of three dashes later would read as frontmatter.
         if matches!(nodes.first(), Some(Node::HorizontalRule(_)))
-            && buffer.starts_with("---\n")
-            && buffer[4..].lines().any(|line| line == "---")
+            && buffer.starts_with("---")
+            && buffer[3..].starts_with(eol)
+            && buffer[3 + eol.len()..].lines().any(|line| line == "---")
         {
             buffer.replace_range(..3, "***");
         }
@@ -1527,5 +1531,33 @@ mod json_tests {
         let md = Markdown::from_html_str(input).unwrap();
         assert_eq!(md.nodes.len(), expected_nodes);
         assert_eq!(md.to_string(), expected_output);
+    }
+
+    #[rstest]
+    #[case::paragraphs("# t\r\n\r\ntext\r\nmore\r\n\r\nlast\r\n")]
+    #[case::list("- a\r\n  b\r\n- c\r\n")]
+    #[case::code("```rs\r\nfn a() {}\r\nlet b;\r\n```\r\n")]
+    #[case::quote("> q\r\n> r\r\n\r\ntext\r\n")]
+    #[case::table("| a | b |\r\n| - | - |\r\n| 1 | 2 |\r\n\r\ntext\r\n")]
+    #[case::front_matter("---\r\ntitle: a\r\n---\r\n\r\n# t\r\n")]
+    #[case::setext("Title\r\nmore\r\n===\r\n\r\ntext\r\n")]
+    #[case::math("$$\r\nx\r\n$$\r\n")]
+    #[case::lf_only("# t\n\ntext\n")]
+    fn test_line_ending_kept(#[case] input: &str) {
+        let mut md = input.parse::<Markdown>().unwrap();
+        md.set_options(RenderOptions {
+            line_ending: crate::LineEnding::detect(input),
+            ..RenderOptions::default()
+        });
+        assert_eq!(md.to_string(), input);
+    }
+
+    #[rstest]
+    #[case("a\r\nb", crate::LineEnding::CrLf)]
+    #[case("a\nb\r\n", crate::LineEnding::Lf)]
+    #[case("abc", crate::LineEnding::Lf)]
+    #[case("", crate::LineEnding::Lf)]
+    fn test_line_ending_detect(#[case] input: &str, #[case] expected: crate::LineEnding) {
+        assert_eq!(crate::LineEnding::detect(input), expected);
     }
 }

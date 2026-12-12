@@ -189,6 +189,36 @@ pub struct RenderOptions {
     /// Pad table cells to a common column width. When `false`, cells are written as is
     /// and the delimiter row uses the shortest valid markers.
     pub table_padding: bool,
+    /// Line ending the renderer writes between and inside blocks. Text taken from the source keeps its own.
+    pub line_ending: LineEnding,
+}
+
+/// A line ending.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LineEnding {
+    /// `\n`
+    #[default]
+    Lf,
+    /// `\r\n`
+    CrLf,
+}
+
+impl LineEnding {
+    /// The line ending of the first line of `source` that has one.
+    pub fn detect(source: &str) -> Self {
+        match source.find('\n') {
+            Some(index) if source[..index].ends_with('\r') => Self::CrLf,
+            _ => Self::Lf,
+        }
+    }
+
+    /// The line ending as text.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::CrLf => "\r\n",
+        }
+    }
 }
 
 impl Default for RenderOptions {
@@ -199,6 +229,7 @@ impl Default for RenderOptions {
             link_title_style: TitleSurroundStyle::default(),
             mdx: false,
             table_padding: true,
+            line_ending: LineEnding::Lf,
         }
     }
 }
