@@ -1552,6 +1552,31 @@ mod json_tests {
     }
 
     #[rstest]
+    #[case::quoted_table("> - | a |\r\n>   | - |\r\n>\r\n> p\r\n", 1)]
+    #[case::quoted_code("> ```\r\n> a\r\n> b\r\n> ```\r\n", 1)]
+    fn test_crlf_render_keeps_structure(#[case] input: &str, #[case] blocks: usize) {
+        let mut md = input.parse::<Markdown>().unwrap();
+        md.set_options(RenderOptions {
+            line_ending: crate::LineEnding::CrLf,
+            ..RenderOptions::default()
+        });
+        let out = md.to_string();
+        assert!(!out.contains("\r\r"), "{out:?}");
+        assert!(!out.replace("\r\n", "").contains(['\r', '\n']), "{out:?}");
+        assert_eq!(out.parse::<Markdown>().unwrap().nodes.len(), blocks, "{out:?}");
+    }
+
+    #[test]
+    fn test_crlf_render_normalizes_code_body() {
+        let mut md = "```\nfirst\nsecond\n```\n".parse::<Markdown>().unwrap();
+        md.set_options(RenderOptions {
+            line_ending: crate::LineEnding::CrLf,
+            ..RenderOptions::default()
+        });
+        assert_eq!(md.to_string(), "```\r\nfirst\r\nsecond\r\n```\r\n");
+    }
+
+    #[rstest]
     #[case("a\r\nb", crate::LineEnding::CrLf)]
     #[case("a\nb\r\n", crate::LineEnding::Lf)]
     #[case("abc", crate::LineEnding::Lf)]

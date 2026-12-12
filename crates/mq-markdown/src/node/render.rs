@@ -502,6 +502,13 @@ fn render_code(code: &Code, options: &RenderOptions, theme: &ColorTheme<'_>) -> 
     } = code;
     let (cs, ce) = &theme.code;
     let eol = options.line_ending.as_str();
+    let normalized;
+    let value = if eol == "\r\n" && value.contains('\n') {
+        normalized = value.replace("\r\n", "\n").replace('\n', eol);
+        &normalized
+    } else {
+        value
+    };
     if lang.is_some() || *fence {
         let meta = meta.as_deref().map(|meta| format!(" {}", meta)).unwrap_or_default();
         let info = format!("{}{}", lang.as_deref().unwrap_or(""), meta);
@@ -1081,7 +1088,10 @@ fn render_table_run(
         _ => None,
     };
     (
-        table.render_with_theme(theme).trim_end_matches('\n').to_string(),
+        table
+            .render_with_theme(theme)
+            .trim_end_matches(['\r', '\n'])
+            .to_string(),
         position,
         end,
     )
