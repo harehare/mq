@@ -44,15 +44,12 @@ fn is_word_like_selector(selector: &str) -> bool {
         .is_some_and(|c| c.is_ascii_alphabetic())
 }
 
-// `.a` on JSON would otherwise be one edit from `.h`; names this short are field accesses.
+// `.a` on JSON would otherwise be one edit from `.h`; in a query, names this short are field accesses.
 const MIN_SUGGEST_NAME_LEN: usize = 3;
 
 /// Closest known selector (e.g. `.h1`, `.code`) to `name`, or `None` if nothing is close enough.
 #[cold]
 pub fn suggest_selector(name: &str) -> Option<&'static str> {
-    if name.strip_prefix('.').unwrap_or(name).chars().count() < MIN_SUGGEST_NAME_LEN {
-        return None;
-    }
     closest_match(
         name,
         SELECTOR_NAMES.iter().copied().filter(|s| is_word_like_selector(s)),
@@ -67,15 +64,20 @@ pub fn selector_help(sel: &UnknownSelector) -> Cow<'static, str> {
         _ => "",
     };
     let field = field_name(raw);
-    match (suggest_selector(raw), field) {
+    let similar = if field.is_some_and(|f| f.chars().count() < MIN_SUGGEST_NAME_LEN) {
+        None
+    } else {
+        suggest_selector(raw)
+    };
+    match (similar, field) {
         (Some(similar), Some(field)) => Cow::Owned(format!(
-            "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`. For non-Markdown input, read a field with `self.{field}` or `get(\"{field}\")`."
+            "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`. For non-Markdown input, read a field with `.\"{field}\"`."
         )),
         (Some(similar), None) => Cow::Owned(format!(
             "Unknown selector `{raw}`. A selector with a similar name exists: `{similar}`."
         )),
         (None, Some(field)) => Cow::Owned(format!(
-            "Unknown selector `{raw}`. For JSON, YAML or other non-Markdown input, read a field with `self.{field}` or `get(\"{field}\")`. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m])."
+            "Unknown selector `{raw}`. For JSON, YAML or other non-Markdown input, read a field with `.\"{field}\"`. Markdown selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m])."
         )),
         (None, None) => Cow::Borrowed(
             "Unknown selector. Valid selectors include node types (e.g. .h1, .p, .code) and bracket access (e.g. .[0], .[n][m]).",
@@ -130,11 +132,40 @@ mod tests {
         assert_eq!(is_word_like_selector(selector), expected);
     }
 
+    #[test]
+    fn test_suggest_selector_keeps_short_names_for_help_lookup() {
+        assert_eq!(suggest_selector(".rb"), Some(".br"));
+    }
+
     #[rstest]
     #[case::one_char(".a")]
-    #[case::two_chars(".ab")]
-    fn test_suggest_selector_skips_short_names(#[case] name: &str) {
-        assert_eq!(suggest_selector(name), None);
+    #[case::two_chars(".rb")]
+    fn test_selector_help_skips_similar_for_short_names(#[case] name: &str) {
+        let help = selector_help(&unknown(name));
+        assert!(!help.contains("similar name"), "{help}");
+        assert!(help.contains(&format!(".\"{}\"", &name[1..])), "{help}");
+    }
+
+    #[test]
+    fn test_selector_help_replacement_parses_in_chain() {
+        assert!(selector_help(&unknown(".a")).contains(".\"a\""));
+        for query in [r#"."a""#, r#"."user"."a""#] {
+            let tokens = crate::lexer::Lexer::new(crate::lexer::Options::default())
+                .tokenize(query, crate::TOP_LEVEL_MODULE_ID)
+                .unwrap();
+            let mut arena = crate::arena::Arena::new(10);
+            let result =
+                crate::ast::parser::Parser::new(tokens.iter(), &mut arena, crate::TOP_LEVEL_MODULE_ID).parse();
+            assert!(result.is_ok(), "{query}: {result:?}");
+        }
+    }
+
+    fn unknown(name: &str) -> UnknownSelector {
+        UnknownSelector(crate::lexer::token::Token {
+            range: Default::default(),
+            kind: TokenKind::Selector(name.into()),
+            module_id: crate::TOP_LEVEL_MODULE_ID,
+        })
     }
 
     #[rstest]
