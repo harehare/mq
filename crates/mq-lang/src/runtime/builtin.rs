@@ -3093,6 +3093,15 @@ fn abs_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
     }
 }
 
+/// Whether [`add_in_place`] can extend `value`.
+#[inline(always)]
+pub(crate) fn can_add_in_place(value: &RuntimeValue) -> bool {
+    matches!(
+        value,
+        RuntimeValue::String(_) | RuntimeValue::Array(_) | RuntimeValue::Dict(_) | RuntimeValue::Bytes(_)
+    )
+}
+
 pub(crate) fn add_in_place(target: &mut RuntimeValue, rhs: &RuntimeValue) -> Result<bool, Error> {
     match (target, rhs) {
         (RuntimeValue::String(s), RuntimeValue::String(suffix)) => runtime_value::string_mut(s).push_str(suffix),
@@ -3102,6 +3111,12 @@ pub(crate) fn add_in_place(target: &mut RuntimeValue, rhs: &RuntimeValue) -> Res
         }
         (RuntimeValue::Array(array), elem) => {
             runtime_value::array_mut(array).push(elem.clone());
+        }
+        (RuntimeValue::Dict(dict), RuntimeValue::Dict(other)) => {
+            runtime_value::dict_mut(dict).extend(other.iter().map(|(key, value)| (*key, value.clone())));
+        }
+        (RuntimeValue::Bytes(bytes), RuntimeValue::Bytes(other)) => {
+            runtime_value::bytes_mut(bytes).extend_from_slice(other);
         }
         _ => return Ok(false),
     }
