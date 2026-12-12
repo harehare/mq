@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum AtomicOutput {
@@ -45,7 +45,23 @@ pub(crate) struct OutputState {
     /// Set once the target has been opened successfully.
     claimed: AtomicBool,
     /// Kept open so that later writes don't reopen the file, which dominates `--stream -o`.
-    direct: Mutex<Option<Arc<fs::File>>>,
+    /// Never a truncating handle to a regular file, whose offset would miss other writers' appends.
+    direct: Mutex<Option<(Arc<fs::File>, FileId)>>,
+}
+
+/// Device and inode, to notice that log rotation replaced the path. Std has no stable
+/// equivalent elsewhere, so nothing is kept open there.
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn file_id(meta: &fs::Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_meta: &fs::Metadata) -> Option<FileId> {
+    None
 }
 
 pub(crate) struct SharedFile(Arc<fs::File>);
@@ -58,6 +74,24 @@ impl Write for SharedFile {
     fn flush(&mut self) -> io::Result<()> {
         (&*self.0).flush()
     }
+}
+
+/// Whether stdout is redirected to a regular file.
+fn stdout_is_file() -> bool {
+    static IS_FILE: OnceLock<bool> = OnceLock::new();
+
+    *IS_FILE.get_or_init(|| {
+        #[cfg(unix)]
+        let handle = std::os::fd::AsFd::as_fd(&io::stdout()).try_clone_to_owned();
+        #[cfg(windows)]
+        let handle = std::os::windows::io::AsHandle::as_handle(&io::stdout()).try_clone_to_owned();
+        #[cfg(any(unix, windows))]
+        return handle
+            .and_then(|handle| fs::File::from(handle).metadata())
+            .is_ok_and(|meta| meta.is_file());
+        #[cfg(not(any(unix, windows)))]
+        false
+    })
 }
 
 /// Removes the temporary file on drop, so a failed write leaves nothing behind.
@@ -130,8 +164,11 @@ impl OutputSink {
 
     fn open_file(path: &Path, atomic: AtomicOutput, clobber: ClobberMode, state: &OutputState) -> miette::Result<Self> {
         let mut direct = state.direct.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(file) = direct.as_ref() {
-            return Ok(OutputSink::Direct(BufWriter::new(SharedFile(Arc::clone(file)))));
+        if let Some((file, id)) = direct.as_ref() {
+            if fs::metadata(path).ok().and_then(|meta| file_id(&meta)) == Some(*id) {
+                return Ok(OutputSink::Direct(BufWriter::new(SharedFile(Arc::clone(file)))));
+            }
+            *direct = None;
         }
 
         let is_first_open = !state.claimed.load(Ordering::SeqCst);
@@ -151,7 +188,12 @@ impl OutputSink {
 
         let sink = Self::open_target(path, use_atomic, clobber, is_first_open)?;
         if let OutputSink::Direct(writer) = &sink {
-            *direct = Some(Arc::clone(&writer.get_ref().0));
+            let file = &writer.get_ref().0;
+            let meta = file.metadata().into_diagnostic()?;
+            // Pipes and devices have no offset, and reopening a FIFO would end its reader's input.
+            if clobber == ClobberMode::Append || !meta.is_file() {
+                *direct = file_id(&meta).map(|id| (Arc::clone(file), id));
+            }
         }
         // Claim only after a successful open, so a refused `--no-clobber` stays enforced on retry.
         state.claimed.store(true, Ordering::SeqCst);
@@ -272,6 +314,16 @@ impl OutputSink {
             "failed to create a unique temporary file for atomic write in {}",
             dir.display()
         ))
+    }
+
+    /// Whether other processes may be appending to the same file, so that a result has to
+    /// reach it in one write.
+    pub(crate) fn may_be_shared(&self) -> bool {
+        match self {
+            OutputSink::Stdout(_) | OutputSink::BufferedStdout(_) => stdout_is_file(),
+            OutputSink::Direct(_) => true,
+            OutputSink::Atomic { .. } => false,
+        }
     }
 
     pub(crate) fn finish(self) -> miette::Result<()> {
@@ -635,6 +687,50 @@ mod tests {
         }
 
         assert_eq!(fs::read_to_string(&target).unwrap(), "firstsecond");
+    }
+
+    fn write_once(target: &Path, mode: AtomicOutput, clobber: ClobberMode, state: &OutputState, data: &str) {
+        let mut sink = OutputSink::open(&Some(target.to_path_buf()), mode, false, clobber, state).unwrap();
+        sink.write_all(data.as_bytes()).unwrap();
+        sink.finish().unwrap();
+    }
+
+    #[rstest]
+    #[case::overwrite(ClobberMode::Overwrite)]
+    #[case::no_clobber(ClobberMode::NoClobber)]
+    fn test_later_write_does_not_overwrite_another_writers_append(#[case] clobber: ClobberMode) {
+        let dir = temp_dir("external-append");
+        defer! { let _ = fs::remove_dir_all(&dir); }
+        let target = dir.join("out.log");
+        let state = OutputState::default();
+
+        write_once(&target, AtomicOutput::Never, clobber, &state, "one\n");
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&target)
+            .unwrap()
+            .write_all(b"other\n")
+            .unwrap();
+        write_once(&target, AtomicOutput::Never, clobber, &state, "two\n");
+
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one\nother\ntwo\n");
+    }
+
+    #[test]
+    fn test_write_after_rotation_goes_to_the_new_file() {
+        let dir = temp_dir("rotation");
+        defer! { let _ = fs::remove_dir_all(&dir); }
+        let target = dir.join("out.log");
+        let rotated = dir.join("out.log.1");
+        let state = OutputState::default();
+
+        write_once(&target, AtomicOutput::Never, ClobberMode::Append, &state, "one\n");
+        fs::rename(&target, &rotated).unwrap();
+        fs::write(&target, "").unwrap();
+        write_once(&target, AtomicOutput::Never, ClobberMode::Append, &state, "two\n");
+
+        assert_eq!(fs::read_to_string(&rotated).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "two\n");
     }
 
     #[rstest]

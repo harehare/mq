@@ -3922,7 +3922,8 @@ impl Cli {
         )?;
 
         let colorize = self.use_color();
-        if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) {
+        if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) && !handle.may_be_shared()
+        {
             // Written as it is serialized: the text can be many times the size of the input.
             let mut writer = BufWriter::new(&mut handle);
             let written = self
