@@ -1569,11 +1569,23 @@ mod json_tests {
     #[test]
     fn test_crlf_render_normalizes_code_body() {
         let mut md = "```\nfirst\nsecond\n```\n".parse::<Markdown>().unwrap();
+        md.nodes.iter_mut().for_each(|n| n.set_position(None));
         md.set_options(RenderOptions {
             line_ending: crate::LineEnding::CrLf,
             ..RenderOptions::default()
         });
         assert_eq!(md.to_string(), "```\r\nfirst\r\nsecond\r\n```\r\n");
+    }
+
+    #[test]
+    fn test_crlf_render_keeps_untouched_code_body() {
+        let input = "# t\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n";
+        let mut md = input.parse::<Markdown>().unwrap();
+        md.set_options(RenderOptions {
+            line_ending: crate::LineEnding::CrLf,
+            ..RenderOptions::default()
+        });
+        assert_eq!(md.to_string(), input);
     }
 
     #[rstest]

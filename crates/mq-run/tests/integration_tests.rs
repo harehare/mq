@@ -2158,6 +2158,28 @@ fn test_in_place_section_keeps_crlf_in_multiline_code() -> Result<(), Box<dyn st
     Ok(())
 }
 
+#[test]
+fn test_in_place_heading_keeps_mixed_endings_in_code() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, file) = create_file(
+        "test_in_place_heading_mixed_code.md",
+        "# title\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n",
+    );
+    let file_clone = file.clone();
+    defer! {
+        std::fs::remove_file(&file_clone).ok();
+    }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["-U", "-i", ".h | upcase()"]).arg(&file).assert().success();
+
+    assert_eq!(
+        std::fs::read(&file)?,
+        b"# TITLE\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n"
+    );
+
+    Ok(())
+}
+
 #[rstest]
 #[case::stdout(&["-U", ".h | upcase()"], "# title\r\n\r\ntext\r\n", "# TITLE\r\n\r\ntext\r\n")]
 #[case::section(
