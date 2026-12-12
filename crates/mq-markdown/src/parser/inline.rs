@@ -23,7 +23,7 @@ pub(super) use tail::{destination, title_at};
 use super::error::{Located, MdxError, MdxErrorKind};
 use super::flavor::Flavor;
 use super::mdx::{self, Fallback, Parsed, TagKind};
-use super::resolve::References;
+use super::resolve::ReferenceLabels;
 use super::scan::{Span, eol_len};
 use super::tree::InlineSource;
 use crate::node::{
@@ -107,7 +107,7 @@ pub(super) fn item_depth(item: &Item) -> usize {
 /// What inline parsing needs to know about the whole document.
 #[derive(Clone, Copy)]
 pub(super) struct Document<'a> {
-    pub(super) references: &'a References,
+    pub(super) references: &'a ReferenceLabels,
     pub(super) flavor: Flavor,
 }
 
@@ -115,7 +115,7 @@ pub(super) struct Document<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Context<'a> {
     pub(super) source: &'a InlineSource,
-    pub(super) references: &'a References,
+    pub(super) references: &'a ReferenceLabels,
     pub(super) flavor: Flavor,
     /// Whether email addresses in plain text are linked: not inside link text, and not when there is no `@`
     /// in the text, which is looked for once.

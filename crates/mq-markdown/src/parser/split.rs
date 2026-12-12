@@ -1,46 +1,37 @@
-//! Cuts a Markdown document that is read line by line into parts that parse like the whole document.
-
 use std::borrow::Cow;
 
 use super::block;
 use super::flavor::Flavor;
-use super::resolve::{self, References};
+use super::replace_nul;
+use super::resolve::{self, ReferenceLabels};
 use super::tree::{Block, InlineBlock, InlineKind};
 use crate::markdown::ParseOptions;
 use crate::node::Node;
 
-/// A heading appended to a part to see whether a construct in the part is still open.
 const PROBE: &str = "# mq";
 
-/// Splits Markdown given line by line into [`Chunk`]s of complete top level blocks.
+/// Splits Markdown given line by line into [`BlockChunk`]s of complete top level blocks.
 ///
 /// A part is cut only where the next line cannot belong to the block before it, so a long list or an
 /// unclosed fence stays in one part.
 #[derive(Debug)]
 pub struct BlockSplitter {
     buffer: String,
-    /// Number of lines in `buffer`.
     lines: usize,
-    /// Line number of the first line of `buffer`.
     first_line: usize,
-    /// Set for the first part when frontmatter is read.
     frontmatter: bool,
-    /// The closing line that frontmatter is still waiting for.
     frontmatter_close: Option<&'static str>,
     after_blank: bool,
     after_heading: bool,
-    /// No boundary is looked for while `buffer` is shorter than this, so that a long open construct
-    /// is not parsed again at every line.
     probe_from: usize,
 }
 
 /// Complete top level blocks of a document.
 #[derive(Debug)]
-pub struct Chunk {
+pub struct BlockChunk {
     text: String,
     first_line: usize,
     frontmatter: bool,
-    /// The line after this part, unless the document ends with it. How a block ends can depend on it.
     next: Option<String>,
 }
 
@@ -60,7 +51,7 @@ impl BlockSplitter {
     }
 
     /// Adds a line, given without its line ending, and returns the part that ends before it.
-    pub fn push(&mut self, line: &str) -> Option<Chunk> {
+    pub fn push(&mut self, line: &str) -> Option<BlockChunk> {
         let blank = line.trim_matches([' ', '\t']).is_empty();
         let chunk = self.cut_before(line);
 
@@ -82,12 +73,11 @@ impl BlockSplitter {
     }
 
     /// Returns what is left once the document has ended.
-    pub fn finish(mut self) -> Option<Chunk> {
+    pub fn finish(mut self) -> Option<BlockChunk> {
         (self.lines > 0).then(|| self.take(None))
     }
 
-    fn cut_before(&mut self, line: &str) -> Option<Chunk> {
-        // Indented lines may continue a container, and a list goes on over blank lines.
+    fn cut_before(&mut self, line: &str) -> Option<BlockChunk> {
         let starts_block = !line.is_empty()
             && !line.starts_with([' ', '\t'])
             && (is_heading(line) || self.after_heading || (self.after_blank && !may_be_list_item(line)));
@@ -104,7 +94,6 @@ impl BlockSplitter {
         }
     }
 
-    /// Whether a heading after the buffered lines would be a heading of its own at the top level.
     fn is_closed(&mut self) -> bool {
         let end = self.buffer.len();
         self.buffer.push_str(PROBE);
@@ -118,8 +107,8 @@ impl BlockSplitter {
         )
     }
 
-    fn take(&mut self, next: Option<&str>) -> Chunk {
-        let chunk = Chunk {
+    fn take(&mut self, next: Option<&str>) -> BlockChunk {
+        let chunk = BlockChunk {
             text: std::mem::take(&mut self.buffer),
             first_line: self.first_line,
             frontmatter: self.frontmatter,
@@ -133,15 +122,14 @@ impl BlockSplitter {
     }
 }
 
-impl Chunk {
+impl BlockChunk {
     /// The lines of the part, each ending with a line feed.
     pub fn text(&self) -> &str {
         &self.text
     }
 
     /// Adds the identifiers that the definitions of this part give to `references`.
-    pub fn collect_references(&self, references: &mut References) {
-        // Every definition has a `]:`.
+    pub fn collect_references(&self, references: &mut ReferenceLabels) {
         if self.text.contains("]:") {
             let blocks = block::parse(&self.text, Flavor::Markdown, self.frontmatter, self.first_line);
             resolve::collect(&blocks, references);
@@ -150,14 +138,13 @@ impl Chunk {
 
     /// Parses the part into nodes, numbering lines as in the whole document. `references` are the
     /// definitions of other parts.
-    pub fn parse(&self, references: &References) -> miette::Result<Vec<Node>> {
+    pub fn parse(&self, references: &ReferenceLabels) -> miette::Result<Vec<Node>> {
         let mut text = Cow::Borrowed(self.text.as_str());
         if let Some(next) = &self.next {
             text = Cow::Owned([&self.text, next.as_str(), "\n"].concat());
         }
-        let text = super::replace_nul(&text);
+        let text = replace_nul(&text);
         let mut blocks = block::parse(&text, Flavor::Markdown, self.frontmatter, self.first_line);
-        // The line after the part is a block of its own, left out before definitions are collected.
         if self.next.is_some() {
             blocks.pop();
         }
@@ -182,20 +169,21 @@ fn may_be_list_item(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::parse_with;
     use super::*;
     use proptest::prelude::*;
     use rstest::rstest;
 
-    fn chunks(content: &str) -> Vec<Chunk> {
+    fn chunks(content: &str) -> Vec<BlockChunk> {
         let mut splitter = BlockSplitter::new(ParseOptions::default());
-        let mut chunks: Vec<Chunk> = content.lines().filter_map(|line| splitter.push(line)).collect();
+        let mut chunks: Vec<BlockChunk> = content.lines().filter_map(|line| splitter.push(line)).collect();
         chunks.extend(splitter.finish());
         chunks
     }
 
     fn parse_split(content: &str) -> Vec<Node> {
         let chunks = chunks(content);
-        let mut references = References::default();
+        let mut references = ReferenceLabels::default();
         chunks
             .iter()
             .for_each(|chunk| chunk.collect_references(&mut references));
@@ -207,7 +195,7 @@ mod tests {
 
     fn parse_whole(content: &str) -> Vec<Node> {
         let content: String = content.lines().flat_map(|line| [line, "\n"]).collect();
-        super::super::parse_with(&content, true).unwrap()
+        parse_with(&content, true).unwrap()
     }
 
     #[rstest]

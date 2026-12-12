@@ -42,7 +42,6 @@ struct Interrupt {
     list: bool,
 }
 
-/// Parses `src`, numbering its lines from `first_line`.
 pub(super) fn parse(src: &str, flavor: Flavor, read_frontmatter: bool, first_line: usize) -> Vec<Block> {
     let source = Source::new(src, flavor);
     let mut lines = split_lines(&source);

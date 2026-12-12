@@ -3163,7 +3163,6 @@ impl Cli {
     /// Runs `program` on one input, with any file-scoped globals already installed. `batched` is
     /// set when other inputs write to the same destination.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn run_program(
         &self,
         engine: &mut mq_lang::DefaultEngine,
@@ -3178,7 +3177,6 @@ impl Cli {
         self.run_program_on(engine, program, separator, section, file, content, input, batched, None)
     }
 
-    /// Like [`Self::run_program`], with `content` already parsed into `input`.
     #[allow(clippy::too_many_arguments)]
     fn run_program_on(
         &self,
@@ -3373,12 +3371,9 @@ impl Cli {
             let reader_file = source.filter(|file| !Self::is_stdin_path(file));
             let file = reader_file.clone();
             let format = self.resolved_input_format(&file, false);
-            // Markdown is run block by block, as a line alone does not tell what it is part of.
             let mut blocks = (format == InputFormat::Markdown).then(|| StreamBlocks::new(self.parse_options()));
-            // MDX tags and expressions can span any number of blocks, so the whole input is needed.
             let mut document = (format == InputFormat::Mdx).then(String::new);
 
-            // Definitions can follow the references to them.
             if let Some(blocks) = &mut blocks
                 && StreamBlocks::can_reread(file.as_deref())
             {
@@ -3461,7 +3456,6 @@ impl Cli {
         Ok(())
     }
 
-    /// Calls `process` with each line of `file`, or of stdin, and its number.
     fn read_lines<F>(file: Option<&PathBuf>, mut process: F) -> miette::Result<()>
     where
         F: FnMut(usize, String) -> miette::Result<()>,

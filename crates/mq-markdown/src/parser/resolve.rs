@@ -13,14 +13,14 @@ use rustc_hash::FxHashSet;
 
 /// The identifiers that references can resolve to.
 #[derive(Clone, Debug, Default)]
-pub struct References {
+pub struct ReferenceLabels {
     /// Normalized labels of link reference definitions.
     pub(super) definitions: FxHashSet<String>,
     /// Normalized labels of footnote definitions.
     pub(super) footnotes: FxHashSet<String>,
 }
 
-pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor, outer: &References) -> Result<Vec<Node>, MdxError> {
+pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor, outer: &ReferenceLabels) -> Result<Vec<Node>, MdxError> {
     let mut references = outer.clone();
     collect(&blocks, &mut references);
 
@@ -36,7 +36,7 @@ pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor, outer: &References) ->
     Ok(nodes)
 }
 
-pub(super) fn collect(blocks: &[Block], references: &mut References) {
+pub(super) fn collect(blocks: &[Block], references: &mut ReferenceLabels) {
     for block in blocks {
         match block {
             Block::Node(Node::Definition(definition)) => {
