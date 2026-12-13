@@ -957,43 +957,52 @@ fn render_list_item(
     reindent_all_lines(&node.render_with_theme(options, theme), delta)
 }
 
-/// Writes what separates `node` from the one written before it, and trims `rendered` when it follows
-/// the marker that holds it. Returns whether `node` follows other content on its line. Not inlined,
-/// to keep the frame of the container loop small.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn separate(
-    result: &mut String,
-    rendered: &mut String,
-    pre_position: &mut Option<Position>,
-    position: Option<Position>,
-    previous: Option<&Node>,
+/// The output of [`render_values_block`] and what the next node is separated from.
+#[derive(Default)]
+struct Block<'a> {
+    result: String,
+    pre_position: Option<Position>,
+    /// The last node written, to tell paragraphs from the inline nodes of one when there are no positions.
+    previous: Option<&'a Node>,
+    /// Whether `previous` was written after other content on its line.
     previous_inline: bool,
-    node: &Node,
-    eol: &str,
-) -> bool {
-    let inline = |result: &String| !result.is_empty() && !result.ends_with('\n');
-    if let Some(pos) = position {
-        let new_line_count = pre_position
-            .as_ref()
-            .map(|p: &Position| pos.start.line.saturating_sub(last_line(p, previous)).min(2))
-            .unwrap_or_default();
-        let new_line_count = separated_from(new_line_count, previous, previous_inline, node, rendered);
-        *pre_position = Some(pos);
-        result.push_str(&eol.repeat(new_line_count as usize));
-        // An item that starts on the line of the marker that holds it follows it directly.
-        if new_line_count == 0 && matches!((previous, node), (Some(Node::List(_)), Node::List(_))) {
-            *rendered = rendered.trim_start().to_string();
-        }
-        new_line_count == 0 && inline(result)
-    } else {
-        // Text never follows text inside one paragraph, so without positions that is a new one.
-        if pre_position.is_none() && matches!((previous, node), (Some(Node::Text(_)), Node::Text(_))) {
-            result.push_str(eol);
-            result.push_str(eol);
-        }
-        *pre_position = None;
-        inline(result)
+}
+
+impl Block<'_> {
+    /// Writes what separates `node` from the one written before it, and trims `rendered` when it follows
+    /// the marker that holds it. Not inlined, to keep the frame of the container loop small.
+    #[inline(never)]
+    fn separate(&mut self, rendered: &mut String, position: Option<Position>, node: &Node, eol: &str) {
+        let Self {
+            result,
+            pre_position,
+            previous,
+            previous_inline,
+        } = self;
+        let previous = *previous;
+        let inline = |result: &String| !result.is_empty() && !result.ends_with('\n');
+        *previous_inline = if let Some(pos) = position {
+            let new_line_count = pre_position
+                .as_ref()
+                .map(|p: &Position| pos.start.line.saturating_sub(last_line(p, previous)).min(2))
+                .unwrap_or_default();
+            let new_line_count = separated_from(new_line_count, previous, *previous_inline, node, rendered);
+            *pre_position = Some(pos);
+            result.push_str(&eol.repeat(new_line_count as usize));
+            // An item that starts on the line of the marker that holds it follows it directly.
+            if new_line_count == 0 && matches!((previous, node), (Some(Node::List(_)), Node::List(_))) {
+                *rendered = rendered.trim_start().to_string();
+            }
+            new_line_count == 0 && inline(result)
+        } else {
+            // Text never follows text inside one paragraph, so without positions that is a new one.
+            if pre_position.is_none() && matches!((previous, node), (Some(Node::Text(_)), Node::Text(_))) {
+                result.push_str(eol);
+                result.push_str(eol);
+            }
+            *pre_position = None;
+            inline(result)
+        };
     }
 }
 
@@ -1009,17 +1018,12 @@ pub(crate) fn render_values_block(values: &[Node], options: &RenderOptions, them
         Some(reordered) => (reordered.nodes.as_slice(), reordered.continuation.as_slice()),
         None => (values, [].as_slice()),
     };
-    let mut result = String::new();
-    let mut pre_position: Option<Position> = None;
+    let mut block = Block::default();
     let mut index = 0;
     // The column of the content of the open items, one for each level.
     let mut list_indent_stack: Vec<usize> = Vec::new();
-    // The last node written, to tell paragraphs from the inline nodes of one when there are no positions.
-    let mut previous: Option<&Node> = None;
     // What `render_before` returned for `previous`, or `None` when it is part of a table.
     let mut previous_rendered: Option<String> = None;
-    // Whether `previous` was written after other content on its line.
-    let mut previous_inline = false;
 
     while index < values.len() {
         let first = &values[index];
@@ -1051,21 +1055,12 @@ pub(crate) fn render_values_block(values: &[Node], options: &RenderOptions, them
         };
         index = next;
 
-        previous_inline = separate(
-            &mut result,
-            &mut rendered,
-            &mut pre_position,
-            position,
-            previous,
-            previous_inline,
-            first,
-            options.line_ending.as_str(),
-        );
-        previous = Some(&values[index - 1]);
-        result.push_str(&rendered);
+        block.separate(&mut rendered, position, first, options.line_ending.as_str());
+        block.previous = Some(&values[index - 1]);
+        block.result.push_str(&rendered);
         previous_rendered = (!is_table_part(first)).then_some(rendered);
     }
-    result
+    block.result
 }
 
 fn is_table_part(node: &Node) -> bool {
