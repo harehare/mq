@@ -6361,3 +6361,38 @@ fn test_builtin_lookup_cache_stays_bounded() {
     BUILTIN_LOOKUP_CACHE.with(|cache| assert!(cache.borrow().len() <= BUILTIN_LOOKUP_CACHE_MAX));
     assert!(get_builtin_functions(&Ident::new("len")).is_some());
 }
+
+#[test]
+fn test_sleep_zero_and_errors() {
+    let ident = Ident::new("sleep");
+    let ok = eval_builtin(
+        &RuntimeValue::None,
+        &ident,
+        vec![RuntimeValue::Number(0.into())].into(),
+        &VmEnv::default(),
+    )
+    .unwrap();
+    assert_eq!(ok, RuntimeValue::None);
+
+    let neg = eval_builtin(
+        &RuntimeValue::None,
+        &ident,
+        vec![RuntimeValue::Number((-1).into())].into(),
+        &VmEnv::default(),
+    );
+    assert_eq!(
+        neg.unwrap_err(),
+        Error::Runtime("sleep: duration must be a non-negative finite number, got -1".to_string())
+    );
+
+    let bad_type = eval_builtin(
+        &RuntimeValue::None,
+        &ident,
+        vec![RuntimeValue::String(Shared::new("1".into()))].into(),
+        &VmEnv::default(),
+    );
+    assert_eq!(
+        bad_type.unwrap_err(),
+        Error::InvalidTypes("sleep".to_string(), vec![RuntimeValue::String(Shared::new("1".into()))])
+    );
+}
