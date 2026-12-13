@@ -742,19 +742,25 @@ impl RuntimeValue {
         }
     }
 
-    /// Updates the value of a markdown node, returning a new runtime value.
+    /// Writes a value derived from a markdown node's own value back to it, keeping its markup.
     ///
     /// If this is not a markdown value, returns `None`.
     #[inline(always)]
     pub fn update_markdown_value(&self, value: &str) -> RuntimeValue {
+        self.map_markdown_node(|node| node.into_with_edited_value(value))
+    }
+
+    /// Replaces a markdown node, or its selected child, with the result of `f`.
+    ///
+    /// If this is not a markdown value, returns `None`.
+    #[inline(always)]
+    pub fn map_markdown_node(&self, f: impl FnOnce(Node) -> Node) -> RuntimeValue {
         match self {
             RuntimeValue::Markdown(n, Some(sel)) => RuntimeValue::Markdown(
-                Shared::new((**n).clone().into_with_children_value(value, sel.index_value())),
+                Shared::new((**n).clone().map_child_at(sel.index_value(), f)),
                 Some(*sel),
             ),
-            RuntimeValue::Markdown(n, selector) => {
-                RuntimeValue::Markdown(Shared::new((**n).clone().into_with_value(value)), *selector)
-            }
+            RuntimeValue::Markdown(n, None) => RuntimeValue::Markdown(Shared::new(f((**n).clone())), None),
             _ => RuntimeValue::NONE,
         }
     }
@@ -785,17 +791,6 @@ impl RuntimeValue {
     pub fn strip_positions(&mut self) {
         if let RuntimeValue::Markdown(node, _) = self {
             markdown_mut(node).strip_positions();
-        }
-    }
-
-    /// Clears position only from the `Text` leaf written by a prior `update_markdown_value`
-    /// call, so the renderer won't re-escape it. Unlike `strip_positions`, leaves the rest of
-    /// the tree untouched.
-    #[inline(always)]
-    pub fn strip_updated_text_position(&mut self) {
-        if let RuntimeValue::Markdown(node, selector) = self {
-            let index = (*selector).map(Selector::index_value).unwrap_or(0);
-            markdown_mut(node).clear_text_position_at(index);
         }
     }
 

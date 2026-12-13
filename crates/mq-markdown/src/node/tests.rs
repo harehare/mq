@@ -1628,56 +1628,6 @@ fn test_strip_positions_recurses_into_children() {
     assert_eq!(strong.children()[0].position(), None);
 }
 
-#[test]
-fn test_clear_text_position_at_leaf_only() {
-    let mut node = Node::Heading(Heading {
-        depth: HeadingDepth::H1,
-        values: vec![Node::Text(Text {
-            value: "title".to_string(),
-            position: some_position(),
-        })],
-        position: some_position(),
-    });
-
-    node.clear_text_position_at(0);
-
-    assert_eq!(node.position(), some_position(), "outer node keeps its position");
-    assert_eq!(node.children()[0].position(), None, "escaped leaf loses its position");
-}
-
-#[test]
-fn test_clear_text_position_at_selected_index() {
-    let mut node = Node::List(List {
-        marker: None,
-        start: None,
-        spread: false,
-        index: 0,
-        level: 0,
-        checked: None,
-        ordered: false,
-        values: vec![
-            Node::Text(Text {
-                value: "a".to_string(),
-                position: some_position(),
-            }),
-            Node::Text(Text {
-                value: "b".to_string(),
-                position: some_position(),
-            }),
-        ],
-        position: some_position(),
-    });
-
-    node.clear_text_position_at(1);
-
-    assert_eq!(
-        node.children()[0].position(),
-        some_position(),
-        "untouched sibling keeps its position"
-    );
-    assert_eq!(node.children()[1].position(), None, "selected leaf loses its position");
-}
-
 #[rstest]
 #[case(Node::List(List{ marker: None,start: None, spread: false, index: 0, level: 0, checked: None, ordered: false, values: vec!["test".to_string().into()], position: None}), true)]
 #[case(Node::List(List{ marker: None,start: None, spread: false, index: 1, level: 2, checked: Some(true), ordered: false, values: vec!["test".to_string().into()], position: None}), true)]

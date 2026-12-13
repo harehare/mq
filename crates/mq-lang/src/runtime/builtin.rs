@@ -57,7 +57,7 @@ use self::regex::{
 };
 use super::json::parse_json_runtime_value;
 use super::runtime_value::{self, RuntimeValue};
-use mq_markdown;
+use mq_markdown::{self, Node, TextEdit};
 
 /// Maximum number of elements (or bytes) a single builtin may allocate from a numeric argument alone,
 /// such as `range`, `fill`, repeat, `random_string`, or padding the gap when `set`/`insert` write past the end.
@@ -1323,14 +1323,12 @@ fn markdown_escape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Sha
             let context = convert::MarkdownEscapeContext::try_from(context.as_str())?;
             node.markdown_node()
                 .map(|md| {
-                    convert::markdown_escape(md.value().as_str(), context).and_then(|o| match o {
-                        RuntimeValue::String(s) => {
-                            let mut updated = node.update_markdown_value(&s);
-                            updated.strip_updated_text_position();
-                            Ok(updated)
-                        }
-                        a => Err(Error::InvalidTypes(ident.to_string(), vec![a.clone()])),
-                    })
+                    let mut md = md.map_text(&mut |s| match convert::markdown_escape(s, context)? {
+                        RuntimeValue::String(s) => Ok(s.to_string()),
+                        a => Err(Error::InvalidTypes(ident.to_string(), vec![a])),
+                    })?;
+                    md.clear_text_positions();
+                    Ok(node.map_markdown_node(|_| md))
                 })
                 .unwrap_or_else(|| Ok(RuntimeValue::NONE))
         }
@@ -1683,7 +1681,7 @@ fn downcase_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resu
     match args.as_slice() {
         [node @ RuntimeValue::Markdown(_, _)] => node
             .markdown_node()
-            .map(|md| Ok(node.update_markdown_value(md.value().to_lowercase().as_str())))
+            .map(|md| Ok(map_node_text(node, md, |s| s.to_lowercase())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::String(s)] => Ok(s.to_lowercase().into()),
         _ => Ok(RuntimeValue::NONE),
@@ -1695,7 +1693,7 @@ fn ascii_downcase_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -
     match args.as_slice() {
         [node @ RuntimeValue::Markdown(_, _)] => node
             .markdown_node()
-            .map(|md| Ok(node.update_markdown_value(md.value().to_ascii_lowercase().as_str())))
+            .map(|md| Ok(map_node_text(node, md, |s| s.to_ascii_lowercase())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::String(s)] => Ok(s.to_ascii_lowercase().into()),
         _ => Ok(RuntimeValue::NONE),
@@ -1716,7 +1714,10 @@ fn gsub_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
             RuntimeValue::String(s2),
         ] => node
             .markdown_node()
-            .map(|md| Ok(node.update_markdown_value(&replace_re(md.value().as_str(), &*s1, &*s2)?.to_string())))
+            .map(|md| {
+                let re = regex::get_regex(s1)?;
+                Ok(node.map_markdown_node(|_| md.edit_text(|text| regex::replace_edits(&re, text, s2))))
+            })
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::None, _, _] => Ok(RuntimeValue::NONE),
         [a, b, c] => Err(Error::InvalidTypes(
@@ -1741,7 +1742,15 @@ fn replace_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
             RuntimeValue::String(s2),
         ] => node
             .markdown_node()
-            .map(|md| Ok(node.update_markdown_value(md.value().replace(&**s1, &*s2).as_str())))
+            .map(|md| {
+                Ok(node.map_markdown_node(|_| {
+                    md.edit_text(|text| {
+                        text.match_indices(s1.as_str())
+                            .map(|(i, m)| (i..i + m.len(), s2.to_string()))
+                            .collect()
+                    })
+                }))
+            })
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [
             RuntimeValue::Bytes(s1),
@@ -1836,7 +1845,7 @@ fn truncate_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv)
         ] => {
             let len = len.value() as usize;
             node.markdown_node()
-                .map(|md| Ok(node.update_markdown_value(&truncate_str(&md.value(), len, ellipsis))))
+                .map(|md| Ok(node.map_markdown_node(|_| md.edit_text(|text| truncate_edits(text, len, ellipsis)))))
                 .unwrap_or_else(|| Ok(RuntimeValue::NONE))
         }
         [RuntimeValue::None, RuntimeValue::Number(_), RuntimeValue::String(_)] => Ok(RuntimeValue::NONE),
@@ -1992,7 +2001,7 @@ fn upcase_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
     match args.as_mut_slice() {
         [node @ RuntimeValue::Markdown(_, _)] => node
             .markdown_node()
-            .map(|md| Ok(node.update_markdown_value(md.value().to_uppercase().as_str())))
+            .map(|md| Ok(map_node_text(node, md, |s| s.to_uppercase())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::String(s)] => Ok(s.to_uppercase().into()),
         [RuntimeValue::None] => Ok(RuntimeValue::NONE),
@@ -2006,7 +2015,7 @@ fn ascii_upcase_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Shared
     match args.as_mut_slice() {
         [node @ RuntimeValue::Markdown(_, _)] => node
             .markdown_node()
-            .map(|md| Ok(node.update_markdown_value(md.value().to_ascii_uppercase().as_str())))
+            .map(|md| Ok(map_node_text(node, md, |s| s.to_ascii_uppercase())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::String(s)] => Ok(s.to_ascii_uppercase().into()),
         [RuntimeValue::None] => Ok(RuntimeValue::NONE),
@@ -2021,7 +2030,7 @@ fn casefold_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resu
     match args.as_slice() {
         [node @ RuntimeValue::Markdown(_, _)] => node
             .markdown_node()
-            .map(|md| Ok(node.update_markdown_value(caseless::default_case_fold_str(md.value().as_str()).as_str())))
+            .map(|md| Ok(map_node_text(node, md, caseless::default_case_fold_str)))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::String(s)] => Ok(caseless::default_case_fold_str(s).into()),
         _ => Ok(RuntimeValue::NONE),
@@ -2054,10 +2063,7 @@ fn unicode_normalize_impl(
         }
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(form)] => node
             .markdown_node()
-            .map(|md| {
-                Ok(node
-                    .update_markdown_value(normalize_unicode("unicode_normalize", md.value().as_str(), form)?.as_str()))
-            })
+            .map(|md| try_map_node_text(node, md, |s| normalize_unicode("unicode_normalize", s, form)))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::NONE),
         [a, b] => Err(Error::InvalidTypes(
@@ -2076,7 +2082,7 @@ fn update_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
             node2 @ RuntimeValue::Markdown(_, _),
         ] => node2
             .markdown_node()
-            .map(|md| Ok(node1.update_markdown_value(&md.value())))
+            .map(|md| Ok(node1.map_markdown_node(|node| node.into_with_value(&md.value()))))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::Markdown(node_value, _), RuntimeValue::String(s)] => Ok(node_value.with_value(s).into()),
         [RuntimeValue::None, _] => Ok(RuntimeValue::NONE),
@@ -7318,6 +7324,36 @@ fn word_wrap_line(line: &str, width: usize) -> String {
 
     lines.push(current);
     lines.join("\n")
+}
+
+/// Applies `f` to the text of `md`, the node `node` refers to.
+fn map_node_text<S: Into<String>>(node: &RuntimeValue, md: Node, f: impl Fn(&str) -> S) -> RuntimeValue {
+    node.map_markdown_node(|original| {
+        md.map_text(&mut |s| Ok::<_, std::convert::Infallible>(f(s).into()))
+            .unwrap_or(original)
+    })
+}
+
+/// Fallible [`map_node_text`].
+fn try_map_node_text(
+    node: &RuntimeValue,
+    md: Node,
+    mut f: impl FnMut(&str) -> Result<String, Error>,
+) -> Result<RuntimeValue, Error> {
+    let md = md.map_text(&mut f)?;
+    Ok(node.map_markdown_node(|_| md))
+}
+
+/// [`truncate_str`] as an edit, so the markup before the cut is kept.
+fn truncate_edits(text: &str, max_width: usize, ellipsis: &str) -> Vec<TextEdit> {
+    let truncated = truncate_str(text, max_width, ellipsis);
+    if truncated == text {
+        return Vec::new();
+    }
+    match truncated.strip_suffix(ellipsis).filter(|kept| text.starts_with(kept)) {
+        Some(kept) => vec![(kept.len()..text.len(), ellipsis.to_string())],
+        None => vec![(0..text.len(), truncated)],
+    }
 }
 
 /// Truncates `text` to `max_width` display columns, appending `ellipsis` (CJK counts as 2 columns).

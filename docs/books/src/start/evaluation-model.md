@@ -154,6 +154,13 @@ para one
 
 `select(.h) | upcase()` and `if (is_h()): upcase()` give the same result with `-U`.
 
+String functions applied to a node with several parts keep its markup, so `.h | upcase()` turns `# Hello *world*` into `# HELLO *WORLD*`.
+
+- Case conversion, `unicode_normalize` and `markdown_escape` change each text part. Code and URLs stay as they are.
+- `replace`, `gsub`, `truncate`, `trim`, `ltrimstr`, `slice` and `+` match or cut the text a reader sees, including across parts.
+- If a result cannot be written back without flattening the markup (`word_wrap`, for example), the node is left unchanged.
+- `update("...")` replaces the whole content of the node.
+
 ## Running once over all nodes
 
 Two things run the query once over the whole input instead of once per node:
