@@ -1323,11 +1323,10 @@ fn markdown_escape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Sha
             let context = convert::MarkdownEscapeContext::try_from(context.as_str())?;
             node.markdown_node()
                 .map(|md| {
-                    let mut md = md.map_text(&mut |s| match convert::markdown_escape(s, context)? {
+                    let md = md.map_escaped_text(&mut |s| match convert::markdown_escape(s, context)? {
                         RuntimeValue::String(s) => Ok(s.to_string()),
                         a => Err(Error::InvalidTypes(ident.to_string(), vec![a])),
                     })?;
-                    md.mark_text_escaped();
                     Ok(node.map_markdown_node(|_| md))
                 })
                 .unwrap_or_else(|| Ok(RuntimeValue::NONE))

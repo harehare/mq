@@ -30,29 +30,41 @@ impl Node {
             return Ok(self.into_with_value(&value));
         }
 
-        self.map_text_nodes(f)?;
+        self.map_text_nodes(false, f)?;
         Ok(self)
     }
 
-    fn map_text_nodes<E>(&mut self, f: &mut impl FnMut(&str) -> Result<String, E>) -> Result<(), E> {
+    /// [`Self::map_text`] for an `f` that escapes, so the text is not escaped again when written.
+    pub fn map_escaped_text<E>(mut self, f: &mut impl FnMut(&str) -> Result<String, E>) -> Result<Node, E> {
+        if self.is_compound() {
+            self.map_text_nodes(true, f)?;
+            return Ok(self);
+        }
+
+        let mut node = self.map_text(f)?;
+        node.mark_text_escaped();
+        Ok(node)
+    }
+
+    fn map_text_nodes<E>(&mut self, escaped: bool, f: &mut impl FnMut(&str) -> Result<String, E>) -> Result<(), E> {
         if let Self::Text(text) = self {
             text.value = f(&text.value)?;
+            text.escaped |= escaped;
         } else if !self.is_autolink()
             && let Some(children) = self.children_mut()
         {
             for child in children {
-                child.map_text_nodes(f)?;
+                child.map_text_nodes(escaped, f)?;
             }
         }
         Ok(())
     }
 
-    /// Marks each text node [`Self::map_text`] writes as escaped, so it is not escaped again.
-    pub fn mark_text_escaped(&mut self) {
+    /// Marks the text of a node that is not compound as escaped.
+    fn mark_text_escaped(&mut self) {
         if let Self::Text(text) = self {
             text.escaped = true;
         } else if self.joined_children().is_some()
-            && !self.is_autolink()
             && let Some(children) = self.children_mut()
         {
             for child in children {
@@ -437,6 +449,16 @@ mod tests {
     fn map_text(#[case] input: &str, #[case] expected: &str) {
         let upper = |s: &str| Ok::<_, std::convert::Infallible>(s.to_uppercase());
         let actual = parse(input).map_text(&mut { upper }).unwrap();
+        assert_eq!(actual.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::one_part("# a_b", r"# a\_b")]
+    #[case::parts("# a_b *c_d*", r"# a\_b *c\_d*")]
+    #[case::link_label("# a [b_c](u_v)", r"# a [b\_c](u_v)")]
+    fn map_escaped_text(#[case] input: &str, #[case] expected: &str) {
+        let escape = |s: &str| Ok::<_, std::convert::Infallible>(s.replace('_', r"\_"));
+        let actual = parse(input).map_escaped_text(&mut { escape }).unwrap();
         assert_eq!(actual.to_string(), expected);
     }
 

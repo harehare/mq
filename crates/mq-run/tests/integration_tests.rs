@@ -355,6 +355,11 @@ fn test_compact_rejected_without_json_format() {
     "# a_b *c_d*",
     Some("# a\\_b *c\\_d*\n")
 )]
+#[case::update_parts_markdown_escape_link_label(
+    vec!["--unbuffered", "--update", r#".h | markdown_escape("text")"#],
+    "# Read [user_name](guide.md)",
+    Some("# Read [user\\_name](guide.md)\n")
+)]
 #[case::update_parts_append_after_code(
     vec!["--unbuffered", "--update", r#".h | gsub("$", "!")"#],
     "# Hello `w`",

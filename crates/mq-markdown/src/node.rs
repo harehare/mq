@@ -1638,6 +1638,7 @@ impl Node {
             | Node::Emphasis(Emphasis { values, .. })
             | Node::List(List { values, .. })
             | Node::TableCell(TableCell { values, .. })
+            | Node::TableRow(TableRow { values, .. })
             | Node::Strong(Strong { values, .. })
             | Node::Heading(Heading { values, .. }) => Some(values),
             Node::LinkRef(n) => Some(&mut n.values),
