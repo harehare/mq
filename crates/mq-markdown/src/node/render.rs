@@ -194,10 +194,12 @@ impl Node {
                     // A trailing `#` run reads back as an ATX closing sequence and gets
                     // stripped as syntax rather than kept as heading text.
                     let text = text.replace('\n', " ");
-                    // Positioned text already escaped its hash; literal text keeps its own backslashes.
-                    let last_is_positioned_text =
-                        matches!(values.last(), Some(Self::Text(Text { position: Some(_), .. })));
-                    let text = escape_trailing_hashes(text, last_is_positioned_text);
+                    // Positioned or escaped text already escaped its hash; literal text keeps its own backslashes.
+                    let last_is_escaped_text = matches!(
+                        values.last(),
+                        Some(Self::Text(Text { position: Some(_), .. } | Text { escaped: true, .. }))
+                    );
+                    let text = escape_trailing_hashes(text, last_is_escaped_text);
                     format!("{}{} {}{}", hs, "#".repeat(usize::from(depth.get())), text, he)
                 }
             }
@@ -322,8 +324,12 @@ impl Node {
                 }
             }
             Self::Math(Math { value, .. }) => render_math(value, options, theme),
-            Self::Text(Text { value, position }) => {
-                if position.is_some() {
+            Self::Text(Text {
+                value,
+                position,
+                escaped,
+            }) => {
+                if position.is_some() && !escaped {
                     escape_text_with(value.clone(), options.mdx)
                 } else {
                     value.clone()
@@ -806,7 +812,15 @@ pub(crate) fn render_before(
     if after_reference && matches!(value, Node::Text(_)) && rendered.starts_with(':') {
         rendered.insert(0, '\\');
     }
-    if starts_link && matches!(value, Node::Text(Text { position: Some(_), .. })) && rendered.ends_with('!') {
+    let is_source_text = matches!(
+        value,
+        Node::Text(Text {
+            position: Some(_),
+            escaped: false,
+            ..
+        })
+    );
+    if starts_link && is_source_text && rendered.ends_with('!') {
         rendered.insert(rendered.len() - 1, '\\');
     }
     rendered
@@ -1190,11 +1204,11 @@ pub(crate) fn list_own_prefix_width(ordered: bool, index: usize, start: Option<u
     marker_len + 1
 }
 
-fn escape_trailing_hashes(text: String, last_is_positioned_text: bool) -> String {
+fn escape_trailing_hashes(text: String, last_is_escaped_text: bool) -> String {
     let body = text.trim_end_matches('#');
     let has_trailing_hash = body.len() < text.len();
 
-    if !has_trailing_hash || (last_is_positioned_text && ends_with_escape(body)) {
+    if !has_trailing_hash || (last_is_escaped_text && ends_with_escape(body)) {
         return text;
     }
     format!("{body}\\{}", &text[body.len()..])

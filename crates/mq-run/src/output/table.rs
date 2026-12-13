@@ -384,6 +384,7 @@ mod tests {
         let node = mq_markdown::Node::Text(mq_markdown::Text {
             value: "hello markdown".to_string(),
             position: None,
+            escaped: false,
         });
         let values = vec![RuntimeValue::Markdown(Shared::new(node), None)];
         let table = runtime_values_to_table(&values, None);
@@ -417,6 +418,7 @@ mod tests {
             values: vec![mq_markdown::Node::Text(mq_markdown::Text {
                 value: "Title".to_string(),
                 position: None,
+                escaped: false,
             })],
             position: None,
         });
@@ -435,6 +437,7 @@ mod tests {
         let node = mq_markdown::Node::Text(mq_markdown::Text {
             value: "with_position".to_string(),
             position: Some(pos),
+            escaped: false,
         });
         let values = vec![RuntimeValue::Markdown(Shared::new(node), None)];
         let table = runtime_values_to_table(&values, None);
@@ -451,6 +454,7 @@ mod tests {
         let node = mq_markdown::Node::Text(mq_markdown::Text {
             value: "themed".to_string(),
             position: Some(pos),
+            escaped: false,
         });
         let values = vec![RuntimeValue::Markdown(Shared::new(node), None)];
         let theme = plain();
@@ -464,6 +468,7 @@ mod tests {
         let text_node = mq_markdown::Node::Text(mq_markdown::Text {
             value: "visible".to_string(),
             position: None,
+            escaped: false,
         });
         let values = vec![
             RuntimeValue::Markdown(Shared::new(empty_node), None),
@@ -505,6 +510,7 @@ mod tests {
         let node = mq_markdown::Node::Text(mq_markdown::Text {
             value: "node_value".to_string(),
             position: None,
+            escaped: false,
         });
         let mut map = DictMap::default();
         map.insert(

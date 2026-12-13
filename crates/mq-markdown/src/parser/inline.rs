@@ -201,6 +201,7 @@ pub(super) fn to_nodes(items: Vec<Item>, context: &Context<'_>) -> Vec<Node> {
             nodes.push(Node::Text(Text {
                 value,
                 position: Some(context.position(start, end)),
+                escaped: false,
             }));
         }
     };
@@ -275,6 +276,7 @@ pub(super) fn to_nodes(items: Vec<Item>, context: &Context<'_>) -> Vec<Node> {
                     values: vec![Node::Text(Text {
                         value: text.to_string(),
                         position: position.clone(),
+                        escaped: false,
                     })],
                     position,
                 }));
@@ -768,6 +770,7 @@ impl Scanner<'_> {
                 values: vec![Node::Text(Text {
                     value: autolink.text.of(src).to_string(),
                     position: position(autolink.text.start, autolink.text.end),
+                    escaped: false,
                 })],
                 position: position(pos, autolink.end),
             });

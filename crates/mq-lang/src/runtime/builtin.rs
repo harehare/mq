@@ -1327,7 +1327,7 @@ fn markdown_escape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Sha
                         RuntimeValue::String(s) => Ok(s.to_string()),
                         a => Err(Error::InvalidTypes(ident.to_string(), vec![a])),
                     })?;
-                    md.clear_text_positions();
+                    md.mark_text_escaped();
                     Ok(node.map_markdown_node(|_| md))
                 })
                 .unwrap_or_else(|| Ok(RuntimeValue::NONE))
@@ -2084,7 +2084,9 @@ fn update_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
             .markdown_node()
             .map(|md| Ok(node1.map_markdown_node(|node| node.into_with_value(&md.value()))))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
-        [RuntimeValue::Markdown(node_value, _), RuntimeValue::String(s)] => Ok(node_value.with_value(s).into()),
+        [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => {
+            Ok(node.map_markdown_node(|node| node.into_with_value(s)))
+        }
         [RuntimeValue::None, _] => Ok(RuntimeValue::NONE),
         [_, a] => Ok(std::mem::take(a)),
         _ => Err(invalid_arity(ident, 2, args.len())),
@@ -3771,6 +3773,7 @@ fn to_md_text_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Re
         [a] if !a.is_none() => Ok(mq_markdown::Node::Text(mq_markdown::Text {
             value: a.to_string(),
             position: None,
+            escaped: false,
         })
         .into()),
         _ => Ok(RuntimeValue::NONE),
@@ -3909,6 +3912,7 @@ fn node_from_runtime_value(value: &RuntimeValue) -> mq_markdown::Node {
         _ => mq_markdown::Node::Text(mq_markdown::Text {
             value: value.to_string(),
             position: None,
+            escaped: false,
         }),
     }
 }

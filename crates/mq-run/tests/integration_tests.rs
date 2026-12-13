@@ -445,6 +445,26 @@ fn test_compact_rejected_without_json_format() {
     "# Hello *world*",
     Some("# New\n")
 )]
+#[case::update_parts_replace_identity(
+    vec!["--unbuffered", "--update", r#".h | replace("Read docs", "Read docs")"#],
+    "# Read [docs](guide.md)",
+    Some("# Read [docs](guide.md)\n")
+)]
+#[case::update_parts_gsub_identity(
+    vec!["--unbuffered", "--update", r#".h | gsub("Read docs", "$0")"#],
+    "# Read [docs](guide.md)",
+    Some("# Read [docs](guide.md)\n")
+)]
+#[case::update_parts_assign_child(
+    vec!["--unbuffered", "--update", r#".h | get(1) | update("X")"#],
+    "# a *b* c",
+    Some("# a *X* c\n")
+)]
+#[case::update_parts_escape_blockquote(
+    vec!["--unbuffered", "--update", r#".blockquote | markdown_escape("text")"#],
+    "> a *b*\n>\n> c_d",
+    Some("> a *b*\n> \n> c\\_d\n")
+)]
 #[case::null_input(
     vec!["--unbuffered", "-I", "null", "1 | add(2)"],
     "",

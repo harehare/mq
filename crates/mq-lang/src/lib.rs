@@ -346,7 +346,8 @@ mod tests {
             vec![RuntimeValue::Markdown(
                 Shared::new(mq_markdown::Node::Text(mq_markdown::Text {
                     value: "Hello,world!".to_string(),
-                    position: None
+                    position: None,
+                    escaped: false
                 },)),
                 None
             )]

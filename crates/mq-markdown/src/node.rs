@@ -943,6 +943,9 @@ pub struct Definition {
 pub struct Text {
     /// The text.
     pub value: String,
+    /// Whether `value` is already escaped, so it is written as it is.
+    #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "std::ops::Not::not"))]
+    pub escaped: bool,
     /// Where the node is in the source, if known.
     #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
     pub position: Option<Position>,
@@ -1396,7 +1399,11 @@ pub struct Point {
 
 impl From<String> for Node {
     fn from(value: String) -> Self {
-        Self::Text(Text { value, position: None })
+        Self::Text(Text {
+            value,
+            position: None,
+            escaped: false,
+        })
     }
 }
 
@@ -1405,6 +1412,7 @@ impl From<&str> for Node {
         Self::Text(Text {
             value: value.to_string(),
             position: None,
+            escaped: false,
         })
     }
 }

@@ -216,9 +216,11 @@ fn unwrap_links(values: Vec<Node>) -> Vec<Node> {
                     Node::Text(Text {
                         value,
                         position: text_position,
+                        ..
                     }) if text_position == link.position => Node::Text(Text {
                         value: unescape(&value),
                         position: text_position,
+                        escaped: false,
                     }),
                     other => other,
                 })
@@ -227,6 +229,7 @@ fn unwrap_links(values: Vec<Node>) -> Vec<Node> {
             Node::WikiLink(link) => vec![Node::Text(Text {
                 value: Node::WikiLink(link).to_string_with(&RenderOptions::default()),
                 position: None,
+                escaped: false,
             })],
             other => vec![other],
         })

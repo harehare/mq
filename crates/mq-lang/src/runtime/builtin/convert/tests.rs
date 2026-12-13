@@ -853,6 +853,7 @@ fn test_convert_with_markdown_input() {
     let markdown_node = mq_markdown::Node::Text(mq_markdown::Text {
         value: "test".to_string(),
         position: None,
+        escaped: false,
     });
     let input = RuntimeValue::new_markdown(markdown_node);
     let convert = Convert::Markdown(ConvertKind::Heading(mq_markdown::HeadingDepth::H2));

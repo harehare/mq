@@ -47,21 +47,16 @@ impl Node {
         Ok(())
     }
 
-    /// Clears the position of each text node [`Self::map_text`] writes, so escapes already
-    /// in it are not escaped again.
-    pub fn clear_text_positions(&mut self) {
-        let compound = self.is_compound();
-        self.clear_positions_of_text(compound);
-    }
-
-    fn clear_positions_of_text(&mut self, compound: bool) {
+    /// Marks each text node [`Self::map_text`] writes as escaped, so it is not escaped again.
+    pub fn mark_text_escaped(&mut self) {
         if let Self::Text(text) = self {
-            text.position = None;
-        } else if (compound || self.joined_children().is_some())
+            text.escaped = true;
+        } else if self.joined_children().is_some()
+            && !self.is_autolink()
             && let Some(children) = self.children_mut()
         {
             for child in children {
-                child.clear_positions_of_text(compound);
+                child.mark_text_escaped();
             }
         }
     }
@@ -70,18 +65,21 @@ impl Node {
     /// must not overlap. For a compound node, the text is what a reader sees (link labels,
     /// not URLs), and an edit that would cut into a URL, HTML and the like is skipped.
     pub fn edit_text(self, find: impl FnOnce(&str) -> Vec<TextEdit>) -> Node {
+        // An edit that changes nothing must not move text out of its markup.
+        let changes = |text: &str, (range, replacement): &TextEdit| &text[range.clone()] != replacement.as_str();
+
         if !self.is_compound() {
-            let mut value = self.value();
-            let edits = find(&value);
-            for (range, replacement) in edits.into_iter().rev() {
-                value.replace_range(range, &replacement);
-            }
+            let value = self.value();
+            let mut edits = find(&value);
+            edits.retain(|edit| changes(&value, edit));
+            let value = splice(&value, edits.iter().map(|(range, new)| (range.clone(), new.as_str())));
             return self.into_with_value(&value);
         }
 
         let (text, leaves) = self.text_leaves(true);
         let edits = find(&text)
             .into_iter()
+            .filter(|edit| changes(&text, edit))
             .filter(|edit| self.surrounds(&text, edit) || target_leaf(&leaves, edit).is_some())
             .collect();
         self.apply(&text, &leaves, edits, true)
@@ -138,7 +136,11 @@ impl Node {
             Some(Self::Text(text)) if before => text.value.insert_str(0, &value),
             Some(Self::Text(text)) => text.value.push_str(&value),
             _ => {
-                let text = Self::Text(Text { value, position: None });
+                let text = Self::Text(Text {
+                    value,
+                    position: None,
+                    escaped: false,
+                });
                 let index = if before { 0 } else { children.len() };
                 children.insert(index, text);
             }
@@ -159,6 +161,7 @@ impl Node {
         *values = vec![Node::Text(Text {
             value: value.to_string(),
             position,
+            escaped: false,
         })];
     }
 
@@ -233,29 +236,29 @@ impl Node {
         let mut index = 0;
         self.edit_leaves(labels, &mut index, &mut |index, node| {
             let leaf = &leaves[index];
-            let mut value = node.value();
-            let mut changed = false;
-
             let first = edits.partition_point(|(range, _)| range.end < leaf.range.start);
             let last = edits.partition_point(|(range, _)| range.start <= leaf.range.end);
-            for ((range, replacement), target) in edits[first..last].iter().zip(&targets[first..last]).rev() {
-                let is_target = *target == Some(index);
-                if !is_target && !overlaps(&leaf.range, range) {
-                    continue;
-                }
-                let start = range.start.clamp(leaf.range.start, leaf.range.end) - leaf.range.start;
-                let end = range.end.clamp(leaf.range.start, leaf.range.end) - leaf.range.start;
-                if leaf.editable {
-                    value.replace_range(start..end, if is_target { replacement } else { "" });
-                } else {
-                    value.clear();
-                }
-                changed = true;
-            }
+            let mut local = edits[first..last]
+                .iter()
+                .zip(&targets[first..last])
+                .filter_map(|((range, replacement), target)| {
+                    let is_target = *target == Some(index);
+                    (is_target || overlaps(&leaf.range, range)).then(|| {
+                        let start = range.start.clamp(leaf.range.start, leaf.range.end) - leaf.range.start;
+                        let end = range.end.clamp(leaf.range.start, leaf.range.end) - leaf.range.start;
+                        (start..end, if is_target { replacement.as_str() } else { "" })
+                    })
+                })
+                .peekable();
 
-            if !changed {
+            if local.peek().is_none() {
                 return true;
             }
+            let value = if leaf.editable {
+                splice(&node.value(), local)
+            } else {
+                String::new()
+            };
             if value.is_empty() {
                 return false;
             }
@@ -286,6 +289,19 @@ impl Node {
         children.retain_mut(|child| child.edit_leaves(labels, index, f) || matches!(child, Self::TableCell(_)));
         was_empty || !children.is_empty()
     }
+}
+
+/// Replaces each range of `value`, which must be sorted and must not overlap, in one pass.
+fn splice<'a>(value: &str, edits: impl Iterator<Item = (Range<usize>, &'a str)>) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut copied = 0;
+    for (range, replacement) in edits {
+        result.push_str(&value[copied..range.start]);
+        result.push_str(replacement);
+        copied = range.end;
+    }
+    result.push_str(&value[copied..]);
+    result
 }
 
 /// The leaves `range` covers a part of. `leaves` are in text order.
