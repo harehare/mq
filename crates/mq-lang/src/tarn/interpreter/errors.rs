@@ -407,6 +407,10 @@ mod tests {
         builtin::Error::Runtime("something went wrong".to_string()),
         "Runtime error: something went wrong"
     )]
+    #[case::runtime_with_help(
+        builtin::Error::RuntimeWithHelp("invalid input".to_string(), "check the format"),
+        "Runtime error: invalid input"
+    )]
     #[case::zero_division(builtin::Error::ZeroDivision, "Division by zero")]
     #[case::invalid_convert(
         builtin::Error::InvalidConvert("bogus".to_string()),
@@ -430,6 +434,7 @@ mod tests {
             | builtin::Error::InvalidNumberOfArguments(_, _, _)
             | builtin::Error::InvalidRegularExpression(_)
             | builtin::Error::Runtime(_)
+            | builtin::Error::RuntimeWithHelp(_, _)
             | builtin::Error::ZeroDivision
             | builtin::Error::InvalidConvert(_)
             | builtin::Error::Halt(_) => {}

@@ -62,6 +62,9 @@ pub enum RuntimeError {
     ModuleLoadError(#[from] ModuleError),
     #[error("Runtime error: {1}")]
     Runtime(ErrorToken, String),
+    /// A runtime failure with a hint supplied by the builtin that detected it.
+    #[error("Runtime error: {1}")]
+    RuntimeWithHelp(ErrorToken, String, &'static str),
     #[error("Division by zero")]
     ZeroDivision(ErrorToken),
     #[error("Environment variable `{1}` not found")]
@@ -99,7 +102,7 @@ impl RuntimeError {
             RuntimeError::InvalidNumberOfArguments { token, .. } => Some(token),
             RuntimeError::InvalidRegularExpression(token, _) => Some(token),
             RuntimeError::ModuleLoadError(err) => err.token(),
-            RuntimeError::Runtime(token, _) => Some(token),
+            RuntimeError::Runtime(token, _) | RuntimeError::RuntimeWithHelp(token, ..) => Some(token),
             RuntimeError::ZeroDivision(token) => Some(token),
             RuntimeError::EnvNotFound(token, _) => Some(token),
             RuntimeError::EnvNotAllowed(token, _) => Some(token),
@@ -138,6 +141,7 @@ mod tests {
     #[case(RuntimeError::InvalidNumberOfArguments { token: eof_token(), name: "f".to_string(), expected: 1, actual: 0 }, true)]
     #[case(RuntimeError::InvalidRegularExpression(eof_token(), "pat".to_string()), true)]
     #[case(RuntimeError::Runtime(eof_token(), "err".to_string()), true)]
+    #[case(RuntimeError::RuntimeWithHelp(eof_token(), "err".to_string(), "hint"), true)]
     #[case(RuntimeError::ZeroDivision(eof_token()), true)]
     #[case(RuntimeError::EnvNotFound(eof_token(), "VAR".into()), true)]
     #[case(RuntimeError::EnvNotAllowed(eof_token(), "VAR".into()), true)]

@@ -4851,12 +4851,14 @@ fn _jaro_winkler_distance_impl(
     }
 }
 
+const INPUT_FORMAT_HELP: &str =
+    "Check the input syntax. If mq is reading the wrong format, specify the input format with `-I`.";
+
 #[mq_macros::mq_fn(name = "_json_parse", params = Fixed(1))]
 fn _json_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
-        [RuntimeValue::String(s)] => {
-            parse_json_runtime_value(s).map_err(|e| Error::Runtime(format!("Failed to parse JSON: {e}")))
-        }
+        [RuntimeValue::String(s)] => parse_json_runtime_value(s)
+            .map_err(|e| Error::RuntimeWithHelp(format!("Failed to parse JSON: {e}"), INPUT_FORMAT_HELP)),
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
         _ => Err(invalid_arity(ident, 1, args.len())),
     }
@@ -4868,7 +4870,7 @@ fn _yaml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
         [RuntimeValue::String(s)] => {
             let mut docs = check_yaml_aliases(s)
                 .and_then(|()| yaml_rust2::YamlLoader::load_from_str(s))
-                .map_err(|e| Error::Runtime(format!("Failed to parse YAML: {}", e)))?
+                .map_err(|e| Error::RuntimeWithHelp(format!("Failed to parse YAML: {e}"), INPUT_FORMAT_HELP))?
                 .into_iter();
 
             match (docs.next(), docs.next()) {
@@ -5124,7 +5126,7 @@ fn _cbor_stringify_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Sha
 #[mq_macros::mq_fn(name = "_xml_parse", params = Fixed(1))]
 fn _xml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
-        [RuntimeValue::String(xml_str)] => xml::parse_xml(xml_str),
+        [RuntimeValue::String(xml_str)] => xml::parse_xml(xml_str).map_err(|e| e.with_help(INPUT_FORMAT_HELP)),
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
         _ => Err(invalid_arity(ident, 1, args.len())),
     }
@@ -6819,6 +6821,9 @@ pub enum Error {
     InvalidRegularExpression(String),
     #[error("")]
     Runtime(String),
+    /// A runtime message with a separate diagnostic hint, not part of the value caught by `try`.
+    #[error("")]
+    RuntimeWithHelp(String, &'static str),
     #[error("")]
     ZeroDivision,
     #[error("")]
@@ -6833,6 +6838,13 @@ pub enum Error {
 }
 
 impl Error {
+    fn with_help(self, help: &'static str) -> Self {
+        match self {
+            Self::Runtime(message) => Self::RuntimeWithHelp(message, help),
+            other => other,
+        }
+    }
+
     #[cold]
     pub fn to_runtime_error(&self, token_id: TokenId, token_arena: Shared<SharedCell<Arena<Token>>>) -> RuntimeError {
         match self {
@@ -6870,6 +6882,9 @@ impl Error {
                 RuntimeError::InvalidRegularExpression(get_token(&token_arena, token_id), regex.clone())
             }
             Error::Runtime(msg) => RuntimeError::Runtime(get_token(&token_arena, token_id), msg.clone()),
+            Error::RuntimeWithHelp(msg, help) => {
+                RuntimeError::RuntimeWithHelp(get_token(&token_arena, token_id), msg.clone(), help)
+            }
             Error::ZeroDivision => RuntimeError::ZeroDivision(get_token(&token_arena, token_id)),
             Error::InvalidConvert(format) => {
                 RuntimeError::InvalidConvert(get_token(&token_arena, token_id), format.clone())
