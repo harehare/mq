@@ -73,7 +73,9 @@ fn main() -> miette::Result<()> {
         let mut content = String::new();
         std::io::stdin().read_to_string(&mut content).into_diagnostic()?;
 
-        let formatted = formatter.format(&content).map_err(|e| miette!("<stdin>: {e}"))?;
+        let formatted = formatter
+            .format(&content)
+            .map_err(|e| miette!("{}", format_syntax_errors("<stdin>", &e)))?;
 
         if cli.check {
             return if formatted != content {
@@ -102,7 +104,7 @@ fn main() -> miette::Result<()> {
         let content = fs::read_to_string(file).into_diagnostic()?;
         let formatted = formatter
             .format(&content)
-            .map_err(|e| miette!("{}: {e}", file.display()))?;
+            .map_err(|e| miette!("{}", format_syntax_errors(&file.display().to_string(), &e)))?;
 
         if cli.check && formatted != content {
             return Err(miette!("The input is not formatted: {}", file.display()));
@@ -112,4 +114,35 @@ fn main() -> miette::Result<()> {
     }
 
     Ok(())
+}
+
+fn format_syntax_errors(path: &str, errors: &mq_syntax::CstErrorReporter) -> String {
+    errors
+        .to_vec()
+        .into_iter()
+        .map(|err| match err.range() {
+            Some(range) => format!("{path}:{}:{}: {err}", range.start.line, range.start.column),
+            None => format!("{path}: {err}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_syntax_errors_includes_locations_and_newlines() {
+        let mut formatter = mq_formatter::Formatter::default();
+        let err = formatter.format("def foo(:\nend\n").unwrap_err();
+        let formatted = format_syntax_errors("example.mq", &err);
+        let lines: Vec<&str> = formatted.lines().collect();
+
+        assert!(!lines.is_empty());
+        assert!(lines[0].starts_with("example.mq:1:"));
+        for line in &lines {
+            assert!(line.starts_with("example.mq:"));
+        }
+    }
 }
