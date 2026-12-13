@@ -3416,7 +3416,6 @@ fn to_code_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resul
             position: None,
             meta: None,
             fence: true,
-            verbatim: false,
         })
         .into()),
         [a, RuntimeValue::None] if !a.is_none() => Ok(mq_markdown::Node::from(mq_markdown::Code {
@@ -3425,7 +3424,6 @@ fn to_code_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resul
             position: None,
             meta: None,
             fence: true,
-            verbatim: false,
         })
         .into()),
         _ => Ok(RuntimeValue::NONE),

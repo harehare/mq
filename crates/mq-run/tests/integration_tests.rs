@@ -2133,49 +2133,37 @@ fn test_in_place_keeps_line_ending(
     Ok(())
 }
 
-#[test]
-fn test_in_place_section_keeps_crlf_in_multiline_code() -> Result<(), Box<dyn std::error::Error>> {
-    let (_, file) = create_file(
-        "test_in_place_section_crlf_code.md",
-        "# a\r\n\r\n## Install\r\n\r\n```sh\r\nold\r\n```\r\n\r\n## Usage\r\n",
-    );
+#[rstest]
+#[case::update(
+    &["--section", "Install", ".code | update(\"first\\nsecond\")"],
+    "# a\r\n\r\n## Install\r\n\r\n```sh\r\nold\r\n```\r\n\r\n## Usage\r\n",
+    "# a\r\n\r\n## Install\r\n\r\n```sh\r\nfirst\r\nsecond\r\n```\r\n\r\n## Usage\r\n"
+)]
+#[case::set_attr_same_line_count(
+    &[".code | set_attr(\"value\", \"new1\\nnew2\")"],
+    "```sh\r\nold1\r\nold2\r\n```\r\n",
+    "```sh\r\nnew1\r\nnew2\r\n```\r\n"
+)]
+#[case::untouched_mixed_endings(
+    &[".h | upcase()"],
+    "# title\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n",
+    "# TITLE\r\n\r\n```sh\r\nfirst\r\nsecond\r\n```\r\n"
+)]
+fn test_in_place_writes_crlf_in_code(
+    #[case] args: &[&str],
+    #[case] input: &str,
+    #[case] expected: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_, file) = create_file(&format!("test_in_place_crlf_code_{}.md", input.len()), input);
     let file_clone = file.clone();
     defer! {
         std::fs::remove_file(&file_clone).ok();
     }
 
     let mut cmd = cargo::cargo_bin_cmd!("mq");
-    cmd.args(["-U", "-i", "--section", "Install", ".code | update(\"first\\nsecond\")"])
-        .arg(&file)
-        .assert()
-        .success();
+    cmd.args(["-U", "-i"]).args(args).arg(&file).assert().success();
 
-    assert_eq!(
-        std::fs::read(&file)?,
-        b"# a\r\n\r\n## Install\r\n\r\n```sh\r\nfirst\r\nsecond\r\n```\r\n\r\n## Usage\r\n"
-    );
-
-    Ok(())
-}
-
-#[test]
-fn test_in_place_heading_keeps_mixed_endings_in_code() -> Result<(), Box<dyn std::error::Error>> {
-    let (_, file) = create_file(
-        "test_in_place_heading_mixed_code.md",
-        "# title\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n",
-    );
-    let file_clone = file.clone();
-    defer! {
-        std::fs::remove_file(&file_clone).ok();
-    }
-
-    let mut cmd = cargo::cargo_bin_cmd!("mq");
-    cmd.args(["-U", "-i", ".h | upcase()"]).arg(&file).assert().success();
-
-    assert_eq!(
-        std::fs::read(&file)?,
-        b"# TITLE\r\n\r\n```sh\r\nfirst\nsecond\r\n```\r\n"
-    );
+    assert_eq!(std::fs::read(&file)?, expected.as_bytes());
 
     Ok(())
 }

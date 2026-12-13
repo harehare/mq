@@ -189,7 +189,8 @@ pub struct RenderOptions {
     /// Pad table cells to a common column width. When `false`, cells are written as is
     /// and the delimiter row uses the shortest valid markers.
     pub table_padding: bool,
-    /// Line ending the renderer writes between and inside blocks. Text taken from the source keeps its own.
+    /// Line ending the renderer writes between and inside blocks. Code block bodies are converted to it; other text taken from
+    /// the source keeps its own.
     pub line_ending: LineEnding,
 }
 
@@ -590,9 +591,6 @@ pub struct Code {
     pub meta: Option<String>,
     /// Whether the block is fenced rather than indented.
     pub fence: bool,
-    /// Whether `value` is still the text read from the source, line separators included.
-    #[cfg_attr(feature = "json", serde(skip))]
-    pub verbatim: bool,
 }
 
 /// An inline image.
@@ -2254,7 +2252,6 @@ impl Node {
             }
             Self::Code(mut code) => {
                 code.value = value.to_string();
-                code.verbatim = false;
                 Self::Code(code)
             }
             Self::Image(mut image) => {

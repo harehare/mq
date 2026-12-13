@@ -939,7 +939,7 @@ fn test_implicit_first_arg() {
 
 #[rstest]
 #[case::code(
-        Node::from(mq_markdown::Code { value: "test".into(), lang: Some("rust".into()), fence: true, meta: None, position: None, verbatim: false }),
+        Node::from(mq_markdown::Code { value: "test".into(), lang: Some("rust".into()), fence: true, meta: None, position: None }),
         Selector::Code,
         true
     )]
@@ -3248,19 +3248,19 @@ fn test_collect_string_values(#[case] args: Vec<RuntimeValue>, #[case] expected:
         true
     )]
 #[case::code_lang_match(
-        Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, value: "fn main() {}".to_string(), fence: true, position: None, verbatim: false }),
+        Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, value: "fn main() {}".to_string(), fence: true, position: None }),
         Selector::Code,
         vec![RuntimeValue::String(Shared::new("rust".into()))],
         true
     )]
 #[case::code_lang_no_match(
-        Node::from(mq_markdown::Code { lang: Some("python".to_string()), meta: None, value: "pass".to_string(), fence: true, position: None, verbatim: false }),
+        Node::from(mq_markdown::Code { lang: Some("python".to_string()), meta: None, value: "pass".to_string(), fence: true, position: None }),
         Selector::Code,
         vec![RuntimeValue::String(Shared::new("rust".into()))],
         false
     )]
 #[case::code_no_args_fallback(
-        Node::from(mq_markdown::Code { lang: None, meta: None, value: "".to_string(), fence: true, position: None, verbatim: false }),
+        Node::from(mq_markdown::Code { lang: None, meta: None, value: "".to_string(), fence: true, position: None }),
         Selector::Code,
         vec![],
         true

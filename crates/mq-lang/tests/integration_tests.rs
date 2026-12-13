@@ -510,7 +510,6 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
           position: None,
           meta: None,
           fence: true,
-    verbatim: false,
       }))],
       Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
           value: "rust code".to_string(),
@@ -529,7 +528,6 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
           position: None,
           meta: None,
           fence: true,
-    verbatim: false,
       }))],
       Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
           value: "other code".to_string(),
@@ -671,7 +669,6 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
           position: None,
           meta: None,
           fence: true,
-    verbatim: false,
       }))],
       Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
           value: "other".to_string(),
@@ -1722,7 +1719,6 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             fence: true,
             meta: None,
             lang: Some("rust".to_string()),
-    verbatim: false,
           }))],
           Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
             value: "true".to_string(),
@@ -2040,7 +2036,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             Ok(vec![RuntimeValue::Number(2.into())].into()))]
 #[case::selector_attr(".code.lang",
             vec![
-              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None, verbatim: false })),
+              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None })),
             ],
             Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
               value: "rust".to_string(),
@@ -2048,7 +2044,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             }))].into()))]
 #[case::standalone_attr_selector_lang(".lang",
             vec![
-              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None, verbatim: false })),
+              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "value".to_string(),  position: None })),
             ],
             Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
               value: "rust".to_string(),
@@ -2056,7 +2052,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
             }))].into()))]
 #[case::standalone_attr_selector_set(".lang |= \"python\" | .lang",
             vec![
-              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "".to_string(),  position: None, verbatim: false })),
+              RuntimeValue::new_markdown(mq_markdown::Node::from(mq_markdown::Code { lang: Some("rust".to_string()), meta: None, fence: true, value: "".to_string(),  position: None })),
             ],
             Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::Text(mq_markdown::Text {
               value: "python".to_string(),
