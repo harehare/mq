@@ -13,6 +13,7 @@ use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum AtomicOutput {
@@ -38,14 +39,79 @@ pub(crate) enum ClobberMode {
     Append,
 }
 
+/// What this run has done with `-o`, shared by every write to it.
+#[derive(Debug, Default)]
+pub(crate) struct OutputState {
+    /// Set once the target has been opened successfully.
+    claimed: AtomicBool,
+    /// Kept open so that later writes don't reopen the file, which dominates `--stream -o`.
+    /// Never a truncating handle to a regular file, whose offset would miss other writers' appends.
+    direct: Mutex<Option<(Arc<fs::File>, FileId)>>,
+}
+
+/// Device and inode, to notice that log rotation replaced the path. Std has no stable
+/// equivalent elsewhere, so nothing is kept open there.
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn file_id(meta: &fs::Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_meta: &fs::Metadata) -> Option<FileId> {
+    None
+}
+
+pub(crate) struct SharedFile(Arc<fs::File>);
+
+impl Write for SharedFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        (&*self.0).write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        (&*self.0).flush()
+    }
+}
+
+/// Whether stdout is redirected to a regular file.
+fn stdout_is_file() -> bool {
+    static IS_FILE: OnceLock<bool> = OnceLock::new();
+
+    *IS_FILE.get_or_init(|| {
+        #[cfg(unix)]
+        let handle = std::os::fd::AsFd::as_fd(&io::stdout()).try_clone_to_owned();
+        #[cfg(windows)]
+        let handle = std::os::windows::io::AsHandle::as_handle(&io::stdout()).try_clone_to_owned();
+        #[cfg(any(unix, windows))]
+        return handle
+            .and_then(|handle| fs::File::from(handle).metadata())
+            .is_ok_and(|meta| meta.is_file());
+        #[cfg(not(any(unix, windows)))]
+        false
+    })
+}
+
+/// Removes the temporary file on drop, so a failed write leaves nothing behind.
+pub(crate) struct TempPath(PathBuf);
+
+impl Drop for TempPath {
+    fn drop(&mut self) {
+        // Already gone after a successful rename.
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// Call [`OutputSink::finish`] once done writing.
 pub(crate) enum OutputSink {
     Stdout(io::StdoutLock<'static>),
     BufferedStdout(BufWriter<io::StdoutLock<'static>>),
-    Direct(BufWriter<fs::File>),
+    Direct(BufWriter<SharedFile>),
     Atomic {
         writer: BufWriter<fs::File>,
-        temp_path: PathBuf,
+        temp_path: TempPath,
         target_path: PathBuf,
     },
 }
@@ -80,29 +146,32 @@ impl Write for OutputSink {
 }
 
 impl OutputSink {
-    /// `claimed` marks whether this run already opened `output_file`, so
+    /// `state` marks whether this run already opened `output_file`, so
     /// `--no-clobber` only checks existence once per run. Only a successful open claims it.
     pub(crate) fn open(
         output_file: &Option<PathBuf>,
         atomic: AtomicOutput,
         unbuffered: bool,
         clobber: ClobberMode,
-        claimed: &AtomicBool,
+        state: &OutputState,
     ) -> miette::Result<Self> {
         match output_file {
-            Some(path) => Self::open_file(path, atomic, clobber, claimed),
+            Some(path) => Self::open_file(path, atomic, clobber, state),
             None if unbuffered => Ok(OutputSink::Stdout(io::stdout().lock())),
             None => Ok(OutputSink::BufferedStdout(BufWriter::new(io::stdout().lock()))),
         }
     }
 
-    fn open_file(
-        path: &Path,
-        atomic: AtomicOutput,
-        clobber: ClobberMode,
-        claimed: &AtomicBool,
-    ) -> miette::Result<Self> {
-        let is_first_open = !claimed.load(Ordering::SeqCst);
+    fn open_file(path: &Path, atomic: AtomicOutput, clobber: ClobberMode, state: &OutputState) -> miette::Result<Self> {
+        let mut direct = state.direct.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((file, id)) = direct.as_ref() {
+            if fs::metadata(path).ok().and_then(|meta| file_id(&meta)) == Some(*id) {
+                return Ok(OutputSink::Direct(BufWriter::new(SharedFile(Arc::clone(file)))));
+            }
+            *direct = None;
+        }
+
+        let is_first_open = !state.claimed.load(Ordering::SeqCst);
         // Later inputs add to the output like a shell redirect, instead of replacing earlier ones.
         let clobber = if is_first_open { clobber } else { ClobberMode::Append };
 
@@ -118,8 +187,16 @@ impl OutputSink {
         };
 
         let sink = Self::open_target(path, use_atomic, clobber, is_first_open)?;
+        if let OutputSink::Direct(writer) = &sink {
+            let file = &writer.get_ref().0;
+            let meta = file.metadata().into_diagnostic()?;
+            // Pipes and devices have no offset, and reopening a FIFO would end its reader's input.
+            if clobber == ClobberMode::Append || !meta.is_file() {
+                *direct = file_id(&meta).map(|id| (Arc::clone(file), id));
+            }
+        }
         // Claim only after a successful open, so a refused `--no-clobber` stays enforced on retry.
-        claimed.store(true, Ordering::SeqCst);
+        state.claimed.store(true, Ordering::SeqCst);
         Ok(sink)
     }
 
@@ -144,7 +221,7 @@ impl OutputSink {
             } else {
                 fs::File::create(path).into_diagnostic()?
             };
-            return Ok(OutputSink::Direct(BufWriter::new(file)));
+            return Ok(OutputSink::Direct(BufWriter::new(SharedFile(Arc::new(file)))));
         }
 
         // Replace the symlink's destination, not the link itself, like a shell redirect.
@@ -152,18 +229,15 @@ impl OutputSink {
         let path = resolved.as_path();
 
         let (file, temp_path) = Self::create_temp_file(path)?;
+        let temp_path = TempPath(temp_path);
         let mut writer = BufWriter::new(file);
         if clobber == ClobberMode::Append {
             match fs::read(path) {
                 Ok(existing) => {
-                    if let Err(e) = writer.write_all(&existing) {
-                        let _ = fs::remove_file(&temp_path);
-                        return Err(miette!(e));
-                    }
+                    writer.write_all(&existing).into_diagnostic()?;
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => {
-                    let _ = fs::remove_file(&temp_path);
                     return Err(miette!("failed to read {} to append to it: {e}", path.display()));
                 }
             }
@@ -242,6 +316,16 @@ impl OutputSink {
         ))
     }
 
+    /// Whether other processes may be appending to the same file, so that a result has to
+    /// reach it in one write.
+    pub(crate) fn may_be_shared(&self) -> bool {
+        match self {
+            OutputSink::Stdout(_) | OutputSink::BufferedStdout(_) => stdout_is_file(),
+            OutputSink::Direct(_) => true,
+            OutputSink::Atomic { .. } => false,
+        }
+    }
+
     pub(crate) fn finish(self) -> miette::Result<()> {
         match self {
             OutputSink::Stdout(_) => Ok(()),
@@ -251,13 +335,7 @@ impl OutputSink {
                 writer,
                 temp_path,
                 target_path,
-            } => {
-                let result = Self::publish_atomic(writer, &temp_path, &target_path);
-                if result.is_err() {
-                    let _ = fs::remove_file(&temp_path);
-                }
-                result
-            }
+            } => Self::publish_atomic(writer, &temp_path.0, &target_path),
         }
     }
 
@@ -386,7 +464,7 @@ mod tests {
     use rstest::rstest;
     use scopeguard::defer;
 
-    /// Overwrite-mode open with a fresh `claimed` flag, for tests that don't
+    /// Overwrite-mode open with a fresh state, for tests that don't
     /// care about no-clobber/append.
     fn open_overwrite(target: &Option<PathBuf>, atomic: AtomicOutput, unbuffered: bool) -> miette::Result<OutputSink> {
         OutputSink::open(
@@ -394,7 +472,7 @@ mod tests {
             atomic,
             unbuffered,
             ClobberMode::Overwrite,
-            &AtomicBool::new(false),
+            &OutputState::default(),
         )
     }
 
@@ -562,8 +640,8 @@ mod tests {
         let target = dir.join("out.md");
         fs::write(&target, "original").unwrap();
 
-        let claimed = AtomicBool::new(false);
-        let result = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::NoClobber, &claimed);
+        let state = OutputState::default();
+        let result = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::NoClobber, &state);
         let err = match result {
             Err(e) => e,
             Ok(_) => panic!("expected --no-clobber to reject an existing target"),
@@ -582,8 +660,8 @@ mod tests {
         defer! { let _ = fs::remove_dir_all(&dir); }
         let target = dir.join("out.md");
 
-        let claimed = AtomicBool::new(false);
-        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::NoClobber, &claimed).unwrap();
+        let state = OutputState::default();
+        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::NoClobber, &state).unwrap();
         sink.write_all(b"fresh").unwrap();
         sink.finish().unwrap();
 
@@ -600,15 +678,59 @@ mod tests {
         let dir = temp_dir("second-open");
         defer! { let _ = fs::remove_dir_all(&dir); }
         let target = dir.join("out.md");
-        let claimed = AtomicBool::new(false);
+        let state = OutputState::default();
 
         for chunk in [&b"first"[..], b"second"] {
-            let mut sink = OutputSink::open(&Some(target.clone()), mode, false, clobber, &claimed).unwrap();
+            let mut sink = OutputSink::open(&Some(target.clone()), mode, false, clobber, &state).unwrap();
             sink.write_all(chunk).unwrap();
             sink.finish().unwrap();
         }
 
         assert_eq!(fs::read_to_string(&target).unwrap(), "firstsecond");
+    }
+
+    fn write_once(target: &Path, mode: AtomicOutput, clobber: ClobberMode, state: &OutputState, data: &str) {
+        let mut sink = OutputSink::open(&Some(target.to_path_buf()), mode, false, clobber, state).unwrap();
+        sink.write_all(data.as_bytes()).unwrap();
+        sink.finish().unwrap();
+    }
+
+    #[rstest]
+    #[case::overwrite(ClobberMode::Overwrite)]
+    #[case::no_clobber(ClobberMode::NoClobber)]
+    fn test_later_write_does_not_overwrite_another_writers_append(#[case] clobber: ClobberMode) {
+        let dir = temp_dir("external-append");
+        defer! { let _ = fs::remove_dir_all(&dir); }
+        let target = dir.join("out.log");
+        let state = OutputState::default();
+
+        write_once(&target, AtomicOutput::Never, clobber, &state, "one\n");
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&target)
+            .unwrap()
+            .write_all(b"other\n")
+            .unwrap();
+        write_once(&target, AtomicOutput::Never, clobber, &state, "two\n");
+
+        assert_eq!(fs::read_to_string(&target).unwrap(), "one\nother\ntwo\n");
+    }
+
+    #[test]
+    fn test_write_after_rotation_goes_to_the_new_file() {
+        let dir = temp_dir("rotation");
+        defer! { let _ = fs::remove_dir_all(&dir); }
+        let target = dir.join("out.log");
+        let rotated = dir.join("out.log.1");
+        let state = OutputState::default();
+
+        write_once(&target, AtomicOutput::Never, ClobberMode::Append, &state, "one\n");
+        fs::rename(&target, &rotated).unwrap();
+        fs::write(&target, "").unwrap();
+        write_once(&target, AtomicOutput::Never, ClobberMode::Append, &state, "two\n");
+
+        assert_eq!(fs::read_to_string(&rotated).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "two\n");
     }
 
     #[rstest]
@@ -620,8 +742,8 @@ mod tests {
         defer! { let _ = fs::remove_dir_all(&dir); }
         let target = dir.join("out.ndjson");
 
-        let claimed = AtomicBool::new(false);
-        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &claimed).unwrap();
+        let state = OutputState::default();
+        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &state).unwrap();
         sink.write_all(b"{\"a\":1}\n").unwrap();
         sink.finish().unwrap();
 
@@ -638,8 +760,8 @@ mod tests {
         let target = dir.join("out.ndjson");
         fs::write(&target, "{\"a\":1}\n").unwrap();
 
-        let claimed = AtomicBool::new(false);
-        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &claimed).unwrap();
+        let state = OutputState::default();
+        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &state).unwrap();
         sink.write_all(b"{\"a\":2}\n").unwrap();
         sink.finish().unwrap();
 
@@ -654,10 +776,10 @@ mod tests {
         let dir = temp_dir("append-multi-open");
         defer! { let _ = fs::remove_dir_all(&dir); }
         let target = dir.join("out.ndjson");
-        let claimed = AtomicBool::new(false);
+        let state = OutputState::default();
 
         for line in ["one\n", "two\n", "three\n"] {
-            let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &claimed).unwrap();
+            let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &state).unwrap();
             sink.write_all(line.as_bytes()).unwrap();
             sink.finish().unwrap();
         }
@@ -672,13 +794,13 @@ mod tests {
         let dir = temp_dir("second-open-direct");
         defer! { let _ = fs::remove_dir_all(&dir); }
         let target = dir.join("out.md");
-        let claimed = AtomicBool::new(false);
+        let state = OutputState::default();
 
-        let first = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Overwrite, &claimed).unwrap();
+        let first = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Overwrite, &state).unwrap();
         assert!(matches!(first, OutputSink::Atomic { .. }));
         first.finish().unwrap();
 
-        let second = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Overwrite, &claimed).unwrap();
+        let second = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Overwrite, &state).unwrap();
         assert_eq!(matches!(second, OutputSink::Direct(_)), direct);
         second.finish().unwrap();
     }
@@ -690,13 +812,13 @@ mod tests {
         let target = dir.join("out.ndjson");
         fs::write(&target, "old\n").unwrap();
 
-        let claimed = AtomicBool::new(false);
+        let state = OutputState::default();
         let mut sink = OutputSink::open(
             &Some(target.clone()),
             AtomicOutput::Always,
             false,
             ClobberMode::Append,
-            &claimed,
+            &state,
         )
         .unwrap();
         sink.write_all(b"new\n").unwrap();
@@ -713,19 +835,19 @@ mod tests {
         let target = dir.join("out.md");
         fs::write(&target, "original").unwrap();
 
-        let claimed = AtomicBool::new(false);
+        let state = OutputState::default();
         for _ in 0..2 {
             let result = OutputSink::open(
                 &Some(target.clone()),
                 AtomicOutput::Auto,
                 false,
                 ClobberMode::NoClobber,
-                &claimed,
+                &state,
             );
             assert!(result.is_err());
         }
 
-        assert!(!claimed.load(Ordering::SeqCst));
+        assert!(!state.claimed.load(Ordering::SeqCst));
         assert_eq!(fs::read_to_string(&target).unwrap(), "original");
     }
 
@@ -763,18 +885,31 @@ mod tests {
             return; // running as root, permissions are not enforced
         }
 
-        let claimed = AtomicBool::new(true);
+        let state = OutputState {
+            claimed: AtomicBool::new(true),
+            ..Default::default()
+        };
         let result = OutputSink::open(
             &Some(target.clone()),
             AtomicOutput::Always,
             false,
             ClobberMode::Overwrite,
-            &claimed,
+            &state,
         );
 
         assert!(result.is_err());
         fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "first\n");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "temp file should be removed");
+    }
+
+    #[test]
+    fn test_atomic_sink_removes_temp_file_when_not_finished() {
+        let dir = temp_dir("unfinished");
+        let target = Some(dir.join("out.txt"));
+        let state = OutputState::default();
+        let sink = OutputSink::open(&target, AtomicOutput::Always, false, ClobberMode::Overwrite, &state).unwrap();
+        drop(sink);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
     }
 }
