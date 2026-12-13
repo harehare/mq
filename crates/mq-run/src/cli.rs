@@ -56,6 +56,18 @@ struct ProgramCache {
     section: Option<section::Filter>,
 }
 
+/// What one run of a program needs besides its input.
+struct ProgramRun<'a> {
+    program: &'a mq_lang::CompiledProgram,
+    separator: Option<&'a mq_lang::CompiledProgram>,
+    section: &'a mut Option<section::Filter>,
+    file: &'a Option<PathBuf>,
+    content: &'a ContentData,
+    /// Other inputs write to the same destination.
+    batched: bool,
+    gap: Option<&'a mut BlockGap>,
+}
+
 /// Default limit on the decompressed size of a `.gz` input (1 GiB).
 const DEFAULT_MAX_DECOMPRESSED_SIZE: u64 = 1 << 30;
 
@@ -2891,15 +2903,17 @@ impl Cli {
         {
             cache.separator = Some(engine.compile(separator).map_err(|error| *error)?);
         }
-        self.run_program(
-            engine,
-            &cache.programs[index].1,
-            cache.separator.as_ref(),
-            &mut cache.section,
+        let input = self.resolve_input(file, content)?;
+        let run = ProgramRun {
+            program: &cache.programs[index].1,
+            separator: cache.separator.as_ref(),
+            section: &mut cache.section,
             file,
             content,
             batched,
-        )
+            gap: None,
+        };
+        self.run_program(engine, run, input)
     }
 
     /// Code run before the user's query: the input-format parser, then `nodes` for `--aggregate`.
@@ -3160,36 +3174,22 @@ impl Cli {
         self.emit_results(runtime_values, grep_input, &None, mq_markdown::LineEnding::Lf)
     }
 
-    /// Runs `program` on one input, with any file-scoped globals already installed. `batched` is
-    /// set when other inputs write to the same destination.
-    #[allow(clippy::too_many_arguments)]
+    /// Runs a program on one input, with any file-scoped globals already installed.
     fn run_program(
         &self,
         engine: &mut mq_lang::DefaultEngine,
-        program: &mq_lang::CompiledProgram,
-        separator: Option<&mq_lang::CompiledProgram>,
-        section: &mut Option<section::Filter>,
-        file: &Option<PathBuf>,
-        content: &ContentData,
-        batched: bool,
-    ) -> miette::Result<()> {
-        let input = self.resolve_input(file, content)?;
-        self.run_program_on(engine, program, separator, section, file, content, input, batched, None)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn run_program_on(
-        &self,
-        engine: &mut mq_lang::DefaultEngine,
-        program: &mq_lang::CompiledProgram,
-        separator: Option<&mq_lang::CompiledProgram>,
-        section: &mut Option<section::Filter>,
-        file: &Option<PathBuf>,
-        content: &ContentData,
+        run: ProgramRun<'_>,
         input: Vec<mq_lang::RuntimeValue>,
-        batched: bool,
-        gap: Option<&mut BlockGap>,
     ) -> miette::Result<()> {
+        let ProgramRun {
+            program,
+            separator,
+            section,
+            file,
+            content,
+            batched,
+            gap,
+        } = run;
         let mask = self.section_mask(section, &input, file)?;
         let eol = self.line_ending(content);
         // `-U` writes back over the whole input, so only then is it kept beside the section.
@@ -3405,18 +3405,16 @@ impl Cli {
                     }
                     None => self.resolve_input(&file, &content)?,
                 };
-                let gap = blocks_gap.then_some(&mut gap);
-                self.run_program_on(
-                    &mut engine,
-                    &cache.programs[index].1,
-                    None,
-                    &mut cache.section,
-                    &file,
-                    &content,
-                    input,
-                    false,
-                    gap,
-                )
+                let run = ProgramRun {
+                    program: &cache.programs[index].1,
+                    separator: None,
+                    section: &mut cache.section,
+                    file: &file,
+                    content: &content,
+                    batched: false,
+                    gap: blocks_gap.then_some(&mut gap),
+                };
+                self.run_program(&mut engine, run, input)
             };
 
             Self::read_lines(reader_file.as_ref(), |line_no, line| {
