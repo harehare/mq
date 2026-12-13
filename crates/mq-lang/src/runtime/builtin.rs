@@ -4866,8 +4866,7 @@ fn _json_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
 fn _yaml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => {
-            let mut docs = check_yaml_aliases(s)
-                .and_then(|()| yaml_rust2::YamlLoader::load_from_str(s))
+            let mut docs = load_yaml(s)
                 .map_err(|e| Error::Runtime(format!("Failed to parse YAML: {}", e)))?
                 .into_iter();
 
@@ -4891,7 +4890,13 @@ fn _yaml_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
     }
 }
 
-/// Rejects cyclic YAML aliases and alias expansions that exceed depth or node-count limits.
+/// Loads YAML documents after rejecting unsafe aliases.
+fn load_yaml(s: &str) -> Result<Vec<yaml_rust2::Yaml>, yaml_rust2::ScanError> {
+    check_yaml_aliases(s)?;
+    yaml_rust2::YamlLoader::load_from_str(s)
+}
+
+/// Rejects cyclic YAML aliases and alias expansions that exceed depth, node-count or byte limits.
 fn check_yaml_aliases(s: &str) -> Result<(), yaml_rust2::ScanError> {
     use std::collections::HashMap;
     use yaml_rust2::{
@@ -4902,16 +4907,19 @@ fn check_yaml_aliases(s: &str) -> Result<(), yaml_rust2::ScanError> {
 
     const MAX_YAML_ALIAS_DEPTH: usize = 64;
     const MAX_YAML_ALIAS_NODES: usize = 100_000;
+    const MAX_YAML_ALIAS_BYTES: usize = 10 * 1024 * 1024;
 
     #[derive(Clone, Copy)]
     struct AnchorMetrics {
         nodes: usize,
+        bytes: usize,
         depth: usize,
     }
 
     struct Frame {
         anchor_id: usize,
         nodes: usize,
+        bytes: usize,
         max_child_depth: usize,
     }
 
@@ -4920,14 +4928,16 @@ fn check_yaml_aliases(s: &str) -> Result<(), yaml_rust2::ScanError> {
         open: Vec<Frame>,
         anchors: HashMap<usize, AnchorMetrics>,
         expanded_nodes: usize,
+        expanded_bytes: usize,
         error: Option<yaml_rust2::ScanError>,
     }
 
     impl Check {
-        fn record_child(&mut self, nodes: usize, depth: usize) {
+        fn record_child(&mut self, child: AnchorMetrics) {
             if let Some(parent) = self.open.last_mut() {
-                parent.nodes = parent.nodes.saturating_add(nodes);
-                parent.max_child_depth = parent.max_child_depth.max(depth);
+                parent.nodes = parent.nodes.saturating_add(child.nodes);
+                parent.bytes = parent.bytes.saturating_add(child.bytes);
+                parent.max_child_depth = parent.max_child_depth.max(child.depth);
             }
         }
     }
@@ -4946,45 +4956,57 @@ fn check_yaml_aliases(s: &str) -> Result<(), yaml_rust2::ScanError> {
                     self.open.push(Frame {
                         anchor_id: id,
                         nodes: 1,
+                        bytes: 0,
                         max_child_depth: 0,
                     });
                 }
                 Event::SequenceEnd | Event::MappingEnd => {
                     if let Some(frame) = self.open.pop() {
-                        let depth = frame.max_child_depth.saturating_add(1);
+                        let metrics = AnchorMetrics {
+                            nodes: frame.nodes,
+                            bytes: frame.bytes,
+                            depth: frame.max_child_depth.saturating_add(1),
+                        };
                         if frame.anchor_id != 0 {
-                            self.anchors.insert(
-                                frame.anchor_id,
-                                AnchorMetrics {
-                                    nodes: frame.nodes,
-                                    depth,
-                                },
-                            );
+                            self.anchors.insert(frame.anchor_id, metrics);
                         }
-                        self.record_child(frame.nodes, depth);
+                        self.record_child(metrics);
                     }
                 }
-                Event::Scalar(_, _, id, _) => {
+                Event::Scalar(value, _, id, _) => {
+                    let metrics = AnchorMetrics {
+                        nodes: 1,
+                        bytes: value.len(),
+                        depth: 1,
+                    };
                     if id != 0 {
-                        self.anchors.insert(id, AnchorMetrics { nodes: 1, depth: 1 });
+                        self.anchors.insert(id, metrics);
                     }
-                    self.record_child(1, 1);
+                    self.record_child(metrics);
                 }
                 Event::Alias(id) => {
                     if id != 0 && self.open.iter().any(|frame| frame.anchor_id == id) {
                         self.error = Some(yaml_rust2::ScanError::new(mark, "alias refers to its own anchor"));
                         return;
                     }
-                    let metrics = self
-                        .anchors
-                        .get(&id)
-                        .copied()
-                        .unwrap_or(AnchorMetrics { nodes: 1, depth: 1 });
+                    let metrics = self.anchors.get(&id).copied().unwrap_or(AnchorMetrics {
+                        nodes: 1,
+                        bytes: 0,
+                        depth: 1,
+                    });
                     self.expanded_nodes = self.expanded_nodes.saturating_add(metrics.nodes);
                     if self.expanded_nodes > MAX_YAML_ALIAS_NODES {
                         self.error = Some(yaml_rust2::ScanError::new(
                             mark,
                             "alias expansion exceeds maximum node limit",
+                        ));
+                        return;
+                    }
+                    self.expanded_bytes = self.expanded_bytes.saturating_add(metrics.bytes);
+                    if self.expanded_bytes > MAX_YAML_ALIAS_BYTES {
+                        self.error = Some(yaml_rust2::ScanError::new(
+                            mark,
+                            "alias expansion exceeds maximum byte limit",
                         ));
                         return;
                     }
@@ -4995,7 +5017,7 @@ fn check_yaml_aliases(s: &str) -> Result<(), yaml_rust2::ScanError> {
                         ));
                         return;
                     }
-                    self.record_child(metrics.nodes, metrics.depth);
+                    self.record_child(metrics);
                 }
                 _ => {}
             }
@@ -6183,7 +6205,7 @@ fn collection_record(path: String, raw: &str) -> Result<RuntimeValue, Error> {
 
     let (frontmatter, body_nodes) = match nodes.first() {
         Some(mq_markdown::Node::Yaml(yaml)) => {
-            let frontmatter = yaml_rust2::YamlLoader::load_from_str(&yaml.value)
+            let frontmatter = load_yaml(&yaml.value)
                 .map_err(|e| Error::Runtime(format!("Failed to parse YAML frontmatter in {}: {}", path, e)))?
                 .into_iter()
                 .next()
