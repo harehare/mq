@@ -424,6 +424,24 @@ fn now_impl(_: &Ident, _: &RuntimeValue, _: Args, _: &SharedEnv) -> Result<Runti
     ))
 }
 
+#[mq_macros::mq_fn(name = "sleep", params = Fixed(1))]
+fn sleep_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    match args.as_mut_slice() {
+        [RuntimeValue::Number(seconds)] => {
+            let seconds = seconds.value();
+            if !seconds.is_finite() || seconds < 0.0 {
+                return Err(Error::Runtime(format!(
+                    "sleep: duration must be a non-negative finite number, got {seconds}"
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+            Ok(RuntimeValue::None)
+        }
+        [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
+        _ => Err(invalid_arity(ident, 1, args.len())),
+    }
+}
+
 /// Array format: [year, month (0-11), day (1-31), hour (0-23), minute (0-59), second (0-60), weekday (0=Sun), day-of-year (0-365)]
 fn broken_down_time_array(dt: jiff::civil::DateTime) -> RuntimeValue {
     RuntimeValue::Array(Shared::new(vec![

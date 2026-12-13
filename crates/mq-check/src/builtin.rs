@@ -1500,6 +1500,7 @@ fn register_collection(ctx: &mut InferenceContext) {
 /// Date/time functions: now, from_date
 fn register_datetime(ctx: &mut InferenceContext) {
     register_nullary(ctx, "now", Type::Number);
+    register_unary(ctx, "sleep", Type::Number, Type::None);
     register_unary(ctx, "from_date", Type::String, Type::Number);
 
     // gmtime/localtime: number (unix timestamp) -> [number] (broken-down time array)
