@@ -251,7 +251,17 @@ $ mq --skip 1 --limit 1 '.h2' a.md
 
 ## Large inputs
 
-`--stream` processes a large file line by line instead of loading it whole. `-P` / `--parallel-threshold N` sets how many files are processed before mq switches to parallel processing (default 10).
+`--stream` processes a large input piece by piece, and the query runs once per piece:
+
+| Input | Piece |
+| ----- | ----- |
+| Markdown | Top level blocks. A long list or an unclosed code fence stays in one piece |
+| MDX | The whole input, so it is loaded at once |
+| Others | Each line |
+
+A Markdown file is read twice, so references resolve to definitions that appear later in it. Markdown read from a pipe resolves references only to earlier definitions.
+
+`-P` / `--parallel-threshold N` sets how many files are processed before mq switches to parallel processing (default 10).
 
 ```sh
 mq --stream '.h2' large.md
