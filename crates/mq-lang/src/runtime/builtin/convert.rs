@@ -290,15 +290,21 @@ pub(super) fn to_string(value: &RuntimeValue) -> Result<RuntimeValue, Error> {
 }
 
 fn parse_number(s: &str) -> Result<RuntimeValue, Error> {
-    let n = s
-        .parse::<f64>()
-        .map_err(|e| Error::Runtime(format!("to_number: cannot convert {:?} to a number ({})", s, e)))?;
+    let n = s.parse::<f64>().map_err(|e| {
+        Error::RuntimeWithHelp(
+            format!("to_number: cannot convert {s:?} to a number ({e})"),
+            "Use ASCII digits with an optional sign, decimal point and exponent (e.g. -1.2e+3). Use `trim` to remove surrounding whitespace.",
+        )
+    })?;
 
     // Rejects `inf`, `nan` and values that overflow to infinity.
     if n.is_finite() {
         Ok(RuntimeValue::Number(n.into()))
     } else {
-        Err(Error::Runtime(format!("to_number: {:?} is not a finite number", s)))
+        Err(Error::RuntimeWithHelp(
+            format!("to_number: {s:?} is not a finite number"),
+            "Use a finite number. Check for NaN, infinity or an exponent that is too large.",
+        ))
     }
 }
 
@@ -384,10 +390,10 @@ pub(super) fn to_text(value: &RuntimeValue) -> Result<RuntimeValue, Error> {
 pub(super) fn from_date(date_str: &str) -> Result<RuntimeValue, Error> {
     match date_str.parse::<jiff::Timestamp>() {
         Ok(ts) => Ok(RuntimeValue::Number(super::date::floor_unix_secs(ts).into())),
-        Err(e) => Err(Error::Runtime(format!(
-            "from_date: cannot parse {:?} as an RFC 3339 date ({})",
-            date_str, e
-        ))),
+        Err(e) => Err(Error::RuntimeWithHelp(
+            format!("from_date: cannot parse {date_str:?} as an RFC 3339 date ({e})"),
+            "Include a time and UTC offset in the RFC 3339 timestamp, e.g. `2026-01-02T03:04:05Z`.",
+        )),
     }
 }
 

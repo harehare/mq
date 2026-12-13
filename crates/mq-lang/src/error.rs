@@ -413,15 +413,8 @@ impl Diagnostic for Error {
             InnerError::Runtime(RuntimeError::InvalidRegularExpression(_, _)) => Some(Cow::Borrowed(
                 "Invalid regular expression. Please check your regex syntax.",
             )),
-            InnerError::Runtime(RuntimeError::Runtime(_, msg)) => {
-                if msg.starts_with("http: invalid HTTP method ") || msg == "http: missing HTTP method" {
-                    Some(Cow::Borrowed(
-                        "the signature is http(method, url, body, headers), e.g. http(\"get\", \"https://example.com/\")",
-                    ))
-                } else {
-                    Some(Cow::Borrowed("A runtime error occurred during evaluation."))
-                }
-            }
+            InnerError::Runtime(RuntimeError::Runtime(_, _)) => None,
+            InnerError::Runtime(RuntimeError::RuntimeWithHelp(_, _, help)) => Some(Cow::Borrowed(*help)),
             InnerError::Runtime(RuntimeError::ZeroDivision(_)) => {
                 Some(Cow::Borrowed("Division by zero is not allowed."))
             }
@@ -1087,24 +1080,42 @@ mod test {
     }
 
     #[rstest]
-    #[case::invalid_method("http: invalid HTTP method \"https://example.com/\"")]
-    #[case::missing_method("http: missing HTTP method")]
-    fn test_http_method_runtime_error_help_shows_signature(#[case] msg: &str) {
-        let module_loader: ModuleLoader = ModuleLoader::default();
-        let cause = InnerError::Runtime(RuntimeError::Runtime(
-            Token {
-                range: Range::default(),
-                kind: TokenKind::Eof,
-                module_id: ArenaId::new(0),
-            },
-            msg.to_string(),
-        ));
-        let error = Error::from_error("source code", cause, module_loader);
+    #[case::number(r#"to_number("abc")"#, "to_number:", Some("-1.2e+3"))]
+    #[case::padded(r#"to_number(" 12 ")"#, "to_number:", Some("trim"))]
+    #[case::overflow(r#"to_number("1e400")"#, "not a finite number", Some("exponent"))]
+    #[case::date(r#"from_date("x")"#, "from_date:", Some("2026-01-02T03:04:05Z"))]
+    #[case::json(r#"import "json" | json::json_parse("{")"#, "Failed to parse JSON", Some("-I"))]
+    #[case::yaml(r#"import "yaml" | yaml::yaml_parse("[")"#, "Failed to parse YAML", Some("-I"))]
+    #[case::xml(r#"import "xml" | xml::xml_parse("<a>")"#, "XML parse error", Some("-I"))]
+    #[case::no_hint(r#"from_hex("x")"#, "odd-length hex string", None)]
+    #[cfg_attr(
+        feature = "file-io",
+        case::read_file(r#"read_file("")"#, "Failed to read file", None)
+    )]
+    #[cfg_attr(
+        feature = "http",
+        case::invalid_method(
+            r#"http("https://example.com/", "get")"#,
+            "invalid HTTP method",
+            Some("http(method, url, body, headers)")
+        ),
+        case::missing_method(
+            r#"http("", "https://example.com/")"#,
+            "missing HTTP method",
+            Some(r#"http("get", "https://example.com/")"#)
+        ),
+        case::invalid_header(r#"http("get", "https://example.com/", {"x": 1})"#, "must be a string", None)
+    )]
+    fn test_runtime_error_help(#[case] query: &str, #[case] message: &str, #[case] hint: Option<&str>) {
+        let mut engine = crate::DefaultEngine::default();
+        engine.load_builtin_module();
+        let error = engine.eval(query, crate::null_input().into_iter()).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
         let help = error.help().map(|h| h.to_string());
-        assert_eq!(
-            help.as_deref(),
-            Some("the signature is http(method, url, body, headers), e.g. http(\"get\", \"https://example.com/\")")
-        );
+        match hint {
+            Some(hint) => assert!(help.as_deref().is_some_and(|h| h.contains(hint)), "{help:?}"),
+            None => assert_eq!(help, None),
+        }
     }
 
     #[test]

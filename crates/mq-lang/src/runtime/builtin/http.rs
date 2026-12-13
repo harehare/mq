@@ -23,6 +23,9 @@ fn err(msg: impl std::fmt::Display) -> Error {
     Error::Runtime(format!("http: {msg}"))
 }
 
+const METHOD_HELP: &str =
+    r#"the signature is http(method, url, body, headers), e.g. http("get", "https://example.com/")"#;
+
 /// Accepts either a string (`"post"`) or a symbol (`:post`) method name, case-insensitively,
 /// returning the normalized (uppercased) method name.
 fn parse_method(value: &RuntimeValue) -> Result<String, Error> {
@@ -32,12 +35,12 @@ fn parse_method(value: &RuntimeValue) -> Result<String, Error> {
         other => return Err(err(format!("method must be a string or symbol, got {other}"))),
     };
     if name.is_empty() {
-        return Err(err("missing HTTP method"));
+        return Err(err("missing HTTP method").with_help(METHOD_HELP));
     }
     let upper = name.to_ascii_uppercase();
     upper
         .parse::<ureq::http::Method>()
-        .map_err(|_| err(format!("invalid HTTP method {name:?}")))?;
+        .map_err(|_| err(format!("invalid HTTP method {name:?}")).with_help(METHOD_HELP))?;
     Ok(upper)
 }
 
@@ -327,12 +330,18 @@ mod tests {
     #[test]
     fn test_parse_method_distinguishes_empty_and_url_methods() {
         let empty_err = parse_method(&RuntimeValue::String(Shared::new("".into()))).unwrap_err();
-        assert_eq!(empty_err, Error::Runtime("http: missing HTTP method".to_string()));
+        assert_eq!(
+            empty_err,
+            Error::RuntimeWithHelp("http: missing HTTP method".to_string(), METHOD_HELP)
+        );
 
         let url_err = parse_method(&RuntimeValue::String(Shared::new("https://example.com/".into()))).unwrap_err();
         assert_eq!(
             url_err,
-            Error::Runtime("http: invalid HTTP method \"https://example.com/\"".to_string())
+            Error::RuntimeWithHelp(
+                "http: invalid HTTP method \"https://example.com/\"".to_string(),
+                METHOD_HELP
+            )
         );
     }
 
