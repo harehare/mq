@@ -958,7 +958,7 @@ def pivot_wider(table, names_from, values_from):
   | _expect_type("table::pivot_wider", "values_from", values_from, "number")
   | let header = table[:header]
   | let id_columns = filter(range(0, len(header) - 1), fn(i): i != names_from && i != values_from;)
-  | let key_of = fn(row): join(map(id_columns, fn(i): to_string(row[i]);), " ");
+  | let key_of = fn(row): join(map(id_columns, fn(i): let v = to_string(row[i]) | to_string(len(v)) + ":" + v;), ",");
   | let groups = group_by(table[:rows], key_of)
   | let names = unique_by(map(table[:rows], fn(row): to_string(row[names_from]);), identity)
   | let group_keys = unique_by(map(table[:rows], key_of), identity)

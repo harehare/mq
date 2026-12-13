@@ -473,6 +473,20 @@ def test_table_pivot_wider_missing_combination():
   | assert_eq(to_string(result[:rows][1][2]), "")
 end
 
+def test_table_pivot_wider_id_values_with_spaces():
+  let md = "| A | B | Attr | Val |\n| --- | --- | --- | --- |\n| foo bar | baz | k | 1 |\n| foo | bar baz | k | 2 |\n"
+  | let md_nodes = to_markdown(md)
+  | let t = first(table::tables(md_nodes))
+  | let result = table::pivot_wider(t, 2, 3)
+  | assert_eq(len(result[:rows]), 2)
+  | assert_eq(to_string(result[:rows][0][0]), "foo bar")
+  | assert_eq(to_string(result[:rows][0][1]), "baz")
+  | assert_eq(to_string(result[:rows][0][2]), "1")
+  | assert_eq(to_string(result[:rows][1][0]), "foo")
+  | assert_eq(to_string(result[:rows][1][1]), "bar baz")
+  | assert_eq(to_string(result[:rows][1][2]), "2")
+end
+
 # @parametrize([
 #   [[{"id": "1", "tags": "a;b;c"}, {"id": "2", "tags": "x"}], [
 #     {"id": "1", "tags": "a"},
