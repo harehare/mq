@@ -2236,6 +2236,18 @@ fn test_yaml_parse_error(#[case] input: impl Into<RuntimeValue>) {
     ["*a"; 30].join(", "),
     ["*b"; 30].join(", ")
 ))]
+#[case::alias_retained_by_nested_anchors(format!(
+    "a: &a {}\nb: {}*a{}",
+    "x".repeat(1_000_000),
+    (0..20).map(|i| format!("&b{i} [")).collect::<String>(),
+    "]".repeat(20)
+))]
+#[case::nested_anchors_without_alias(format!(
+    "a: {}{}{}",
+    (0..20).map(|i| format!("&b{i} [")).collect::<String>(),
+    "x".repeat(1_000_000),
+    "]".repeat(20)
+))]
 fn test_yaml_parse_alias_byte_limit(#[case] yaml: String) {
     let ident = Ident::new("_yaml_parse");
     let result = eval_builtin(
@@ -2268,6 +2280,18 @@ fn test_collection_rejects_unsafe_yaml_frontmatter(#[case] frontmatter: String) 
         matches!(&result, Err(Error::Runtime(message)) if message.contains("alias")),
         "{result:?}"
     );
+}
+
+#[test]
+fn test_yaml_parse_large_flat_anchor() {
+    let yaml = format!("a: &a {}", "x".repeat(11 * 1024 * 1024));
+    let result = eval_builtin(
+        &RuntimeValue::None,
+        &Ident::new("_yaml_parse"),
+        vec![RuntimeValue::String(Shared::new(yaml))].into(),
+        &VmEnv::default(),
+    );
+    assert!(result.is_ok());
 }
 
 #[test]
