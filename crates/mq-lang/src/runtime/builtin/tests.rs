@@ -2228,6 +2228,72 @@ fn test_yaml_parse_error(#[case] input: impl Into<RuntimeValue>) {
     assert!(result.is_err());
 }
 
+#[rstest]
+#[case::repeated_large_scalar(format!("a: &a {}\nb: [{}]", "x".repeat(200_000), ["*a"; 100].join(", ")))]
+#[case::large_scalar_in_nested_alias(format!(
+    "a: &a [{}]\nb: &b [{}]\nc: [{}]",
+    "x".repeat(20_000),
+    ["*a"; 30].join(", "),
+    ["*b"; 30].join(", ")
+))]
+#[case::alias_retained_by_nested_anchors(format!(
+    "a: &a {}\nb: {}*a{}",
+    "x".repeat(1_000_000),
+    (0..20).map(|i| format!("&b{i} [")).collect::<String>(),
+    "]".repeat(20)
+))]
+#[case::nested_anchors_without_alias(format!(
+    "a: {}{}{}",
+    (0..20).map(|i| format!("&b{i} [")).collect::<String>(),
+    "x".repeat(1_000_000),
+    "]".repeat(20)
+))]
+fn test_yaml_parse_alias_byte_limit(#[case] yaml: String) {
+    let ident = Ident::new("_yaml_parse");
+    let result = eval_builtin(
+        &RuntimeValue::None,
+        &ident,
+        vec![RuntimeValue::String(Shared::new(yaml))].into(),
+        &VmEnv::default(),
+    );
+    assert!(result.is_err());
+}
+
+#[cfg(feature = "file-io")]
+#[rstest]
+#[case::self_alias("a: &x [*x]".to_string())]
+#[case::alias_byte_limit(format!("a: &a {}\nb: [{}]", "x".repeat(200_000), ["*a"; 100].join(", ")))]
+fn test_collection_rejects_unsafe_yaml_frontmatter(#[case] frontmatter: String) {
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    std::fs::write(dir.path().join("a.md"), format!("---\n{frontmatter}\n---\n")).expect("failed to write");
+    let _guard = io_context::scoped(Shared::new(SandboxedIo::new(NativeIo::default()).allow_read(true)));
+    let result = eval_builtin(
+        &RuntimeValue::None,
+        &Ident::new("collection"),
+        vec![RuntimeValue::String(Shared::new(
+            dir.path().to_string_lossy().into_owned(),
+        ))]
+        .into(),
+        &VmEnv::default(),
+    );
+    assert!(
+        matches!(&result, Err(Error::Runtime(message)) if message.contains("alias")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn test_yaml_parse_large_flat_anchor() {
+    let yaml = format!("a: &a {}", "x".repeat(11 * 1024 * 1024));
+    let result = eval_builtin(
+        &RuntimeValue::None,
+        &Ident::new("_yaml_parse"),
+        vec![RuntimeValue::String(Shared::new(yaml))].into(),
+        &VmEnv::default(),
+    );
+    assert!(result.is_ok());
+}
+
 #[test]
 fn test_yaml_parse_alias_depth_limit() {
     let mut yaml = String::from("a0: &a0 [1]\n");
