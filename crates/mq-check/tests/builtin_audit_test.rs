@@ -29,7 +29,7 @@ type Engine = mq_lang::Engine<mq_lang::DefaultModuleResolver, mq_lang::MemIo>;
 
 /// Builtins that never return or never finish: not safe to call. The ones that do I/O run against
 /// `MemIo`.
-const SKIPPED: &[&str] = &["breakpoint", "error", "halt", "infinite"];
+const SKIPPED: &[&str] = &["breakpoint", "error", "halt", "infinite", "sleep"];
 
 /// Words in the body of a function of `builtin.mq` that mean it ends the program.
 const EFFECTS: &[&str] = &["halt", "breakpoint"];
@@ -42,6 +42,7 @@ const CHECK_ONLY: &[(&str, &str)] = &[
     ("halt", "halt(1)"),
     ("halt_error", "halt_error(\"a\")"),
     ("infinite", "infinite()"),
+    ("sleep", "sleep(0)"),
 ];
 
 /// One value of each type: its label in a finding, and its source.
