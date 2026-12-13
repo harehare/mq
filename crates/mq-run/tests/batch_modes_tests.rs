@@ -136,6 +136,22 @@ fn test_stream_matches_batch_on_markdown(#[values(".h", ".code", ".link_ref", "s
 }
 
 #[rstest]
+#[case::bare_cr_blank("# Keep\n\r", ".h", "markdown")]
+#[case::bare_cr_only("# a\r\rtext\r## b\r", "self", "markdown")]
+#[case::mixed_endings("# a\rb\r\n\r- c\r\r\n# d\r# e", "self", "markdown")]
+#[case::indented_headings(" ## a\n\n  ## b\n", ".h2", "markdown")]
+#[case::html_references("[guide][g] x[^1]\n\n# h\n\n[g]: /guide\n[^1]: note\n", "self", "html")]
+fn test_stream_matches_batch(#[case] content: &str, #[case] query: &str, #[case] format: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("s.md"), content).unwrap();
+
+    assert_eq!(
+        stdout(dir.path(), &["--stream", "-F", format, query], &["s.md"]),
+        stdout(dir.path(), &["-F", format, query], &["s.md"])
+    );
+}
+
+#[rstest]
 fn test_mqc_matches_single_file_runs(
     #[values(&["-P", "1000"], &["-P", "0"])] mode: &[&str],
     #[values(&[], &["-S", r#""---""#])] flags: &[&str],

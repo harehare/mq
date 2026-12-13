@@ -3371,8 +3371,12 @@ impl Cli {
             let reader_file = source.filter(|file| !Self::is_stdin_path(file));
             let file = reader_file.clone();
             let format = self.resolved_input_format(&file, false);
-            let mut blocks = (format == InputFormat::Markdown).then(|| StreamBlocks::new(self.parse_options()));
-            let mut document = (format == InputFormat::Mdx).then(String::new);
+            // HTML resolves references and numbers footnotes over the whole document.
+            let whole = format == InputFormat::Mdx
+                || (format == InputFormat::Markdown && matches!(self.resolved_output_format(), OutputFormat::Html));
+            let mut blocks =
+                (!whole && format == InputFormat::Markdown).then(|| StreamBlocks::new(self.parse_options()));
+            let mut document = whole.then(String::new);
 
             if let Some(blocks) = &mut blocks
                 && StreamBlocks::can_reread(file.as_deref())
@@ -3419,13 +3423,11 @@ impl Cli {
 
             Self::read_lines(reader_file.as_ref(), |line_no, line| {
                 if let Some(blocks) = &mut blocks {
-                    return match blocks.push(&line) {
-                        Some(chunk) => {
-                            let (input, content) = blocks.parse(chunk)?;
-                            run(content, Some(input))
-                        }
-                        None => Ok(()),
-                    };
+                    for chunk in blocks.push(&line) {
+                        let (input, content) = blocks.parse(chunk)?;
+                        run(content, Some(input))?;
+                    }
+                    return Ok(());
                 }
                 if let Some(document) = &mut document {
                     document.push_str(&line);

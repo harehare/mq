@@ -7,7 +7,7 @@
 use super::block;
 use super::flavor::Flavor;
 use super::inline::{self, Document};
-use super::resolve::{self, ReferenceLabels};
+use super::resolve::{self, ReferenceLabels, References};
 use super::tree::{Block, FencedBlock, InlineBlock, InlineKind, InlineSource, ListBlock, TableItem};
 use crate::node::{Code, Node, TableAlignKind};
 use rustc_hash::FxHashMap;
@@ -188,7 +188,10 @@ impl Html {
     /// The document that inline content is parsed in: the definitions of this one, as Markdown.
     fn document(&self) -> Document<'_> {
         Document {
-            references: &self.references,
+            references: References {
+                local: &self.references,
+                outer: None,
+            },
             flavor: Flavor::Markdown,
         }
     }

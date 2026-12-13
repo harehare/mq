@@ -44,7 +44,7 @@ pub(crate) fn parse_with(content: &str, frontmatter: bool) -> miette::Result<Vec
     let content = replace_nul(content);
     let content = content.as_ref();
     let blocks = block::parse(content, Flavor::Markdown, frontmatter, 1);
-    resolve::resolve(blocks, Flavor::Markdown, &ReferenceLabels::default())
+    resolve::resolve(blocks, Flavor::Markdown, None)
         .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 
@@ -73,8 +73,7 @@ pub(crate) fn parse_mdx_with(content: &str, frontmatter: bool) -> miette::Result
     let content = replace_nul(content);
     let content = content.as_ref();
     let blocks = block::parse(content, Flavor::Mdx, frontmatter, 1);
-    resolve::resolve(blocks, Flavor::Mdx, &ReferenceLabels::default())
-        .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
+    resolve::resolve(blocks, Flavor::Mdx, None).map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 
 #[cfg(test)]

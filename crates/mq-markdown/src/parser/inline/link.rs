@@ -78,7 +78,7 @@ pub(super) fn close(scanner: &mut Scanner<'_>) -> bool {
     let after = pos + 1;
 
     // After a `!`, a footnote reference is the reference and the `!` is text, unless a destination follows.
-    let is_footnote = footnote_label(label).is_some_and(|name| context.references.footnotes.contains(&normalize(name)))
+    let is_footnote = footnote_label(label).is_some_and(|name| context.references.has_footnote(&normalize(name)))
         && (!image || inline_tail(src, after).is_none());
     let bang = image && is_footnote;
     let (image, opener_start) = if bang {

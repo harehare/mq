@@ -68,7 +68,8 @@ impl BlockSplitter {
         self.buffer.push('\n');
         self.lines += 1;
         self.after_blank = blank;
-        self.after_heading = is_heading(line);
+        // An indented heading is known to be at the top level only when the part was cut before it.
+        self.after_heading = is_heading(line) && (!line.starts_with(' ') || chunk.is_some());
         chunk
     }
 
@@ -78,15 +79,17 @@ impl BlockSplitter {
     }
 
     fn cut_before(&mut self, line: &str) -> Option<BlockChunk> {
+        let indented = line.starts_with([' ', '\t']);
         let starts_block = !line.is_empty()
-            && !line.starts_with([' ', '\t'])
-            && (is_heading(line) || self.after_heading || (self.after_blank && !may_be_list_item(line)));
+            && (is_heading(line)
+                || (!indented && (self.after_heading || (self.after_blank && !may_be_list_item(line)))));
 
         if !starts_block || self.lines == 0 || self.frontmatter_close.is_some() || self.buffer.len() < self.probe_from {
             return None;
         }
 
-        if self.is_closed() {
+        // An indented line may continue a list or a footnote, so it is checked as written.
+        if self.is_closed(if indented { line } else { PROBE }) {
             Some(self.take(Some(line)))
         } else {
             self.probe_from = self.buffer.len() * 2;
@@ -94,9 +97,9 @@ impl BlockSplitter {
         }
     }
 
-    fn is_closed(&mut self) -> bool {
+    fn is_closed(&mut self, probe: &str) -> bool {
         let end = self.buffer.len();
-        self.buffer.push_str(PROBE);
+        self.buffer.push_str(probe);
         let blocks = block::parse(&self.buffer, Flavor::Markdown, self.frontmatter, 1);
         self.buffer.truncate(end);
 
@@ -148,14 +151,17 @@ impl BlockChunk {
         if self.next.is_some() {
             blocks.pop();
         }
-        resolve::resolve(blocks, Flavor::Markdown, references)
+        resolve::resolve(blocks, Flavor::Markdown, Some(references))
             .map_err(|error| miette::Report::new(error.into_diagnostic(&text)))
     }
 }
 
 fn is_heading(line: &str) -> bool {
-    let rest = line.trim_start_matches('#');
-    (1..=6).contains(&(line.len() - rest.len())) && (rest.is_empty() || rest.starts_with([' ', '\t']))
+    let text = line.trim_start_matches(' ');
+    let rest = text.trim_start_matches('#');
+    line.len() - text.len() <= 3
+        && (1..=6).contains(&(text.len() - rest.len()))
+        && (rest.is_empty() || rest.starts_with([' ', '\t']))
 }
 
 fn may_be_list_item(line: &str) -> bool {
@@ -205,6 +211,10 @@ mod tests {
     #[case::frontmatter("---\n\n# a\n\n---\n", 1)]
     #[case::comment("<!--\n\n# a\n\n-->\n", 1)]
     #[case::list("- a\n\n- b\n\n  c\n", 1)]
+    #[case::indented_headings(" ## a\n\n  ## b\n\n   ## c\n", 3)]
+    #[case::indented_heading_in_list("- a\n\n  # b\n", 1)]
+    #[case::indented_heading_in_footnote("[^a]: x\n\n    y\n\n   # b\n", 2)]
+    #[case::code_indented_hashes("a\n    # b\n\t# c\n", 1)]
     fn splits_at_block_boundaries(#[case] content: &str, #[case] expected: usize) {
         assert_eq!(chunks(content).len(), expected);
     }
@@ -225,6 +235,7 @@ mod tests {
     #[case::loose_list("1. a\n\n2. b\n\ntext\n\n- c\n")]
     #[case::setext("a\n\nb\n===\n")]
     #[case::table("| a |\n|---|\n| 1 |\n\n# b\n")]
+    #[case::heading_in_list_item("1. a\n   ## b\n1. a")]
     #[case::open_fence_before_quote("- ```\n\n> a")]
     #[case::table_header_like_definition("- a\n[a]\n\n[a]: /u\n|---|")]
     fn parses_like_the_whole_document(#[case] content: &str) {
@@ -233,9 +244,9 @@ mod tests {
 
     fn document() -> impl Strategy<Value = String> {
         let line = prop::sample::select(vec![
-            "", "", "a", "# a", "## b", "```", "  ```", "~~~~", "$$", "- a", "- ```", "1. a", "2. b", "  b", "    c",
-            "> a", "> ```", "<!--", "-->", "<div>", "<pre>", "</pre>", "---", "+++", "===", "| a |", "|---|", "[a]",
-            "[a]: /u", "x [^b]", "[^b]: y", "  <!--", "- <pre>",
+            "", "", "a", "# a", "## b", " # a", "   ## b", "```", "  ```", "~~~~", "$$", "- a", "- ```", "1. a",
+            "2. b", "  b", "    c", "> a", "> ```", "<!--", "-->", "<div>", "<pre>", "</pre>", "---", "+++", "===",
+            "| a |", "|---|", "[a]", "[a]: /u", "x [^b]", "[^b]: y", "  <!--", "- <pre>",
         ]);
         prop::collection::vec(line, 0..14).prop_map(|lines| lines.join("\n"))
     }

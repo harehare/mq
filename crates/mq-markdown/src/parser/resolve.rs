@@ -20,15 +20,36 @@ pub struct ReferenceLabels {
     pub(super) footnotes: FxHashSet<String>,
 }
 
-pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor, outer: &ReferenceLabels) -> Result<Vec<Node>, MdxError> {
-    let mut references = outer.clone();
-    collect(&blocks, &mut references);
+/// The identifiers of the content being parsed, and of the rest of the document.
+#[derive(Clone, Copy)]
+pub(super) struct References<'a> {
+    pub(super) local: &'a ReferenceLabels,
+    pub(super) outer: Option<&'a ReferenceLabels>,
+}
+
+impl References<'_> {
+    pub(super) fn has_definition(&self, ident: &str) -> bool {
+        self.local.definitions.contains(ident) || self.outer.is_some_and(|outer| outer.definitions.contains(ident))
+    }
+
+    pub(super) fn has_footnote(&self, ident: &str) -> bool {
+        self.local.footnotes.contains(ident) || self.outer.is_some_and(|outer| outer.footnotes.contains(ident))
+    }
+}
+
+pub(super) fn resolve(
+    blocks: Vec<Block>,
+    flavor: Flavor,
+    outer: Option<&ReferenceLabels>,
+) -> Result<Vec<Node>, MdxError> {
+    let mut local = ReferenceLabels::default();
+    collect(&blocks, &mut local);
 
     let mut nodes = Vec::new();
     flatten(
         blocks,
         Document {
-            references: &references,
+            references: References { local: &local, outer },
             flavor,
         },
         &mut nodes,

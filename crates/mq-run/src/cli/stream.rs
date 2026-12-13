@@ -30,6 +30,7 @@ pub(super) struct StreamBlocks {
     splitter: BlockSplitter,
     references: ReferenceLabels,
     options: ParseOptions,
+    blank_pending: bool,
 }
 
 impl StreamBlocks {
@@ -38,6 +39,7 @@ impl StreamBlocks {
             splitter: BlockSplitter::new(options),
             references: ReferenceLabels::default(),
             options,
+            blank_pending: false,
         }
     }
 
@@ -46,23 +48,39 @@ impl StreamBlocks {
     }
 
     pub(super) fn scan(&mut self, line: &str) {
-        if let Some(chunk) = self.splitter.push(line) {
+        for chunk in self.push(line) {
             chunk.collect_references(&mut self.references);
         }
     }
 
     pub(super) fn rewind(&mut self) {
-        let splitter = std::mem::replace(&mut self.splitter, BlockSplitter::new(self.options));
-        if let Some(chunk) = splitter.finish() {
+        if let Some(chunk) = self.finish() {
             chunk.collect_references(&mut self.references);
         }
     }
 
-    pub(super) fn push(&mut self, line: &str) -> Option<BlockChunk> {
-        self.splitter.push(line)
+    /// Adds a line split at `\n`, which holds several Markdown lines if it has a bare `\r`.
+    pub(super) fn push(&mut self, line: &str) -> Vec<BlockChunk> {
+        let mut chunks = Vec::new();
+        if std::mem::take(&mut self.blank_pending) {
+            chunks.extend(self.splitter.push(""));
+        }
+        let mut rest = line;
+        while let Some((head, tail)) = rest.split_once('\r') {
+            chunks.extend(self.splitter.push(head));
+            rest = tail;
+        }
+        // A final `\r` only adds a blank line if more input follows.
+        if rest.is_empty() && line.ends_with('\r') {
+            self.blank_pending = true;
+        } else {
+            chunks.extend(self.splitter.push(rest));
+        }
+        chunks
     }
 
     pub(super) fn finish(&mut self) -> Option<BlockChunk> {
+        self.blank_pending = false;
         std::mem::replace(&mut self.splitter, BlockSplitter::new(self.options)).finish()
     }
 

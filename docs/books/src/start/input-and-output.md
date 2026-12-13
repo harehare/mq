@@ -256,7 +256,7 @@ $ mq --skip 1 --limit 1 '.h2' a.md
 | Input | Piece |
 | ----- | ----- |
 | Markdown | Top level blocks. A long list or an unclosed code fence stays in one piece |
-| MDX | The whole input, so it is loaded at once |
+| MDX, or Markdown with `-F html` | The whole input, so it is loaded at once |
 | Others | Each line |
 
 A Markdown file is read twice, so references resolve to definitions that appear later in it. Markdown read from a pipe resolves references only to earlier definitions.
