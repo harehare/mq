@@ -119,8 +119,8 @@ pub(super) struct Context<'a> {
     pub(super) source: &'a InlineSource,
     pub(super) references: References<'a>,
     pub(super) flavor: Flavor,
-    /// Whether email addresses in plain text are linked: not inside link text, and not when there is no `@`
-    /// in the text, which is looked for once.
+    /// Whether email addresses in plain text are linked: not inside link text, and not when the text has
+    /// neither `@` nor `&`, which may start a reference to one. That is looked for once.
     pub(super) emails: bool,
     /// The first error in the content, which only MDX has.
     error: &'a RefCell<Option<MdxError>>,
@@ -157,7 +157,7 @@ pub(super) fn parse(source: &InlineSource, doc: Document<'_>) -> Result<Vec<Node
         source,
         references: doc.references,
         flavor: doc.flavor,
-        emails: doc.flavor.has_gfm() && source.text.contains('@'),
+        emails: doc.flavor.has_gfm() && memchr::memchr2(b'@', b'&', source.text.as_bytes()).is_some(),
         error: &error,
     };
     let mut scanner = Scanner {

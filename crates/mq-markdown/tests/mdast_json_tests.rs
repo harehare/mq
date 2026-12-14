@@ -40,3 +40,27 @@ proptest! {
         prop_assert_eq!(&json["type"], "root");
     }
 }
+
+#[rstest]
+#[case::decimal("a&#64;b.com")]
+#[case::hexadecimal("a&#x40;b.com")]
+#[case::named("a&commat;b.com")]
+fn links_email_with_encoded_at_sign(#[case] input: &str) {
+    let root = mdast::parse(input, &ParseOptions::default()).unwrap();
+    let json = serde_json::to_value(root).unwrap();
+    assert_eq!(json["children"][0]["children"][0]["url"], "mailto:a@b.com");
+}
+
+#[rstest]
+#[case::blank_line("[^a]:\n\nDone", 6)]
+#[case::blank_lines("[^a]:\n\n\nDone", 6)]
+#[case::trailing_space("[^a]: \n\nDone", 7)]
+#[case::non_ascii_label("[^é😀]:\n\nDone", 8)]
+fn empty_footnote_ends_on_its_own_line(#[case] input: &str, #[case] column: u64) {
+    let root = mdast::parse(input, &ParseOptions::default()).unwrap();
+    let json = serde_json::to_value(root).unwrap();
+    assert_eq!(
+        json["children"][0]["position"]["end"],
+        serde_json::json!({"line": 1, "column": column})
+    );
+}

@@ -157,9 +157,15 @@ fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<Node>, MdxError
                 let children = flow(footnote.children, context)?;
                 let mut position = context.skip_indent(footnote.position);
                 // The blank lines that follow are not part of the definition in mdast.
-                if let Some(last) = children.last().and_then(Node::position) {
-                    position.end = last.end.clone();
-                }
+                // An empty definition ends with its first line.
+                position.end = children.last().and_then(Node::position).map_or_else(
+                    || {
+                        let mut end = position.start.clone();
+                        end.column += to_u32(context.rest_of_line(&end).encode_utf16().count());
+                        end
+                    },
+                    |last| last.end.clone(),
+                );
                 frames.push(Node::FootnoteDefinition {
                     label: Some(inline::unescape(&footnote.label)),
                     identifier: footnote.ident,
