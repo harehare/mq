@@ -24,6 +24,7 @@ pub struct BlockSplitter {
     after_blank: bool,
     after_heading: bool,
     probe_from: usize,
+    indented_probe_from: usize,
 }
 
 /// Complete top level blocks of a document.
@@ -47,6 +48,7 @@ impl BlockSplitter {
             after_blank: false,
             after_heading: false,
             probe_from: 0,
+            indented_probe_from: 0,
         }
     }
 
@@ -84,7 +86,14 @@ impl BlockSplitter {
             && (is_heading(line)
                 || (!indented && (self.after_heading || (self.after_blank && !may_be_list_item(line)))));
 
-        if !starts_block || self.lines == 0 || self.frontmatter_close.is_some() || self.buffer.len() < self.probe_from {
+        // A list can reject an indented heading yet end at the next unindented one, so each kind of probe
+        // backs off on its own.
+        let probe_from = if indented {
+            self.indented_probe_from
+        } else {
+            self.probe_from
+        };
+        if !starts_block || self.lines == 0 || self.frontmatter_close.is_some() || self.buffer.len() < probe_from {
             return None;
         }
 
@@ -92,7 +101,12 @@ impl BlockSplitter {
         if self.is_closed(if indented { line } else { PROBE }) {
             Some(self.take(Some(line)))
         } else {
-            self.probe_from = self.buffer.len() * 2;
+            let next_probe = self.buffer.len() * 2;
+            if indented {
+                self.indented_probe_from = next_probe;
+            } else {
+                self.probe_from = next_probe;
+            }
             None
         }
     }
@@ -121,6 +135,7 @@ impl BlockSplitter {
         self.lines = 0;
         self.frontmatter = false;
         self.probe_from = 0;
+        self.indented_probe_from = 0;
         chunk
     }
 }
@@ -217,6 +232,15 @@ mod tests {
     #[case::code_indented_hashes("a\n    # b\n\t# c\n", 1)]
     fn splits_at_block_boundaries(#[case] content: &str, #[case] expected: usize) {
         assert_eq!(chunks(content).len(), expected);
+    }
+
+    #[rstest]
+    #[case::after_nested_heading("- a long list item\n  # b\n# c\n# d\n", &["- a long list item\n  # b\n", "# c\n"])]
+    #[case::open_fence("```\n  # a\n# b\n  # c\n# d\n", &[])]
+    fn push_returns_parts_before_the_end(#[case] content: &str, #[case] expected: &[&str]) {
+        let mut splitter = BlockSplitter::new(ParseOptions::default());
+        let pushed: Vec<BlockChunk> = content.lines().filter_map(|line| splitter.push(line)).collect();
+        assert_eq!(pushed.iter().map(BlockChunk::text).collect::<Vec<_>>(), expected);
     }
 
     #[rstest]
