@@ -78,6 +78,8 @@ pub(super) enum Item {
         start: usize,
         end: usize,
         prefixed: bool,
+        /// The address, with escapes and character references decoded.
+        address: Box<str>,
     },
     /// A JSX tag in MDX. Tags are paired when the items become nodes.
     Jsx(TextTag),
@@ -262,9 +264,14 @@ pub(super) fn to_nodes(items: Vec<Item>, context: &Context<'_>) -> Vec<Node> {
                 }
                 continue;
             }
-            Item::Email { start, end, prefixed } => {
+            Item::Email {
+                start,
+                end,
+                prefixed,
+                address,
+            } => {
                 finish(&mut current, &mut nodes);
-                let text = &src[start..end];
+                let text: &str = &address;
                 let position = Some(context.position(start, end));
                 nodes.push(Node::from(crate::node::Link {
                     url: crate::node::Url(if prefixed {
