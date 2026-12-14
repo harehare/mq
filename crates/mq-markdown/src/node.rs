@@ -1641,7 +1641,9 @@ impl Node {
             | Node::TableRow(TableRow { values, .. })
             | Node::Strong(Strong { values, .. })
             | Node::Heading(Heading { values, .. }) => Some(values),
+            Node::Link(n) => Some(&mut n.values),
             Node::LinkRef(n) => Some(&mut n.values),
+            Node::Footnote(n) => Some(&mut n.values),
             #[cfg(feature = "callout")]
             Node::Callout(n) => Some(&mut n.values),
             Node::MdxJsxFlowElement(n) => Some(&mut n.children),
@@ -1666,6 +1668,8 @@ impl Node {
     }
 
     /// The children addressable by index, see [`Self::find_at_index`].
+    ///
+    /// Covers the same nodes as `editable_values_mut`, so every index read here can be edited.
     pub fn indexable_children(&self) -> &[Node] {
         match self {
             Self::Blockquote(v) => &v.values,
@@ -1676,8 +1680,13 @@ impl Node {
             Self::List(v) => &v.values,
             Self::TableCell(v) => &v.values,
             Self::TableRow(v) => &v.values,
+            Self::Link(v) => &v.values,
+            Self::LinkRef(v) => &v.values,
+            Self::Footnote(v) => &v.values,
             #[cfg(feature = "callout")]
             Self::Callout(v) => &v.values,
+            Self::MdxJsxFlowElement(v) => &v.children,
+            Self::MdxJsxTextElement(v) => &v.children,
             _ => &[],
         }
     }

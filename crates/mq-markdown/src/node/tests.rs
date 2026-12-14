@@ -1215,6 +1215,18 @@ fn test_find_at_index(#[case] node: Node, #[case] index: usize, #[case] expected
 }
 
 #[rstest]
+#[case::link(Node::Link(Box::new(Link{url: Url::new("/url".to_string()), title: None, values: vec!["old".into()], position: None})))]
+#[case::footnote(Node::Footnote(Box::new(Footnote{ident: "id".to_string(), values: vec!["old".into()], position: None})))]
+#[case::link_ref(Node::LinkRef(Box::new(LinkRef{ident: "id".to_string(), label: Some("id".to_string()), values: vec!["old".into()], position: None})))]
+#[case::mdx_flow(Node::MdxJsxFlowElement(Box::new(MdxJsxFlowElement{name: Some("Foo".into()), attributes: Vec::new(), children: vec!["old".into()], position: None})))]
+#[case::mdx_text(Node::MdxJsxTextElement(Box::new(MdxJsxTextElement{name: Some("Foo".into()), attributes: Vec::new(), children: vec!["old".into()], position: None})))]
+fn test_map_child_at_found_index(#[case] node: Node) {
+    assert_eq!(node.find_at_index(0), Some("old".into()));
+    let updated = node.map_child_at(0, |child| child.with_value("new"));
+    assert_eq!(updated.find_at_index(0), Some("new".into()));
+}
+
+#[rstest]
 #[case(Node::Blockquote(Blockquote{values: vec!["test".to_string().into()], position: None}),
        Node::Fragment(Fragment{values: vec!["test".to_string().into()]}))]
 #[case(Node::Delete(Delete{values: vec!["test".to_string().into()], position: None}),
