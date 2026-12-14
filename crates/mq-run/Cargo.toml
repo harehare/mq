@@ -81,12 +81,10 @@ path = "src/bin/dbg.rs"
 required-features = ["debugger"]
 
 [package.metadata.binstall]
-pkg-fmt = "bin"
-pkg-url = "{ repo }/releases/download/v{ version }/mq-{ target }{ binary-ext }"
+pkg-fmt = "tgz"
+pkg-url = "{ repo }/releases/download/v{ version }/mq-run-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
 disabled-strategies = ["quick-install"]
-
-[package.metadata.binstall.overrides.mq-dbg]
-pkg-url = "{ disabled }"
 
 [package.metadata.deb]
 assets = [
