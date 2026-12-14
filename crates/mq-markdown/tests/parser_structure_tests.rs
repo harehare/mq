@@ -34,6 +34,8 @@ fn outline(nodes: &[Node]) -> String {
 #[case::strikethrough("~~a~~", r#"delete(text"a")"#)]
 #[case::code_span("`a`", r#"code_inline"a""#)]
 #[case::code_span_crlf("``\r\nfoo\r\n``", r#"code_inline"foo""#)]
+#[case::empty_item_in_new_quote(">a\n>> -\n    b", r#"blockquote(text"a",blockquote(list"")) | code"b""#)]
+#[case::empty_item_in_new_quote_after_blank("> a\n> > -\n    b", r#"blockquote(text"a",blockquote(list"")) | code"b""#)]
 #[case::math_inline("$a$", r#"math_inline"a""#)]
 #[case::hard_break("a  \nb", r#"text"a" | break"" | text"b""#)]
 #[case::inline_html("<b>x</b>", r#"html"<b>" | text"x" | html"</b>""#)]
