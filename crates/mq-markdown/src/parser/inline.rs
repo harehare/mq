@@ -846,10 +846,19 @@ impl Scanner<'_> {
 /// The value of a code or math span: the content as it is, except that one space or line ending is
 /// removed from both ends when both have one and the content is not only spaces and line endings.
 fn span_value(content: &str) -> SmolStr {
-    let is_space = |b: &u8| matches!(b, b' ' | b'\n');
-    let bytes = content.as_bytes();
-    if bytes.len() > 2 && is_space(&bytes[0]) && is_space(&bytes[bytes.len() - 1]) && !bytes.iter().all(is_space) {
-        SmolStr::new(&content[1..content.len() - 1])
+    // A `\r\n` is one line ending.
+    let start = if content.starts_with("\r\n") {
+        2
+    } else {
+        usize::from(content.starts_with([' ', '\n', '\r']))
+    };
+    let end = if content.ends_with("\r\n") {
+        2
+    } else {
+        usize::from(content.ends_with([' ', '\n', '\r']))
+    };
+    if start > 0 && end > 0 && !content.bytes().all(|b| matches!(b, b' ' | b'\n' | b'\r')) {
+        SmolStr::new(&content[start..content.len() - end])
     } else {
         SmolStr::new(content)
     }
