@@ -59,6 +59,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build
         run: just build-target ${{ matrix.target }}
+      - name: Package mq-run for cargo binstall
+        working-directory: target/${{ matrix.target }}/release
+        env:
+          COPYFILE_DISABLE: "1" # Omit macOS metadata entries.
+        run: tar -czf mq-run-${{ matrix.asset_name }}.tar.gz mq${{ matrix.ext }} mq-dbg${{ matrix.ext }}
+      - name: Verify both binaries in the mq-run archive
+        working-directory: target/${{ matrix.target }}/release
+        shell: bash
+        run: |
+          archive=mq-run-${{ matrix.asset_name }}.tar.gz
+          test "$(tar -tzf "$archive" | wc -l)" -eq 2
+          for bin in mq${{ matrix.ext }} mq-dbg${{ matrix.ext }}; do
+            tar -xOzf "$archive" "$bin" | cmp "$bin" -
+          done
       - name: Rename artifact
         run: |
           mv target/${{ matrix.target }}/release/mq${{ matrix.ext }} target/${{ matrix.target }}/release/mq-${{ matrix.asset_name}}${{ matrix.ext }}
@@ -74,6 +88,7 @@ jobs:
         with:
           name: mq-${{ matrix.asset_name }}
           path: |
+            target/${{ matrix.target }}/release/mq-run-${{ matrix.asset_name }}.tar.gz
             target/${{ matrix.target }}/release/mq-${{ matrix.asset_name}}${{ matrix.ext }}
             target/${{ matrix.target }}/release/mq-dbg-${{ matrix.asset_name}}${{ matrix.ext }}
             target/${{ matrix.target }}/release/mq-lsp-${{ matrix.asset_name }}${{ matrix.ext }}
