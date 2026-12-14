@@ -1359,7 +1359,7 @@ fn autolink_target(url: &str, values: &[Node]) -> Option<String> {
 }
 
 /// Whether `rest`, the text after an `&`, reads as the rest of a character reference.
-fn starts_reference(rest: &str) -> bool {
+pub fn starts_reference(rest: &str) -> bool {
     let name = match rest.strip_prefix('#') {
         Some(number) => match number.strip_prefix(['x', 'X']) {
             Some(hex) => hex

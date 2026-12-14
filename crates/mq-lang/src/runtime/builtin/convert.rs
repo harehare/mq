@@ -563,11 +563,12 @@ pub(super) fn markdown_escape(input: &str, context: MarkdownEscapeContext) -> Re
 }
 
 /// Escapes a character with inline Markdown significance (emphasis, strikethrough, code
-/// spans, links/images, raw HTML/autolinks). The backslash itself is escaped first, since
-/// it is the escape character.
+/// spans, links/images, raw HTML/autolinks, character references). The backslash itself is
+/// escaped first, since it is the escape character. `rest` is the text following `c`.
 #[inline(always)]
-fn escape_markdown_inline_char(c: char, out: &mut String) {
+fn escape_markdown_inline_char(c: char, rest: &str, out: &mut String) {
     match c {
+        '&' if mq_markdown::starts_reference(rest) => out.push_str("\\&"),
         '\\' | '`' | '*' | '_' | '~' | '[' | ']' | '<' => {
             out.push('\\');
             out.push(c);
@@ -576,14 +577,21 @@ fn escape_markdown_inline_char(c: char, out: &mut String) {
     }
 }
 
+/// [`escape_markdown_inline_char`] for every character of `input`.
+fn escape_markdown_inline(input: &str, out: &mut String) {
+    for (i, c) in input.char_indices() {
+        escape_markdown_inline_char(c, &input[i + c.len_utf8()..], out);
+    }
+}
+
 /// Escapes inline Markdown-significant characters, collapsing line breaks to spaces since
 /// the result must stay on a single line.
 fn escape_markdown_inline_singleline(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for c in input.chars() {
+    for (i, c) in input.char_indices() {
         match c {
             '\n' | '\r' => out.push(' '),
-            c => escape_markdown_inline_char(c, &mut out),
+            c => escape_markdown_inline_char(c, &input[i + c.len_utf8()..], &mut out),
         }
     }
     out
@@ -593,11 +601,11 @@ fn escape_markdown_inline_singleline(input: &str) -> String {
 /// line breaks to spaces since a cell cannot contain either.
 fn escape_markdown_table_cell(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for c in input.chars() {
+    for (i, c) in input.char_indices() {
         match c {
             '\n' | '\r' => out.push(' '),
             '|' => out.push_str("\\|"),
-            c => escape_markdown_inline_char(c, &mut out),
+            c => escape_markdown_inline_char(c, &input[i + c.len_utf8()..], &mut out),
         }
     }
     out
@@ -651,14 +659,10 @@ fn escape_markdown_text_line_body(rest: &str, out: &mut String) {
         Some(marker_len) => {
             out.push_str(&rest[..marker_len]);
             out.push('\\');
-            for c in rest[marker_len..].chars() {
-                escape_markdown_inline_char(c, out);
-            }
+            escape_markdown_inline(&rest[marker_len..], out);
         }
         None => {
-            for c in rest.chars() {
-                escape_markdown_inline_char(c, out);
-            }
+            escape_markdown_inline(rest, out);
         }
     }
 }

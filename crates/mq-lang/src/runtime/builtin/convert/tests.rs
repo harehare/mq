@@ -226,6 +226,9 @@ fn test_html_escape_unescape_round_trip(#[case] input: &str) {
 #[case("    four spaces", "&#32;&#32;&#32;&#32;four spaces")]
 #[case("\tone tab", "&#9;one tab")]
 #[case("   \tspaces then tab", "&#32;&#32;&#32;&#9;spaces then tab")]
+#[case("&copy; &#169; &#xA9;", r"\&copy; \&#169; \&#xA9;")]
+#[case("> &copy;", r"\> \&copy;")]
+#[case("R&D; a & b", r"R\&D; a & b")]
 fn test_markdown_escape_text(#[case] input: &str, #[case] expected: &str) {
     let result = markdown_escape(input, MarkdownEscapeContext::Text).unwrap();
     assert_eq!(result, RuntimeValue::String(Shared::new(expected.to_string())));

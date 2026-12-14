@@ -95,7 +95,7 @@ pub use node::{
     List, ListMarker, ListStyle, Math, MathInline, MdxAttributeContent, MdxAttributeValue, MdxFlowExpression, MdxJsEsm,
     MdxJsxAttribute, MdxJsxFlowElement, MdxJsxTextElement, MdxTextExpression, Node, Point, Position, RenderOptions,
     SetAttrError, Strong, TableAlign, TableAlignKind, TableCell, TableRow, Text, TextEdit, Title, TitleSurroundStyle,
-    Toml, Url, UrlSurroundStyle, Yaml, attr_value::AttrValue, separated_from,
+    Toml, Url, UrlSurroundStyle, Yaml, attr_value::AttrValue, separated_from, starts_reference,
 };
 pub use node_kind::{AttrSpec, AttrType, NodeKind};
 pub use parser::{MdxDiagnostic, MdxError, MdxErrorKind, MdxFound, MdxPlace};

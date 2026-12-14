@@ -15,7 +15,7 @@ mod attr;
 pub use attr::SetAttrError;
 pub mod attr_value;
 mod render;
-pub use render::separated_from;
+pub use render::{separated_from, starts_reference};
 mod text;
 pub(crate) use render::{
     for_html, indent_lines, list_own_prefix_width, opens_text, reindent_all_lines, render_before, render_cell_values,

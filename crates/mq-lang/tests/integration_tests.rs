@@ -2900,6 +2900,10 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::to_math_inline_simple(r##"to_math_inline("E=mc^2")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::MathInline(mq_markdown::MathInline{value: "E=mc^2".to_string().into(), position: None}))].into()))]
 #[case::to_md_list_simple(r##"to_md_list("item", 1)"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::List(mq_markdown::List{ marker: None, start: None, spread: false,values: vec!["item".to_string().into()], index: 0, ordered: false, level: 1, checked: None, position: None}))].into()))]
 #[case::update_table_row_cell(r#"to_md_table_row("a", "b") | get(1) | update("X") | to_string"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("|a|X|".to_string()))].into()))]
+#[case::update_table_row_negative_index(r#"to_md_table_row("ab", "c") | get(-2) | update("X") | to_string"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("|X|c|".to_string()))].into()))]
+#[case::update_table_row_last_cell(r#"to_md_table_row("ab", "c") | get(-1) | update("X") | to_string"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("|ab|X|".to_string()))].into()))]
+#[case::get_table_row_past_end(r#"to_md_table_row("ab", "c") | get(2)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::NONE].into()))]
+#[case::get_table_row_before_start(r#"to_md_table_row("ab", "c") | get(-3)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::NONE].into()))]
 #[case::to_md_table_row_simple(r##"to_md_table_row("a", "b")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::TableRow(mq_markdown::TableRow{values: vec![
     mq_markdown::Node::TableCell(mq_markdown::TableCell{row: 0, column: 0, values: vec!["a".to_string().into()], position: None}),
     mq_markdown::Node::TableCell(mq_markdown::TableCell{row: 0, column: 1, values: vec!["b".to_string().into()], position: None}),

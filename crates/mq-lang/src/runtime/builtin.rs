@@ -1321,6 +1321,10 @@ fn markdown_escape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Sha
         }
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(context)] => {
             let context = convert::MarkdownEscapeContext::try_from(context.as_str())?;
+            // Nothing is escaped for code, so the text must not be marked as escaped.
+            if matches!(context, convert::MarkdownEscapeContext::Code) {
+                return Ok(std::mem::take(node));
+            }
             node.markdown_node()
                 .map(|md| {
                     let md = md.map_escaped_text(&mut |s| match convert::markdown_escape(s, context)? {
@@ -4153,8 +4157,11 @@ pub(crate) fn get_value(target: &mut RuntimeValue, key: &RuntimeValue) -> Result
             .map(|b| RuntimeValue::Number((*b as i64).into()))
             .unwrap_or(RuntimeValue::NONE)),
         (RuntimeValue::Markdown(node, _), RuntimeValue::Number(i)) => {
-            let len = node.value().chars().count();
-            match resolve_index(*i, len).and_then(runtime_value::Selector::index) {
+            // The selector addresses a child, so negative indexes count children.
+            let len = node.children().len();
+            let index =
+                resolve_index(*i, len).filter(|&i| i < len || !matches!(**node, mq_markdown::Node::TableRow(_)));
+            match index.and_then(runtime_value::Selector::index) {
                 Some(sel) => Ok(RuntimeValue::Markdown(std::mem::take(node), Some(sel))),
                 None => Ok(RuntimeValue::NONE),
             }

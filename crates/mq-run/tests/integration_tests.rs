@@ -360,6 +360,16 @@ fn test_compact_rejected_without_json_format() {
     "# Read [user_name](guide.md)",
     Some("# Read [user\\_name](guide.md)\n")
 )]
+#[case::update_parts_markdown_escape_reference(
+    vec!["--unbuffered", "--update", r#".h | markdown_escape("text")"#],
+    "# Read [&amp;copy; a_b](guide.md)\n",
+    Some("# Read [\\&copy; a\\_b](guide.md)\n")
+)]
+#[case::update_parts_markdown_escape_code(
+    vec!["--unbuffered", "--update", r#".h | markdown_escape("code")"#],
+    "# \\*a\\* [&amp;copy;](guide.md)\n",
+    Some("# \\*a\\* [\\&copy;](guide.md)\n")
+)]
 #[case::update_parts_append_after_code(
     vec!["--unbuffered", "--update", r#".h | gsub("$", "!")"#],
     "# Hello `w`",
