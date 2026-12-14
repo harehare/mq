@@ -4157,11 +4157,11 @@ pub(crate) fn get_value(target: &mut RuntimeValue, key: &RuntimeValue) -> Result
             .map(|b| RuntimeValue::Number((*b as i64).into()))
             .unwrap_or(RuntimeValue::NONE)),
         (RuntimeValue::Markdown(node, _), RuntimeValue::Number(i)) => {
-            // The selector addresses a child, so negative indexes count children.
-            let len = node.children().len();
-            let index =
-                resolve_index(*i, len).filter(|&i| i < len || !matches!(**node, mq_markdown::Node::TableRow(_)));
-            match index.and_then(runtime_value::Selector::index) {
+            let len = node.indexable_children().len();
+            match resolve_index(*i, len)
+                .filter(|&i| i < len)
+                .and_then(runtime_value::Selector::index)
+            {
                 Some(sel) => Ok(RuntimeValue::Markdown(std::mem::take(node), Some(sel))),
                 None => Ok(RuntimeValue::NONE),
             }

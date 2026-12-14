@@ -1665,21 +1665,26 @@ impl Node {
         }
     }
 
+    /// The children addressable by index, see [`Self::find_at_index`].
+    pub fn indexable_children(&self) -> &[Node] {
+        match self {
+            Self::Blockquote(v) => &v.values,
+            Self::Delete(v) => &v.values,
+            Self::Emphasis(v) => &v.values,
+            Self::Strong(v) => &v.values,
+            Self::Heading(v) => &v.values,
+            Self::List(v) => &v.values,
+            Self::TableCell(v) => &v.values,
+            Self::TableRow(v) => &v.values,
+            #[cfg(feature = "callout")]
+            Self::Callout(v) => &v.values,
+            _ => &[],
+        }
+    }
+
     /// Returns the child at `index`, if any.
     pub fn find_at_index(&self, index: usize) -> Option<Node> {
-        match self {
-            Self::Blockquote(v) => v.values.get(index).cloned(),
-            Self::Delete(v) => v.values.get(index).cloned(),
-            Self::Emphasis(v) => v.values.get(index).cloned(),
-            Self::Strong(v) => v.values.get(index).cloned(),
-            Self::Heading(v) => v.values.get(index).cloned(),
-            Self::List(v) => v.values.get(index).cloned(),
-            Self::TableCell(v) => v.values.get(index).cloned(),
-            Self::TableRow(v) => v.values.get(index).cloned(),
-            #[cfg(feature = "callout")]
-            Self::Callout(v) => v.values.get(index).cloned(),
-            _ => None,
-        }
+        self.indexable_children().get(index).cloned()
     }
 
     /// Returns the text content of the node.

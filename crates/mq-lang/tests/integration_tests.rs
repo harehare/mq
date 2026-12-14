@@ -2904,6 +2904,8 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::update_table_row_last_cell(r#"to_md_table_row("ab", "c") | get(-1) | update("X") | to_string"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("|ab|X|".to_string()))].into()))]
 #[case::get_table_row_past_end(r#"to_md_table_row("ab", "c") | get(2)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::NONE].into()))]
 #[case::get_table_row_before_start(r#"to_md_table_row("ab", "c") | get(-3)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::NONE].into()))]
+#[case::get_missing_markdown_child(r#"to_h("hello", 1) | get(1) | to_string"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("".to_string()))].into()))]
+#[case::markdown_escape_code_missing_child(r#"to_h("hello", 1) | get(1) | markdown_escape("code") | to_string"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("".to_string()))].into()))]
 #[case::to_md_table_row_simple(r##"to_md_table_row("a", "b")"##, vec![RuntimeValue::None], Ok(vec![RuntimeValue::new_markdown(mq_markdown::Node::TableRow(mq_markdown::TableRow{values: vec![
     mq_markdown::Node::TableCell(mq_markdown::TableCell{row: 0, column: 0, values: vec!["a".to_string().into()], position: None}),
     mq_markdown::Node::TableCell(mq_markdown::TableCell{row: 0, column: 1, values: vec!["b".to_string().into()], position: None}),

@@ -1360,20 +1360,16 @@ fn autolink_target(url: &str, values: &[Node]) -> Option<String> {
 
 /// Whether `rest`, the text after an `&`, reads as the rest of a character reference.
 pub fn starts_reference(rest: &str) -> bool {
-    let name = match rest.strip_prefix('#') {
+    let (name, is_valid): (&str, fn(&u8) -> bool) = match rest.strip_prefix('#') {
         Some(number) => match number.strip_prefix(['x', 'X']) {
-            Some(hex) => hex
-                .split_once(';')
-                .map(|(digits, _)| (digits, char::is_ascii_hexdigit as fn(&char) -> bool)),
-            None => number
-                .split_once(';')
-                .map(|(digits, _)| (digits, char::is_ascii_digit as fn(&char) -> bool)),
+            Some(hex) => (hex, u8::is_ascii_hexdigit),
+            None => (number, u8::is_ascii_digit),
         },
-        None => rest
-            .split_once(';')
-            .map(|(name, _)| (name, char::is_ascii_alphanumeric as fn(&char) -> bool)),
+        None => (rest, u8::is_ascii_alphanumeric),
     };
-    name.is_some_and(|(name, is_valid)| !name.is_empty() && name.chars().all(|c| is_valid(&c)))
+    // Stops at the first invalid byte: searching for `;` first is quadratic over many `&`.
+    let len = name.bytes().take_while(is_valid).count();
+    len > 0 && name.as_bytes().get(len) == Some(&b';')
 }
 
 fn is_email_local(c: char) -> bool {
@@ -1517,6 +1513,17 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::named("amp; x", true)]
+    #[case::decimal("#38;", true)]
+    #[case::hex("#x26;", true)]
+    #[case::empty(";", false)]
+    #[case::invalid_byte("a=b;", false)]
+    #[case::unterminated("amp", false)]
+    fn test_starts_reference(#[case] rest: &str, #[case] expected: bool) {
+        assert_eq!(starts_reference(rest), expected);
+    }
 
     #[rstest]
     #[case::heading_marker("## not a heading", "\\## not a heading")]
