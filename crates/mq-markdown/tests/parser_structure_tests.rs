@@ -36,6 +36,7 @@ fn outline(nodes: &[Node]) -> String {
 #[case::code_span_crlf("``\r\nfoo\r\n``", r#"code_inline"foo""#)]
 #[case::empty_item_in_new_quote(">a\n>> -\n    b", r#"blockquote(text"a",blockquote(list"")) | code"b""#)]
 #[case::empty_item_in_new_quote_after_blank("> a\n> > -\n    b", r#"blockquote(text"a",blockquote(list"")) | code"b""#)]
+#[case::html_after_partial_tab("* <div>\n\tx", "list(html\"<div>\\n  x\")")]
 #[case::math_inline("$a$", r#"math_inline"a""#)]
 #[case::hard_break("a  \nb", r#"text"a" | break"" | text"b""#)]
 #[case::inline_html("<b>x</b>", r#"html"<b>" | text"x" | html"</b>""#)]
