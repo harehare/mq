@@ -4608,6 +4608,37 @@ fn all_symbols_impl(_: &Ident, _: &RuntimeValue, _: Args, _: &SharedEnv) -> Resu
     )))
 }
 
+/// Converts one top-level node at a time, so that only one of them exists as JSON at once.
+#[cfg(feature = "mdast")]
+fn mdast_value(mut root: mq_markdown::mdast::Node) -> serde_json::Result<RuntimeValue> {
+    let children = match &mut root {
+        mq_markdown::mdast::Node::Root { children, .. } => std::mem::take(children),
+        _ => Vec::new(),
+    };
+    let children = children
+        .into_iter()
+        .map(|child| serde_json::to_value(child).map(RuntimeValue::from))
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    let mut value = RuntimeValue::from(serde_json::to_value(root)?);
+    if let RuntimeValue::Dict(map) = &mut value {
+        Shared::make_mut(map).insert(Ident::new("children"), RuntimeValue::Array(Shared::new(children)));
+    }
+    Ok(value)
+}
+
+#[cfg(feature = "mdast")]
+#[mq_macros::mq_fn(name = "to_mdast", params = Fixed(1))]
+fn to_mdast_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    match args.as_mut_slice() {
+        [RuntimeValue::String(s)] => mq_markdown::mdast::parse(s, &Default::default())
+            .map_err(|e| e.to_string())
+            .and_then(|root| mdast_value(root).map_err(|e| e.to_string()))
+            .map_err(|e| Error::Runtime(format!("Failed to parse markdown: {e}"))),
+        [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
+        _ => Err(invalid_arity(ident, 1, args.len())),
+    }
+}
+
 #[mq_macros::mq_fn(name = "to_markdown", params = Fixed(1))]
 fn to_markdown_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
@@ -6630,6 +6661,8 @@ mq_macros::builtin_dispatch! {
     ALL_SYMBOLS,
     TO_MARKDOWN,
     TO_MDX,
+    #[cfg(feature = "mdast")]
+    TO_MDAST,
     _GET_MARKDOWN_POSITION,
     _CSV_PARSE,
     _LEVENSHTEIN_DISTANCE,

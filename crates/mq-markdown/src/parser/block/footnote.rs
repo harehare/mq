@@ -88,6 +88,8 @@ pub(super) fn footnote(
     };
     blocks.push(Block::Footnote(FootnoteBlock {
         ident: inline::normalize(marker.label),
+        #[cfg(feature = "mdast")]
+        label: marker.label.to_string(),
         children: parse_blocks(&inner, depth + 1, interrupting),
         position,
     }));

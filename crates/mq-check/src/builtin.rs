@@ -1706,6 +1706,10 @@ fn register_markdown(ctx: &mut InferenceContext) {
     let a = ctx.fresh_var();
     register_unary(ctx, "to_mdx", Type::Var(a), Type::array(Type::markdown()));
 
+    // string -> dict (mdast tree)
+    let a = ctx.fresh_var();
+    register_unary(ctx, "to_mdast", Type::String, Type::dict(Type::String, Type::Var(a)));
+
     // string (HTML) -> array(markdown)
     register_unary(ctx, "from_html", Type::String, Type::array(Type::markdown()));
 

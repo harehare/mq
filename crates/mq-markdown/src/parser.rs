@@ -20,6 +20,8 @@ mod mdx;
 mod mdx_flow;
 mod render_html;
 mod resolve;
+#[cfg(feature = "mdast")]
+mod resolve_mdast;
 mod scan;
 mod split;
 mod table;
@@ -45,6 +47,16 @@ pub(crate) fn parse_with(content: &str, frontmatter: bool) -> miette::Result<Vec
     let content = content.as_ref();
     let blocks = block::parse(content, Flavor::Markdown, frontmatter, 1);
     resolve::resolve(blocks, Flavor::Markdown, None)
+        .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
+}
+
+/// Parses `content` into an mdast tree.
+#[cfg(feature = "mdast")]
+pub(crate) fn parse_mdast(content: &str, frontmatter: bool, mdx: bool) -> miette::Result<crate::mdast::Node> {
+    let content = replace_nul(content);
+    let content = content.as_ref();
+    let flavor = if mdx { Flavor::Mdx } else { Flavor::Markdown };
+    resolve_mdast::resolve(content, block::parse(content, flavor, frontmatter), flavor)
         .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 

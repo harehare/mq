@@ -1,6 +1,6 @@
 //! Link reference definitions: `[label]: destination "title"` at the start of a paragraph.
 
-use super::inline::{destination, normalize, remove_line_indent, title_at, unescape};
+use super::inline::{destination, normalize, title_at, unescape};
 use super::scan::{eol_len, skip_blanks, skip_blanks_and_eol};
 use super::tree::InlineSource;
 use crate::node::{Definition, Node, Position, Title, Url};
@@ -69,7 +69,7 @@ fn parse_one(text: &str, pos: usize) -> Option<Parsed> {
     };
 
     Some(Parsed {
-        label: unescape(&remove_line_indent(raw_label)),
+        label: unescape(raw_label),
         ident: normalize(raw_label),
         url,
         title,

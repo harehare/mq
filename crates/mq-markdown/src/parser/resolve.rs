@@ -7,7 +7,7 @@ use super::inline::{self, Document, MAX_NESTING};
 use super::mdx::TagKind;
 use super::tree::{Block, InlineBlock, InlineKind, JsxTag, ListBlock, QuoteBlock, TableItem};
 use crate::node::{
-    Blockquote, Footnote, Heading, Level, List, MdxJsxFlowElement, Node, Position, TableAlign, TableCell,
+    Blockquote, Footnote, Heading, Level, List, MdxJsxFlowElement, Node, Point, Position, TableAlign, TableCell,
 };
 use rustc_hash::FxHashSet;
 
@@ -76,25 +76,34 @@ pub(super) fn collect(blocks: &[Block], references: &mut ReferenceLabels) {
 
 /// The JSX elements that are open while blocks are turned into nodes, and the nodes inside the
 /// innermost one.
-struct Frames {
-    open: Vec<(JsxTag, Vec<Node>)>,
-    root: Vec<Node>,
+pub(super) struct Frames<T> {
+    open: Vec<(JsxTag, Vec<T>)>,
+    root: Vec<T>,
+    element: fn(JsxTag, Vec<T>, Option<Point>) -> T,
 }
 
-impl Frames {
+impl<T> Frames<T> {
+    pub(super) fn new(capacity: usize, element: fn(JsxTag, Vec<T>, Option<Point>) -> T) -> Self {
+        Self {
+            open: Vec::new(),
+            root: Vec::with_capacity(capacity),
+            element,
+        }
+    }
+
     /// The node list of the innermost open element, or the root.
-    fn target(&mut self) -> &mut Vec<Node> {
+    pub(super) fn target(&mut self) -> &mut Vec<T> {
         match self.open.last_mut() {
             Some((_, children)) => children,
             None => &mut self.root,
         }
     }
 
-    fn push(&mut self, node: Node) {
+    pub(super) fn push(&mut self, node: T) {
         self.target().push(node);
     }
 
-    fn tag(&mut self, tag: JsxTag) -> Result<(), MdxError> {
+    pub(super) fn tag(&mut self, tag: JsxTag) -> Result<(), MdxError> {
         match tag.kind {
             TagKind::Open if self.open.len() >= MAX_NESTING => {
                 return Err(MdxError::new(
@@ -103,7 +112,10 @@ impl Frames {
                 ));
             }
             TagKind::Open => self.open.push((tag, Vec::new())),
-            TagKind::SelfClosing => self.push(element(tag, Vec::new(), None)),
+            TagKind::SelfClosing => {
+                let node = (self.element)(tag, Vec::new(), None);
+                self.push(node);
+            }
             TagKind::Close => {
                 let Some((open, children)) = self.open.pop() else {
                     return Err(MdxError::new(
@@ -122,14 +134,30 @@ impl Frames {
                     ));
                 }
                 let end = tag.position.end;
-                self.push(element(open, children, Some(end)));
+                let node = (self.element)(open, children, Some(end));
+                self.push(node);
             }
         }
         Ok(())
     }
+
+    /// The nodes of the root, or an error when an element is still open.
+    pub(super) fn finish(mut self) -> Result<Vec<T>, MdxError> {
+        if let Some((open, _)) = self.open.pop() {
+            let opened_at = open.position.start;
+            return Err(MdxError::new(
+                MdxErrorKind::UnclosedFlowElement {
+                    name: open.name,
+                    opened_at: opened_at.clone(),
+                },
+                Some(opened_at),
+            ));
+        }
+        Ok(self.root)
+    }
 }
 
-fn element(tag: JsxTag, children: Vec<Node>, end: Option<crate::node::Point>) -> Node {
+fn element(tag: JsxTag, children: Vec<Node>, end: Option<Point>) -> Node {
     Node::from(MdxJsxFlowElement {
         children,
         position: Some(Position {
@@ -142,10 +170,7 @@ fn element(tag: JsxTag, children: Vec<Node>, end: Option<crate::node::Point>) ->
 }
 
 fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Result<(), MdxError> {
-    let mut frames = Frames {
-        open: Vec::new(),
-        root: Vec::with_capacity(blocks.len()),
-    };
+    let mut frames = Frames::new(blocks.len(), element);
 
     // A paragraph becomes all of its inline nodes, so the count is only known once blocks are converted.
     // Reserving once from the rate of the first blocks avoids doubling a list of millions of nodes.
@@ -166,7 +191,15 @@ fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Resu
             }
         }
         match block {
-            Block::Node(node) => frames.push(node),
+            Block::Node(mut node) => {
+                // The lines of a label keep their indentation in the block tree.
+                if let Node::Definition(definition) = &mut node
+                    && let Some(label) = definition.label.as_mut().filter(|label| label.contains(['\n', '\r']))
+                {
+                    *label = inline::remove_line_indent(label).into_owned();
+                }
+                frames.push(node);
+            }
             Block::Fenced(fenced) => frames.push(fenced.node),
             Block::Inline(block) => inline_block(block, doc, frames.target())?,
             Block::Quote(quote) => frames.push(quote_node(quote, doc)?),
@@ -210,21 +243,12 @@ fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Resu
         }
     }
 
-    if let Some((open, _)) = frames.open.pop() {
-        let opened_at = open.position.start;
-        return Err(MdxError::new(
-            MdxErrorKind::UnclosedFlowElement {
-                name: open.name,
-                opened_at: opened_at.clone(),
-            },
-            Some(opened_at),
-        ));
-    }
+    let mut root = frames.finish()?;
     if nodes.is_empty() {
-        *nodes = frames.root;
+        *nodes = root;
         nodes.shrink_to_fit();
     } else {
-        nodes.append(&mut frames.root);
+        nodes.append(&mut root);
     }
 
     Ok(())

@@ -129,11 +129,18 @@ fn end_line(block: &Block) -> Option<u32> {
                 .find_map(end_line)
                 .or(Some(item.position.start.line))
         }),
-        Block::Footnote(footnote) => Some(footnote.position.end.line),
+        // The position of a footnote definition includes the blank lines that follow it too.
+        Block::Footnote(footnote) => footnote
+            .children
+            .iter()
+            .rev()
+            .find_map(end_line)
+            .or(Some(footnote.position.start.line)),
         Block::Table(items) => items.last().map(|item| match item {
             TableItem::Cell { position, .. } | TableItem::Align { position, .. } => position.end.line,
         }),
-        Block::Jsx(_) | Block::Error(_) => None,
+        Block::Jsx(tag) => Some(tag.position.end.line),
+        Block::Error(_) => None,
     }
 }
 
@@ -152,18 +159,21 @@ fn start_line(block: &Block) -> Option<u32> {
         Block::Table(items) => items.first().map(|item| match item {
             TableItem::Cell { position, .. } | TableItem::Align { position, .. } => position.start.line,
         }),
-        Block::Jsx(_) | Block::Error(_) => None,
+        Block::Jsx(tag) => Some(tag.position.start.line),
+        Block::Error(_) => None,
     }
 }
 
 /// Whether the list is loose: blank lines between its items, or between the blocks of an item.
 fn is_loose(list: &ListBlock) -> bool {
-    list.spread
-        || list.items.iter().any(|item| {
-            item.children.windows(2).any(|pair| {
-                matches!((end_line(&pair[0]), start_line(&pair[1])), (Some(end), Some(start)) if start > end + 1)
-            })
-        })
+    list.spread || list.items.iter().any(|item| is_spread(&item.children))
+}
+
+/// Whether there is a blank line between any two of `blocks`.
+pub(super) fn is_spread(blocks: &[Block]) -> bool {
+    blocks
+        .windows(2)
+        .any(|pair| matches!((end_line(&pair[0]), start_line(&pair[1])), (Some(end), Some(start)) if start > end + 1))
 }
 
 struct Html {

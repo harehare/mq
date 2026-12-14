@@ -165,6 +165,41 @@ impl InlineSource {
         self.point(offset)
     }
 
+    /// The offset in `text` of `point`. It walks from the last offset asked for, like [`Self::point`].
+    #[cfg(feature = "mdast")]
+    pub(super) fn offset(&self, point: &Point) -> usize {
+        let index = self
+            .lines
+            .partition_point(|line| line.point.line <= point.line)
+            .saturating_sub(1);
+        let Some(line) = self.lines.get(index) else {
+            return 0;
+        };
+        let delta = point.column.saturating_sub(line.point.column) as usize;
+        let Some(non_ascii) = &self.non_ascii else {
+            return (line.offset + delta).min(self.text.len());
+        };
+        let target = line.offset - non_ascii.line_extra[index] + delta;
+        let (mut at, extra) = non_ascii.cursor.get();
+        let mut units = at - extra;
+        while units < target {
+            let Some(char) = self.text[at..].chars().next() else {
+                break;
+            };
+            at += char.len_utf8();
+            units += char.len_utf16();
+        }
+        while units > target {
+            let Some(char) = self.text[..at].chars().next_back() else {
+                break;
+            };
+            at -= char.len_utf8();
+            units -= char.len_utf16();
+        }
+        non_ascii.cursor.set((at, at - units));
+        at
+    }
+
     /// The position of the byte at `offset` in `text`.
     pub(super) fn point(&self, offset: usize) -> Point {
         let index = self.line_index(offset);
@@ -228,6 +263,9 @@ pub(super) struct QuoteBlock {
 pub(super) struct FootnoteBlock {
     /// The normalized label.
     pub(super) ident: String,
+    /// The label as written, without `^`.
+    #[cfg(feature = "mdast")]
+    pub(super) label: String,
     pub(super) children: Vec<Block>,
     pub(super) position: Position,
 }
