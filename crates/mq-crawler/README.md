@@ -139,7 +139,7 @@ A checkpoint is also written once the crawl stops for any reason (queue exhauste
 
 ### Output Filenames
 
-With `--output`, each page is saved as `<domain>_<path>_<hash>.md`, for example `examplecom_ab_a8bbd892.md`. The hash is computed from the whole URL without userinfo, so a URL keeps its filename across runs and a later run overwrites it. Files for pages that are no longer crawled are left in place.
+With `--output`, each page is saved as `<domain>_<path>_<hash>.md`, for example `examplecom_ab_1af5bd292c7210d9c111f9012fbfc431.md`. The hash is computed from the whole URL without userinfo, so a URL keeps its filename across runs and a later run overwrites it. Files for pages that are no longer crawled are left in place.
 
 ### URL Filtering
 

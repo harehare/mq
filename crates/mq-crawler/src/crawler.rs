@@ -7,6 +7,7 @@ use miette::miette;
 use mq_markdown::ConversionOptions;
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -185,22 +186,19 @@ fn base_output_stem(url: &Url) -> String {
     format!("{}_{}", sane_domain, sane_path)
 }
 
-fn url_short_hash(url: &Url) -> String {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0100_0000_01b3;
-    let mut hash = FNV_OFFSET_BASIS;
-    for byte in url.as_str().as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    format!("{:08x}", (hash ^ (hash >> 32)) as u32)
+/// 128 bits of SHA-256, so that URLs sharing a stem do not overwrite each other's file.
+fn url_hash(url: &Url) -> String {
+    Sha256::digest(url.as_str())[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Depends only on the URL, so a rerun overwrites the same page whatever the crawl order.
 /// The hash tells apart URLs that share a stem.
 fn output_filename(url: &Url) -> String {
     let url = without_userinfo(url);
-    format!("{}_{}.md", base_output_stem(&url), url_short_hash(&url))
+    format!("{}_{}.md", base_output_stem(&url), url_hash(&url))
 }
 
 // Replace the placeholder extract_links function with this:
@@ -1080,10 +1078,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case("https://example.com/", "examplecom_index_d03888db.md")]
-    #[case("https://example.com/a/b", "examplecom_ab_5c2bb195.md")]
-    #[case("https://example.com/ab", "examplecom_ab_a8bbd892.md")]
-    #[case("https://user:secret@example.com/ab", "examplecom_ab_a8bbd892.md")]
+    #[case("https://example.com/", "examplecom_index_0f115db062b7c0dd030b16878c99dea5.md")]
+    #[case("https://example.com/a/b", "examplecom_ab_ed1d4137647b6cd085dda5d4a5b637b5.md")]
+    #[case("https://example.com/ab", "examplecom_ab_1af5bd292c7210d9c111f9012fbfc431.md")]
+    #[case(
+        "https://user:secret@example.com/ab",
+        "examplecom_ab_1af5bd292c7210d9c111f9012fbfc431.md"
+    )]
     fn test_output_filename(#[case] url: &str, #[case] expected: &str) {
         assert_eq!(output_filename(&Url::parse(url).unwrap()), expected);
     }
