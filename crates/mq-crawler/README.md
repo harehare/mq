@@ -137,6 +137,10 @@ mq-crawl --resume-from crawl-state.json --checkpoint-path crawl-state.json https
 
 A checkpoint is also written once the crawl stops for any reason (queue exhausted, `--max-pages` reached), so `--resume-from` reflects the true end state of the previous run.
 
+### Output Filenames
+
+With `--output`, each page is saved as `<domain>_<path>_<hash>.md`, for example `examplecom_ab_a8bbd892.md`. The hash is computed from the whole URL without userinfo, so a URL keeps its filename across runs and a later run overwrites it. Files for pages that are no longer crawled are left in place.
+
 ### URL Filtering
 
 ```bash
