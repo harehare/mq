@@ -7,6 +7,7 @@ use miette::miette;
 use mq_markdown::ConversionOptions;
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -185,15 +186,19 @@ fn base_output_stem(url: &Url) -> String {
     format!("{}_{}", sane_domain, sane_path)
 }
 
-fn url_short_hash(url: &Url) -> String {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0100_0000_01b3;
-    let mut hash = FNV_OFFSET_BASIS;
-    for byte in url.as_str().as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    format!("{:08x}", (hash ^ (hash >> 32)) as u32)
+/// 128 bits of SHA-256, so that URLs sharing a stem do not overwrite each other's file.
+fn url_hash(url: &Url) -> String {
+    Sha256::digest(url.as_str())[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Depends only on the URL, so a rerun overwrites the same page whatever the crawl order.
+/// The hash tells apart URLs that share a stem.
+fn output_filename(url: &Url) -> String {
+    let url = without_userinfo(url);
+    format!("{}_{}.md", base_output_stem(&url), url_hash(&url))
 }
 
 // Replace the placeholder extract_links function with this:
@@ -287,7 +292,6 @@ pub struct Crawler {
     robots_cache: Arc<DashMap<String, Arc<RobotsTxt>>>,
     to_visit: Arc<SegQueue<(Url, usize)>>,
     notify: Arc<Notify>,
-    used_filenames: Arc<DashSet<String>>,
     user_agent: String,
     visited: Arc<DashSet<Url>>,
 }
@@ -440,7 +444,6 @@ impl Crawler {
             custom_robots_path,
             result: Arc::new(RwLock::new(initial_result)),
             notify: Arc::new(Notify::new()),
-            used_filenames: Arc::new(DashSet::new()),
             concurrency: concurrency.max(1),
             format,
             suppress_stats,
@@ -947,45 +950,9 @@ impl Crawler {
             .map_err(|e| format!("Failed to write urls.txt: {}", e))
     }
 
-    fn allocate_output_filename(&self, url: &Url) -> String {
-        let existing_dir = self
-            .resumed
-            .then(|| self.output_path.as_deref().map(Path::new))
-            .flatten();
-        let try_claim = |name: &str| {
-            if existing_dir.is_some_and(|dir| dir.join(name).exists()) {
-                return false;
-            }
-            self.used_filenames.insert(name.to_lowercase())
-        };
-
-        let stem = base_output_stem(url);
-        let candidate = format!("{}.md", stem);
-        if try_claim(&candidate) {
-            return candidate;
-        }
-
-        let hash = url_short_hash(url);
-        let hashed = format!("{}_{}.md", stem, hash);
-        if try_claim(&hashed) {
-            tracing::debug!("Filename collision for '{}': using '{}'", url, hashed);
-            return hashed;
-        }
-
-        let mut suffix = 2u32;
-        loop {
-            let fallback = format!("{}_{}_{}.md", stem, hash, suffix);
-            if try_claim(&fallback) {
-                tracing::debug!("Filename collision for '{}': using '{}'", url, fallback);
-                return fallback;
-            }
-            suffix += 1;
-        }
-    }
-
     fn output_markdown(&self, url: &Url, markdown: &str) -> Result<(), String> {
         tracing::debug!("Preparing to output markdown for {}", url);
-        let filename = self.allocate_output_filename(url);
+        let filename = output_filename(url);
         if let Some(ref output_dir_str) = self.output_path {
             let output_dir = Path::new(output_dir_str);
             let output_file_path = output_dir.join(&filename);
@@ -1108,6 +1075,18 @@ mod tests {
     fn test_sanitize_filename_component(#[case] input: &str, #[case] max_len: usize, #[case] expected: &str) {
         let result = sanitize_filename_component(input, max_len);
         assert_eq!(result, expected, "input: {}", input);
+    }
+
+    #[rstest]
+    #[case("https://example.com/", "examplecom_index_0f115db062b7c0dd030b16878c99dea5.md")]
+    #[case("https://example.com/a/b", "examplecom_ab_ed1d4137647b6cd085dda5d4a5b637b5.md")]
+    #[case("https://example.com/ab", "examplecom_ab_1af5bd292c7210d9c111f9012fbfc431.md")]
+    #[case(
+        "https://user:secret@example.com/ab",
+        "examplecom_ab_1af5bd292c7210d9c111f9012fbfc431.md"
+    )]
+    fn test_output_filename(#[case] url: &str, #[case] expected: &str) {
+        assert_eq!(output_filename(&Url::parse(url).unwrap()), expected);
     }
 
     #[test]
@@ -1502,7 +1481,11 @@ mod tests {
         urls.sort();
         let base = format!("http://localhost:{}", port);
         assert_eq!(urls, vec![format!("{base}/"), format!("{base}/a"), format!("{base}/b")]);
-        assert!(!out.path().join("localhost_index.md").exists());
+        assert!(
+            std::fs::read_dir(out.path())
+                .unwrap()
+                .all(|e| e.unwrap().path().extension().is_none_or(|ext| ext != "md"))
+        );
     }
 
     #[tokio::test]
