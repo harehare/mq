@@ -67,7 +67,7 @@ pub(super) fn decode_text(mut bytes: Vec<u8>) -> miette::Result<String> {
     }
 }
 
-/// Returns the lines of `reader`, decoded like [`decode_text`] but without buffering the whole input.
+/// Returns the lines of `reader` with their `\n` or `\r\n`, decoded like [`decode_text`] but without buffering the whole input.
 pub(super) fn lines<'a, R: BufRead + 'a>(
     mut reader: R,
 ) -> miette::Result<Box<dyn Iterator<Item = miette::Result<String>> + 'a>> {
@@ -115,12 +115,6 @@ impl<R: BufRead> Iterator for Utf8Lines<R> {
             Ok(read) => {
                 let line_start = self.offset;
                 self.offset += read;
-                if buf.ends_with(b"\n") {
-                    buf.pop();
-                    if buf.ends_with(b"\r") {
-                        buf.pop();
-                    }
-                }
                 Some(String::from_utf8(buf).map_err(|e| invalid_utf8(line_start + e.utf8_error().valid_up_to())))
             }
             Err(e) => Some(Err(miette!("{e}"))),
@@ -182,9 +176,7 @@ impl<R: BufRead> Iterator for Utf16Lines<R> {
                     return started.then_some(Ok(line));
                 }
                 Ok(Some('\n')) => {
-                    if line.ends_with('\r') {
-                        line.pop();
-                    }
+                    line.push('\n');
                     return Some(Ok(line));
                 }
                 Ok(Some(c)) => {
@@ -335,7 +327,7 @@ mod tests {
     #[case::utf16be([&UTF16BE_BOM[..], &utf16("# a\r\nb\n\nc", u16::to_be_bytes)].concat())]
     #[case::plain(b"# a\r\nb\n\nc".to_vec())]
     fn test_lines(#[case] bytes: Vec<u8>) {
-        assert_eq!(collect_lines(bytes).unwrap(), vec!["# a", "b", "", "c"]);
+        assert_eq!(collect_lines(bytes).unwrap(), vec!["# a\r\n", "b\n", "\n", "c"]);
     }
 
     #[rstest]
@@ -349,7 +341,7 @@ mod tests {
     #[test]
     fn test_lines_utf16_surrogate_pair() {
         let bytes = [&UTF16LE_BOM[..], &utf16("😀\n😀", u16::to_le_bytes)].concat();
-        assert_eq!(collect_lines(bytes).unwrap(), vec!["😀", "😀"]);
+        assert_eq!(collect_lines(bytes).unwrap(), vec!["😀\n", "😀"]);
     }
 
     #[rstest]

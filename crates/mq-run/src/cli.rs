@@ -3431,8 +3431,14 @@ impl Cli {
                 }
                 if let Some(document) = &mut document {
                     document.push_str(&line);
-                    document.push('\n');
                     return Ok(());
+                }
+                let mut line = line;
+                if line.ends_with('\n') {
+                    line.pop();
+                    if line.ends_with('\r') {
+                        line.pop();
+                    }
                 }
                 if format == InputFormat::Jsonl {
                     if line.trim().is_empty() {

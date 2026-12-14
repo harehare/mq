@@ -13,7 +13,10 @@ pub(super) struct BlockGap {
 
 impl BlockGap {
     pub(super) fn enter(&mut self, text: &str) {
-        self.ends_blank = text.lines().next_back().is_some_and(|line| line.trim().is_empty());
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        let text = text.strip_suffix('\r').unwrap_or(text);
+        let last = text.rsplit(['\n', '\r']).next().unwrap_or_default();
+        self.ends_blank = last.trim().is_empty();
     }
 
     pub(super) fn separates(&mut self, values: &[RuntimeValue]) -> bool {
@@ -30,7 +33,6 @@ pub(super) struct StreamBlocks {
     splitter: BlockSplitter,
     references: ReferenceLabels,
     options: ParseOptions,
-    blank_pending: bool,
 }
 
 impl StreamBlocks {
@@ -39,7 +41,6 @@ impl StreamBlocks {
             splitter: BlockSplitter::new(options),
             references: ReferenceLabels::default(),
             options,
-            blank_pending: false,
         }
     }
 
@@ -59,28 +60,25 @@ impl StreamBlocks {
         }
     }
 
-    /// Adds a line split at `\n`, which holds several Markdown lines if it has a bare `\r`.
+    /// Adds a line split after `\n`, which holds several Markdown lines if it has a bare `\r`.
     pub(super) fn push(&mut self, line: &str) -> Vec<BlockChunk> {
         let mut chunks = Vec::new();
-        if std::mem::take(&mut self.blank_pending) {
-            chunks.extend(self.splitter.push(""));
-        }
         let mut rest = line;
-        while let Some((head, tail)) = rest.split_once('\r') {
+        while !rest.is_empty() {
+            let end = rest.find('\r').map_or(
+                rest.len(),
+                |at| {
+                    if rest[at..].starts_with("\r\n") { at + 2 } else { at + 1 }
+                },
+            );
+            let (head, tail) = rest.split_at(end);
             chunks.extend(self.splitter.push(head));
             rest = tail;
-        }
-        // A final `\r` only adds a blank line if more input follows.
-        if rest.is_empty() && line.ends_with('\r') {
-            self.blank_pending = true;
-        } else {
-            chunks.extend(self.splitter.push(rest));
         }
         chunks
     }
 
     pub(super) fn finish(&mut self) -> Option<BlockChunk> {
-        self.blank_pending = false;
         std::mem::replace(&mut self.splitter, BlockSplitter::new(self.options)).finish()
     }
 

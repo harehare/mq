@@ -52,26 +52,27 @@ impl BlockSplitter {
         }
     }
 
-    /// Adds a line, given without its line ending, and returns the part that ends before it.
+    /// Adds a line, given with its line ending (`\n`, `\r\n` or `\r`; the last line may have none), and
+    /// returns the part that ends before it.
     pub fn push(&mut self, line: &str) -> Option<BlockChunk> {
-        let blank = line.trim_matches([' ', '\t']).is_empty();
+        let content = content(line);
+        let blank = content.trim_matches([' ', '\t']).is_empty();
         let chunk = self.cut_before(line);
 
         if let Some(close) = self.frontmatter_close {
-            if line.trim_end_matches([' ', '\t']) == close {
+            if content.trim_end_matches([' ', '\t']) == close {
                 self.frontmatter_close = None;
             }
         } else if self.frontmatter && self.first_line == 1 && self.lines == 0 {
-            let first = line.trim_start_matches('\u{feff}').trim_end_matches([' ', '\t']);
+            let first = content.trim_start_matches('\u{feff}').trim_end_matches([' ', '\t']);
             self.frontmatter_close = ["---", "+++"].into_iter().find(|marker| first == *marker);
         }
 
         self.buffer.push_str(line);
-        self.buffer.push('\n');
         self.lines += 1;
         self.after_blank = blank;
         // An indented heading is known to be at the top level only when the part was cut before it.
-        self.after_heading = is_heading(line) && (!line.starts_with(' ') || chunk.is_some());
+        self.after_heading = is_heading(content) && (!content.starts_with(' ') || chunk.is_some());
         chunk
     }
 
@@ -81,10 +82,11 @@ impl BlockSplitter {
     }
 
     fn cut_before(&mut self, line: &str) -> Option<BlockChunk> {
-        let indented = line.starts_with([' ', '\t']);
-        let starts_block = !line.is_empty()
-            && (is_heading(line)
-                || (!indented && (self.after_heading || (self.after_blank && !may_be_list_item(line)))));
+        let content = content(line);
+        let indented = content.starts_with([' ', '\t']);
+        let starts_block = !content.is_empty()
+            && (is_heading(content)
+                || (!indented && (self.after_heading || (self.after_blank && !may_be_list_item(content)))));
 
         // A list can reject an indented heading yet end at the next unindented one, so each kind of probe
         // backs off on its own.
@@ -141,7 +143,7 @@ impl BlockSplitter {
 }
 
 impl BlockChunk {
-    /// The lines of the part, each ending with a line feed.
+    /// The lines of the part, with their line endings.
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -159,7 +161,7 @@ impl BlockChunk {
     pub fn parse(&self, references: &ReferenceLabels) -> miette::Result<Vec<Node>> {
         let mut text = Cow::Borrowed(self.text.as_str());
         if let Some(next) = &self.next {
-            text = Cow::Owned([&self.text, next.as_str(), "\n"].concat());
+            text = Cow::Owned([&self.text, next.as_str()].concat());
         }
         let text = replace_nul(&text);
         let mut blocks = block::parse(&text, Flavor::Markdown, self.frontmatter, self.first_line);
@@ -169,6 +171,12 @@ impl BlockChunk {
         resolve::resolve(blocks, Flavor::Markdown, Some(references))
             .map_err(|error| miette::Report::new(error.into_diagnostic(&text)))
     }
+}
+
+/// The line without its ending.
+fn content(line: &str) -> &str {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.strip_suffix('\r').unwrap_or(line)
 }
 
 fn is_heading(line: &str) -> bool {
@@ -197,7 +205,7 @@ mod tests {
 
     fn chunks(content: &str) -> Vec<BlockChunk> {
         let mut splitter = BlockSplitter::new(ParseOptions::default());
-        let mut chunks: Vec<BlockChunk> = content.lines().filter_map(|line| splitter.push(line)).collect();
+        let mut chunks: Vec<BlockChunk> = lines(content).filter_map(|line| splitter.push(line)).collect();
         chunks.extend(splitter.finish());
         chunks
     }
@@ -215,8 +223,19 @@ mod tests {
     }
 
     fn parse_whole(content: &str) -> Vec<Node> {
-        let content: String = content.lines().flat_map(|line| [line, "\n"]).collect();
-        parse_with(&content, true).unwrap()
+        parse_with(content, true).unwrap()
+    }
+
+    fn lines(content: &str) -> impl Iterator<Item = &str> {
+        let mut rest = content;
+        std::iter::from_fn(move || {
+            let end = rest
+                .find(['\n', '\r'])
+                .map_or(rest.len(), |at| at + if rest[at..].starts_with("\r\n") { 2 } else { 1 });
+            let (line, tail) = rest.split_at(end);
+            rest = tail;
+            (!line.is_empty()).then_some(line)
+        })
     }
 
     #[rstest]
@@ -239,11 +258,13 @@ mod tests {
     #[case::open_fence("```\n  # a\n# b\n  # c\n# d\n", &[])]
     fn push_returns_parts_before_the_end(#[case] content: &str, #[case] expected: &[&str]) {
         let mut splitter = BlockSplitter::new(ParseOptions::default());
-        let pushed: Vec<BlockChunk> = content.lines().filter_map(|line| splitter.push(line)).collect();
+        let pushed: Vec<BlockChunk> = lines(content).filter_map(|line| splitter.push(line)).collect();
         assert_eq!(pushed.iter().map(BlockChunk::text).collect::<Vec<_>>(), expected);
     }
 
     #[rstest]
+    #[case::crlf("# a\r\nb\r\nc\r\n\r\n```\r\nd\r\n```\r\n")]
+    #[case::bare_cr("a\rb\r\r<div>\rc\r</div>\r# d\r")]
     #[case::fence_without_blank("# a\n```sh\necho 1\n# not heading\n```\n")]
     #[case::fence_with_blank("# a\n\n```sh\necho 1\n\n# not heading\n```\n")]
     #[case::unclosed_fence("a\n\n~~~\n\n# b\n\nc\n\nd\n")]
@@ -272,7 +293,14 @@ mod tests {
             "2. b", "  b", "    c", "> a", "> ```", "<!--", "-->", "<div>", "<pre>", "</pre>", "---", "+++", "===",
             "| a |", "|---|", "[a]", "[a]: /u", "x [^b]", "[^b]: y", "  <!--", "- <pre>",
         ]);
-        prop::collection::vec(line, 0..14).prop_map(|lines| lines.join("\n"))
+        let ending = prop::sample::select(vec!["\n", "\n", "\r\n", "\r"]);
+        (prop::collection::vec((line, ending), 0..14), any::<bool>()).prop_map(|(lines, ended)| {
+            let mut document: String = lines.into_iter().flat_map(|(line, ending)| [line, ending]).collect();
+            if !ended {
+                document.truncate(document.trim_end_matches(['\n', '\r']).len());
+            }
+            document
+        })
     }
 
     proptest! {
