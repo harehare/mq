@@ -63,6 +63,8 @@ struct ProgramRun<'a> {
     section: &'a mut Option<section::Filter>,
     file: &'a Option<PathBuf>,
     content: &'a ContentData,
+    /// Line ending of the whole input, which `content` may be only a block of.
+    eol: mq_markdown::LineEnding,
     /// Other inputs write to the same destination.
     batched: bool,
     gap: Option<&'a mut BlockGap>,
@@ -2910,6 +2912,7 @@ impl Cli {
             section: &mut cache.section,
             file,
             content,
+            eol: self.line_ending(content.as_str()),
             batched,
             gap: None,
         };
@@ -3187,11 +3190,11 @@ impl Cli {
             section,
             file,
             content,
+            eol,
             batched,
             gap,
         } = run;
         let mask = self.section_mask(section, &input, file)?;
-        let eol = self.line_ending(content);
         // `-U` writes back over the whole input, so only then is it kept beside the section.
         let (input, scoped) = if self.output.update {
             let scoped = section::apply_mask(input.clone(), mask.as_deref());
@@ -3391,7 +3394,9 @@ impl Cli {
             let blocks_gap = blocks.is_some();
             let mut program_index = None;
             let mut gap = BlockGap::default();
-            let mut run = |content: String, input: Option<Vec<mq_lang::RuntimeValue>>| {
+            // Taken from the first line, as a later block may have no newline to tell by.
+            let mut eol = None;
+            let mut run = |content: String, input: Option<Vec<mq_lang::RuntimeValue>>, eol| {
                 let index = match program_index {
                     Some(index) => index,
                     None => {
@@ -3415,6 +3420,7 @@ impl Cli {
                     section: &mut cache.section,
                     file: &file,
                     content: &content,
+                    eol,
                     batched: false,
                     gap: blocks_gap.then_some(&mut gap),
                 };
@@ -3422,10 +3428,11 @@ impl Cli {
             };
 
             Self::read_lines(reader_file.as_ref(), |line_no, line| {
+                let eol = *eol.get_or_insert_with(|| self.line_ending(Some(&line)));
                 if let Some(blocks) = &mut blocks {
                     for chunk in blocks.push(&line) {
                         let (input, content) = blocks.parse(chunk)?;
-                        run(content, Some(input))?;
+                        run(content, Some(input), eol)?;
                     }
                     return Ok(());
                 }
@@ -3446,17 +3453,19 @@ impl Cli {
                     }
                     check_jsonl_line(file.as_deref(), line_no, &line)?;
                 }
-                run(line, None)
+                run(line, None, eol)
             })?;
+
+            let eol = eol.unwrap_or_default();
 
             if let Some(mut blocks) = blocks
                 && let Some(chunk) = blocks.finish()
             {
                 let (input, content) = blocks.parse(chunk)?;
-                run(content, Some(input))?;
+                run(content, Some(input), eol)?;
             }
             if let Some(document) = document.filter(|document| !document.is_empty()) {
-                run(document, None)?;
+                run(document, None, eol)?;
             }
         }
         Ok(())
@@ -3819,9 +3828,9 @@ impl Cli {
         value
     }
 
-    /// The line ending `-U` keeps from `content`; other modes write LF.
-    fn line_ending(&self, content: &ContentData) -> mq_markdown::LineEnding {
-        match content.as_str() {
+    /// The line ending `-U` keeps from `source`; other modes write LF.
+    fn line_ending(&self, source: Option<&str>) -> mq_markdown::LineEnding {
+        match source {
             Some(source) if self.output.update => mq_markdown::LineEnding::detect(source),
             _ => mq_markdown::LineEnding::Lf,
         }

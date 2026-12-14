@@ -159,6 +159,20 @@ fn test_stream_matches_batch(#[case] content: &str, #[case] query: &str, #[case]
 }
 
 #[rstest]
+#[case::unterminated_last_block("# A\r\n# B")]
+#[case::blank_between_blocks("a\r\n\r\n# B")]
+#[case::lf_first("# A\n# B\r\n# C")]
+fn test_stream_update_matches_batch(#[case] content: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("s.md"), content).unwrap();
+
+    assert_eq!(
+        stdout(dir.path(), &["--stream", "-U", "self"], &["s.md"]),
+        stdout(dir.path(), &["-U", "self"], &["s.md"])
+    );
+}
+
+#[rstest]
 fn test_mqc_matches_single_file_runs(
     #[values(&["-P", "1000"], &["-P", "0"])] mode: &[&str],
     #[values(&[], &["-S", r#""---""#])] flags: &[&str],
