@@ -1079,7 +1079,7 @@ fn test_implicit_first_arg() {
         false
     )]
 #[case::text(
-        Node::Text(mq_markdown::Text { value: "test".into(), position: None }),
+        Node::Text(mq_markdown::Text { value: "test".into(), position: None, escaped: false }),
         Selector::Text,
         true
     )]
@@ -1174,6 +1174,7 @@ fn test_eval_recursive_selector_with_children() {
             Node::Text(mq_markdown::Text {
                 value: "hello".into(),
                 position: None,
+                escaped: false,
             }),
             Node::from(mq_markdown::Link {
                 url: mq_markdown::Url::new("url".into()),
@@ -1193,6 +1194,7 @@ fn test_eval_recursive_selector_with_children() {
                 Shared::new(Node::Text(mq_markdown::Text {
                     value: "hello".into(),
                     position: None,
+                    escaped: false
                 })),
                 None
             ),
@@ -1214,6 +1216,7 @@ fn test_eval_recursive_selector_leaf_node() {
     let node = Node::Text(mq_markdown::Text {
         value: "leaf".into(),
         position: None,
+        escaped: false,
     });
     let result = eval_selector(&node, &Selector::Recursive);
     assert_eq!(result, RuntimeValue::Array(Shared::new(vec![])));
@@ -1224,6 +1227,7 @@ fn test_eval_recursive_selector_nested() {
     let inner_text = Node::Text(mq_markdown::Text {
         value: "nested".into(),
         position: None,
+        escaped: false,
     });
     let heading = Node::Heading(mq_markdown::Heading {
         values: vec![inner_text.clone()],
@@ -1523,6 +1527,7 @@ fn test_eval_builtin_get_markdown_index_beyond_selector_range() {
             Node::Text(mq_markdown::Text {
                 value: format!("child{i}"),
                 position: None,
+                escaped: false,
             })
         })
         .collect();
@@ -5647,6 +5652,7 @@ fn test_embed_images_capability_gate_and_success() {
         Shared::new(mq_markdown::Node::Text(mq_markdown::Text {
             value: "hello".to_string(),
             position: None,
+            escaped: false,
         })),
         None,
     );

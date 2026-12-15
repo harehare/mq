@@ -142,6 +142,7 @@ pub(super) fn url(scanner: &mut Scanner<'_>) {
         values: vec![Node::Text(Text {
             value: text.to_string(),
             position: position.clone(),
+            escaped: false,
         })],
         position,
     });

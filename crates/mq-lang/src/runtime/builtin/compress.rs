@@ -366,6 +366,7 @@ mod tests {
         Node::Text(Text {
             value: value.to_string(),
             position: None,
+            escaped: false,
         })
     }
 

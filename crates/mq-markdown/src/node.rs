@@ -15,12 +15,14 @@ mod attr;
 pub use attr::SetAttrError;
 pub mod attr_value;
 mod render;
-pub use render::separated_from;
+pub use render::{separated_from, starts_reference};
+mod text;
 pub(crate) use render::{
     for_html, indent_lines, list_own_prefix_width, opens_text, reindent_all_lines, render_before, render_cell_values,
     render_values_block, values_to_string,
 };
 use render::{render_link_destination, render_link_title};
+pub use text::TextEdit;
 #[cfg(test)]
 mod tests;
 
@@ -941,6 +943,9 @@ pub struct Definition {
 pub struct Text {
     /// The text.
     pub value: String,
+    /// Whether `value` is already escaped, so it is written as it is.
+    #[cfg_attr(feature = "json", serde(default, skip_serializing_if = "std::ops::Not::not"))]
+    pub escaped: bool,
     /// Where the node is in the source, if known.
     #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
     pub position: Option<Position>,
@@ -1394,7 +1399,11 @@ pub struct Point {
 
 impl From<String> for Node {
     fn from(value: String) -> Self {
-        Self::Text(Text { value, position: None })
+        Self::Text(Text {
+            value,
+            position: None,
+            escaped: false,
+        })
     }
 }
 
@@ -1403,6 +1412,7 @@ impl From<&str> for Node {
         Self::Text(Text {
             value: value.to_string(),
             position: None,
+            escaped: false,
         })
     }
 }
@@ -1620,8 +1630,7 @@ impl Node {
         }
     }
 
-    /// The children whose value [`Self::into_with_children_value`] replaces and whose text position
-    /// [`Self::clear_text_position_at`] clears.
+    /// The children [`Self::into_with_children_value`] and [`Self::map_child_at`] edit.
     fn editable_values_mut(&mut self) -> Option<&mut Vec<Node>> {
         match self {
             Node::Blockquote(Blockquote { values, .. })
@@ -1629,9 +1638,12 @@ impl Node {
             | Node::Emphasis(Emphasis { values, .. })
             | Node::List(List { values, .. })
             | Node::TableCell(TableCell { values, .. })
+            | Node::TableRow(TableRow { values, .. })
             | Node::Strong(Strong { values, .. })
             | Node::Heading(Heading { values, .. }) => Some(values),
+            Node::Link(n) => Some(&mut n.values),
             Node::LinkRef(n) => Some(&mut n.values),
+            Node::Footnote(n) => Some(&mut n.values),
             #[cfg(feature = "callout")]
             Node::Callout(n) => Some(&mut n.values),
             Node::MdxJsxFlowElement(n) => Some(&mut n.children),
@@ -1655,21 +1667,33 @@ impl Node {
         }
     }
 
+    /// The children addressable by index, see [`Self::find_at_index`].
+    ///
+    /// Covers the same nodes as `editable_values_mut`, so every index read here can be edited.
+    pub fn indexable_children(&self) -> &[Node] {
+        match self {
+            Self::Blockquote(v) => &v.values,
+            Self::Delete(v) => &v.values,
+            Self::Emphasis(v) => &v.values,
+            Self::Strong(v) => &v.values,
+            Self::Heading(v) => &v.values,
+            Self::List(v) => &v.values,
+            Self::TableCell(v) => &v.values,
+            Self::TableRow(v) => &v.values,
+            Self::Link(v) => &v.values,
+            Self::LinkRef(v) => &v.values,
+            Self::Footnote(v) => &v.values,
+            #[cfg(feature = "callout")]
+            Self::Callout(v) => &v.values,
+            Self::MdxJsxFlowElement(v) => &v.children,
+            Self::MdxJsxTextElement(v) => &v.children,
+            _ => &[],
+        }
+    }
+
     /// Returns the child at `index`, if any.
     pub fn find_at_index(&self, index: usize) -> Option<Node> {
-        match self {
-            Self::Blockquote(v) => v.values.get(index).cloned(),
-            Self::Delete(v) => v.values.get(index).cloned(),
-            Self::Emphasis(v) => v.values.get(index).cloned(),
-            Self::Strong(v) => v.values.get(index).cloned(),
-            Self::Heading(v) => v.values.get(index).cloned(),
-            Self::List(v) => v.values.get(index).cloned(),
-            Self::TableCell(v) => v.values.get(index).cloned(),
-            Self::TableRow(v) => v.values.get(index).cloned(),
-            #[cfg(feature = "callout")]
-            Self::Callout(v) => v.values.get(index).cloned(),
-            _ => None,
-        }
+        self.indexable_children().get(index).cloned()
     }
 
     /// Returns the text content of the node.
@@ -1894,23 +1918,6 @@ impl Node {
                 child.strip_positions();
             }
             self.set_children(children);
-        }
-    }
-
-    fn clear_position_at(values: &mut [Node], index: usize) {
-        if let Some(slot) = values.get_mut(index) {
-            slot.clear_text_position_at(0);
-        }
-    }
-
-    /// Clears the position of just the `Text` leaf that `into_with_value` /
-    /// `into_with_children_value` would write into at `index`, leaving this node and other
-    /// descendants untouched. Used to stop the renderer re-escaping an already-escaped leaf.
-    pub fn clear_text_position_at(&mut self, index: usize) {
-        if let Self::Text(text) = self {
-            text.position = None;
-        } else if let Some(values) = self.editable_values_mut() {
-            Self::clear_position_at(values, index);
         }
     }
 
@@ -2181,10 +2188,21 @@ impl Node {
     }
 
     /// Replaces this node's value while consuming the original tree.
+    /// A compound node gets a single text node in place of its children.
     ///
     /// Prefer this over [`Self::with_value`] when the caller owns the node and does not need an
     /// unchanged copy.
-    pub fn into_with_value(self, value: &str) -> Self {
+    pub fn into_with_value(mut self, value: &str) -> Self {
+        // A row takes one value per cell instead.
+        if !matches!(self, Self::TableRow(_) | Self::Fragment(_)) && self.is_compound() {
+            if self.value() != value
+                && let Some(values) = self.children_mut()
+            {
+                Self::set_only_text(values, value);
+            }
+            return self;
+        }
+
         match self {
             Self::Blockquote(mut v) => {
                 Self::replace_value_at(&mut v.values, 0, value);

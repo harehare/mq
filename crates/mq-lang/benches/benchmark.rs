@@ -466,6 +466,7 @@ fn owned_markdown_tree() -> mq_lang::RuntimeValue {
                 mq_markdown::Node::Text(mq_markdown::Text {
                     value: index.to_string(),
                     position: None,
+                    escaped: false,
                 })
             })
             .collect(),

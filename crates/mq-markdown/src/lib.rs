@@ -95,8 +95,8 @@ pub use node::{
     Heading, HeadingDepth, HorizontalRule, HorizontalRuleMarker, Html, Image, ImageRef, LineEnding, Link, LinkRef,
     List, ListMarker, ListStyle, Math, MathInline, MdxAttributeContent, MdxAttributeValue, MdxFlowExpression, MdxJsEsm,
     MdxJsxAttribute, MdxJsxFlowElement, MdxJsxTextElement, MdxTextExpression, Node, Point, Position, RenderOptions,
-    SetAttrError, Strong, TableAlign, TableAlignKind, TableCell, TableRow, Text, Title, TitleSurroundStyle, Toml, Url,
-    UrlSurroundStyle, Yaml, attr_value::AttrValue, separated_from,
+    SetAttrError, Strong, TableAlign, TableAlignKind, TableCell, TableRow, Text, TextEdit, Title, TitleSurroundStyle,
+    Toml, Url, UrlSurroundStyle, Yaml, attr_value::AttrValue, separated_from, starts_reference,
 };
 pub use node_kind::{AttrSpec, AttrType, NodeKind};
 pub use parser::{

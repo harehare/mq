@@ -305,6 +305,181 @@ fn test_compact_rejected_without_json_format() {
     "# [**title**](url)\n\n- test1\n- test2",
     Some("# [**e**](url)\n\n- test1\n- test2\n")
 )]
+#[case::update_parts_upcase(
+    vec!["--unbuffered", "--update", r#".h | upcase()"#],
+    "# Hello *world* [mq](url) `x`",
+    Some("# HELLO *WORLD* [MQ](url) `x`\n")
+)]
+#[case::update_parts_upcase_list(
+    vec!["--unbuffered", "--update", r#".list | upcase()"#],
+    "- item *one* end",
+    Some("- ITEM *ONE* END\n")
+)]
+#[case::update_parts_replace(
+    vec!["--unbuffered", "--update", r#".h | replace("Intro", "Overview")"#],
+    "# Intro to [mq](url)",
+    Some("# Overview to [mq](url)\n")
+)]
+#[case::update_parts_replace_across_parts(
+    vec!["--unbuffered", "--update", r#".h | replace("Hello world", "Bye")"#],
+    "# Hello *world* today",
+    Some("# Bye today\n")
+)]
+#[case::update_parts_gsub(
+    vec!["--unbuffered", "--update", r#".h | gsub("^(\\w)", "$1$1")"#],
+    "# Hi *there*",
+    Some("# HHi *there*\n")
+)]
+#[case::update_parts_ltrimstr(
+    vec!["--unbuffered", "--update", r#".h | ltrimstr("Hello ")"#],
+    "# Hello *world* today",
+    Some("# *world* today\n")
+)]
+#[case::update_parts_truncate(
+    vec!["--unbuffered", "--update", r#".h | truncate(9, "...")"#],
+    "# Hello *world* today",
+    Some("# Hello *...*\n")
+)]
+#[case::update_parts_append(
+    vec!["--unbuffered", "--update", r#".h + "!""#],
+    "# Hello `world`",
+    Some("# Hello `world`!\n")
+)]
+#[case::update_parts_unrepresentable(
+    vec!["--unbuffered", "--update", r#".h | word_wrap(3)"#],
+    "# Hello *world*",
+    Some("# Hello *world*\n")
+)]
+#[case::update_parts_markdown_escape(
+    vec!["--unbuffered", "--update", r#".h | markdown_escape("text")"#],
+    "# a_b *c_d*",
+    Some("# a\\_b *c\\_d*\n")
+)]
+#[case::update_parts_markdown_escape_link_label(
+    vec!["--unbuffered", "--update", r#".h | markdown_escape("text")"#],
+    "# Read [user_name](guide.md)",
+    Some("# Read [user\\_name](guide.md)\n")
+)]
+#[case::update_parts_markdown_escape_reference(
+    vec!["--unbuffered", "--update", r#".h | markdown_escape("text")"#],
+    "# Read [&amp;copy; a_b](guide.md)\n",
+    Some("# Read [\\&copy; a\\_b](guide.md)\n")
+)]
+#[case::update_parts_markdown_escape_code(
+    vec!["--unbuffered", "--update", r#".h | markdown_escape("code")"#],
+    "# \\*a\\* [&amp;copy;](guide.md)\n",
+    Some("# \\*a\\* [\\&copy;](guide.md)\n")
+)]
+#[case::update_parts_append_after_code(
+    vec!["--unbuffered", "--update", r#".h | gsub("$", "!")"#],
+    "# Hello `w`",
+    Some("# Hello `w`!\n")
+)]
+#[case::update_parts_blockquote(
+    vec!["--unbuffered", "--update", r#".blockquote | upcase()"#],
+    "> a *b*",
+    Some("> A *B*\n")
+)]
+#[case::update_parts_table_cell(
+    vec!["--unbuffered", "--update", r#"if (is_table_cell()): upcase()"#],
+    "| *a* b |\n|---|\n| c |",
+    Some("| *A* B |\n| ----- |\n| C     |\n")
+)]
+#[case::update_parts_casefold(
+    vec!["--unbuffered", "--update", r#".h | casefold()"#],
+    "# Straße *A*",
+    Some("# strasse *a*\n")
+)]
+#[case::update_parts_unicode_normalize(
+    vec!["--unbuffered", "--update", r#".h | unicode_normalize("nfkc")"#],
+    "# Ａ *ｂ*",
+    Some("# A *b*\n")
+)]
+#[case::update_parts_downcase(
+    vec!["--unbuffered", "--update", r#".h | downcase()"#],
+    "# A *B*",
+    Some("# a *b*\n")
+)]
+#[case::update_parts_ascii_case(
+    vec!["--unbuffered", "--update", r#".h | ascii_upcase()"#],
+    "# é *a*",
+    Some("# é *A*\n")
+)]
+#[case::update_parts_ascii_downcase(
+    vec!["--unbuffered", "--update", r#".h | ascii_downcase()"#],
+    "# É *A*",
+    Some("# É *a*\n")
+)]
+#[case::update_parts_autolink(
+    vec!["--unbuffered", "--update", r#".h | upcase()"#],
+    "# see http://x.dev *now*",
+    Some("# SEE [http://x.dev](http://x.dev) *NOW*\n")
+)]
+#[case::update_parts_trim_end(
+    vec!["--unbuffered", "--update", r#".h | rtrimstr(" c")"#],
+    "# a *b* c",
+    Some("# a *b*\n")
+)]
+#[case::update_parts_trim(
+    vec!["--unbuffered", "--update", r#".h | trim()"#],
+    "# a *b*",
+    Some("# a *b*\n")
+)]
+#[case::update_parts_gsub_group(
+    vec!["--unbuffered", "--update", r#".h | gsub("(\\w)", "$1$1")"#],
+    "# a *b*",
+    Some("# aa *bb*\n")
+)]
+#[case::update_parts_get_index(
+    vec!["--unbuffered", "--update", r#".h | get(1) | upcase()"#],
+    "# a *b **c** d*",
+    Some("# a *B **C** D*\n")
+)]
+#[case::update_parts_table_replace(
+    vec!["--unbuffered", "--update", r#"if (is_table_cell()): replace("a", "")"#],
+    "| *a* b |\n|---|\n| c |",
+    Some("|  b |\n| -- |\n| c  |\n")
+)]
+#[case::update_parts_callout(
+    vec!["--unbuffered", "--update", r#"select(is_callout()) | upcase()"#],
+    "> [!NOTE]\n> a *b*",
+    Some("> [!NOTE]\n> A *B*\n")
+)]
+#[case::update_parts_mdx_text_element(
+    vec!["--unbuffered", "-I", "mdx", r#"select(is_mdx()) | upcase()"#],
+    "<Note>a *b*</Note>",
+    Some("<Note>A *B*</Note>\n")
+)]
+#[case::update_parts_mdx_flow_element(
+    vec!["--unbuffered", "-I", "mdx", r#"select(is_mdx()) | replace("a b", "c")"#],
+    "<Box>\n  a *b*\n</Box>",
+    Some("<Box>\n  c\n</Box>\n")
+)]
+#[case::update_parts_assign(
+    vec!["--unbuffered", "--update", r#".h | update("New")"#],
+    "# Hello *world*",
+    Some("# New\n")
+)]
+#[case::update_parts_replace_identity(
+    vec!["--unbuffered", "--update", r#".h | replace("Read docs", "Read docs")"#],
+    "# Read [docs](guide.md)",
+    Some("# Read [docs](guide.md)\n")
+)]
+#[case::update_parts_gsub_identity(
+    vec!["--unbuffered", "--update", r#".h | gsub("Read docs", "$0")"#],
+    "# Read [docs](guide.md)",
+    Some("# Read [docs](guide.md)\n")
+)]
+#[case::update_parts_assign_child(
+    vec!["--unbuffered", "--update", r#".h | get(1) | update("X")"#],
+    "# a *b* c",
+    Some("# a *X* c\n")
+)]
+#[case::update_parts_escape_blockquote(
+    vec!["--unbuffered", "--update", r#".blockquote | markdown_escape("text")"#],
+    "> a *b*\n>\n> c_d",
+    Some("> a *b*\n> \n> c\\_d\n")
+)]
 #[case::null_input(
     vec!["--unbuffered", "-I", "null", "1 | add(2)"],
     "",

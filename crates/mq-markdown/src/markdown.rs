@@ -982,6 +982,7 @@ mod tests {
         *heading = Node::Text(crate::Text {
             value: "Replacement".to_string(),
             position: heading.position(),
+            escaped: false,
         });
         assert_eq!(md.to_string(), expected);
     }
@@ -1225,6 +1226,7 @@ mod tests {
                 values: vec![Node::Text(crate::Text {
                     value: v.into(),
                     position: None,
+                    escaped: false,
                 })],
                 position: None,
             })

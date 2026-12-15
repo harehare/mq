@@ -194,10 +194,12 @@ impl Node {
                     // A trailing `#` run reads back as an ATX closing sequence and gets
                     // stripped as syntax rather than kept as heading text.
                     let text = text.replace('\n', " ");
-                    // Positioned text already escaped its hash; literal text keeps its own backslashes.
-                    let last_is_positioned_text =
-                        matches!(values.last(), Some(Self::Text(Text { position: Some(_), .. })));
-                    let text = escape_trailing_hashes(text, last_is_positioned_text);
+                    // Positioned or escaped text already escaped its hash; literal text keeps its own backslashes.
+                    let last_is_escaped_text = matches!(
+                        values.last(),
+                        Some(Self::Text(Text { position: Some(_), .. } | Text { escaped: true, .. }))
+                    );
+                    let text = escape_trailing_hashes(text, last_is_escaped_text);
                     format!("{}{} {}{}", hs, "#".repeat(usize::from(depth.get())), text, he)
                 }
             }
@@ -322,8 +324,12 @@ impl Node {
                 }
             }
             Self::Math(Math { value, .. }) => render_math(value, options, theme),
-            Self::Text(Text { value, position }) => {
-                if position.is_some() {
+            Self::Text(Text {
+                value,
+                position,
+                escaped,
+            }) => {
+                if position.is_some() && !escaped {
                     escape_text_with(value.clone(), options.mdx)
                 } else {
                     value.clone()
@@ -806,7 +812,15 @@ pub(crate) fn render_before(
     if after_reference && matches!(value, Node::Text(_)) && rendered.starts_with(':') {
         rendered.insert(0, '\\');
     }
-    if starts_link && matches!(value, Node::Text(Text { position: Some(_), .. })) && rendered.ends_with('!') {
+    let is_source_text = matches!(
+        value,
+        Node::Text(Text {
+            position: Some(_),
+            escaped: false,
+            ..
+        })
+    );
+    if starts_link && is_source_text && rendered.ends_with('!') {
         rendered.insert(rendered.len() - 1, '\\');
     }
     rendered
@@ -1190,11 +1204,11 @@ pub(crate) fn list_own_prefix_width(ordered: bool, index: usize, start: Option<u
     marker_len + 1
 }
 
-fn escape_trailing_hashes(text: String, last_is_positioned_text: bool) -> String {
+fn escape_trailing_hashes(text: String, last_is_escaped_text: bool) -> String {
     let body = text.trim_end_matches('#');
     let has_trailing_hash = body.len() < text.len();
 
-    if !has_trailing_hash || (last_is_positioned_text && ends_with_escape(body)) {
+    if !has_trailing_hash || (last_is_escaped_text && ends_with_escape(body)) {
         return text;
     }
     format!("{body}\\{}", &text[body.len()..])
@@ -1345,21 +1359,17 @@ fn autolink_target(url: &str, values: &[Node]) -> Option<String> {
 }
 
 /// Whether `rest`, the text after an `&`, reads as the rest of a character reference.
-fn starts_reference(rest: &str) -> bool {
-    let name = match rest.strip_prefix('#') {
+pub fn starts_reference(rest: &str) -> bool {
+    let (name, is_valid): (&str, fn(&u8) -> bool) = match rest.strip_prefix('#') {
         Some(number) => match number.strip_prefix(['x', 'X']) {
-            Some(hex) => hex
-                .split_once(';')
-                .map(|(digits, _)| (digits, char::is_ascii_hexdigit as fn(&char) -> bool)),
-            None => number
-                .split_once(';')
-                .map(|(digits, _)| (digits, char::is_ascii_digit as fn(&char) -> bool)),
+            Some(hex) => (hex, u8::is_ascii_hexdigit),
+            None => (number, u8::is_ascii_digit),
         },
-        None => rest
-            .split_once(';')
-            .map(|(name, _)| (name, char::is_ascii_alphanumeric as fn(&char) -> bool)),
+        None => (rest, u8::is_ascii_alphanumeric),
     };
-    name.is_some_and(|(name, is_valid)| !name.is_empty() && name.chars().all(|c| is_valid(&c)))
+    // Stops at the first invalid byte: searching for `;` first is quadratic over many `&`.
+    let len = name.bytes().take_while(is_valid).count();
+    len > 0 && name.as_bytes().get(len) == Some(&b';')
 }
 
 fn is_email_local(c: char) -> bool {
@@ -1503,6 +1513,17 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::named("amp; x", true)]
+    #[case::decimal("#38;", true)]
+    #[case::hex("#x26;", true)]
+    #[case::empty(";", false)]
+    #[case::invalid_byte("a=b;", false)]
+    #[case::unterminated("amp", false)]
+    fn test_starts_reference(#[case] rest: &str, #[case] expected: bool) {
+        assert_eq!(starts_reference(rest), expected);
+    }
 
     #[rstest]
     #[case::heading_marker("## not a heading", "\\## not a heading")]

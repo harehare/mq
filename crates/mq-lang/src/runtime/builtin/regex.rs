@@ -48,7 +48,7 @@ fn cache_regex(pattern: &str, regex: Arc<Regex>) {
     cache.insert(pattern.to_string(), regex);
 }
 
-fn get_regex(pattern: &str) -> Result<Arc<Regex>, Error> {
+pub(super) fn get_regex(pattern: &str) -> Result<Arc<Regex>, Error> {
     if let Some(re) = regex_cache_read().get(pattern) {
         return Ok(Arc::clone(re));
     }
@@ -92,6 +92,18 @@ pub(super) fn capture_re_inner(re: &Regex, input: &str) -> Result<RuntimeValue, 
 pub(super) fn capture_re(input: &str, pattern: &str) -> Result<RuntimeValue, Error> {
     let re = get_regex(pattern)?;
     capture_re_inner(&re, input)
+}
+
+/// The replacements [`replace_re`] would make, one per match.
+pub(super) fn replace_edits(re: &Regex, input: &str, replacement: &str) -> Vec<mq_markdown::TextEdit> {
+    re.captures_iter(input)
+        .filter_map(|caps| {
+            let range = caps.get(0)?.range();
+            let mut expanded = String::new();
+            caps.expand(replacement, &mut expanded);
+            Some((range, expanded))
+        })
+        .collect()
 }
 
 pub(super) fn replace_re(input: &str, pattern: &str, replacement: &str) -> Result<RuntimeValue, Error> {

@@ -15,7 +15,8 @@ fn leaf() -> impl Strategy<Value = Node> {
         Just(Node::Empty),
         "[a-z]{1,5}".prop_map(|s| Node::Text(Text {
             value: s,
-            position: None
+            position: None,
+            escaped: false
         })),
     ]
 }

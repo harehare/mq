@@ -3037,6 +3037,7 @@ fn text_node(value: &str) -> mq_markdown::Node {
     mq_markdown::Node::Text(mq_markdown::Text {
         value: value.to_string(),
         position: None,
+        escaped: false,
     })
 }
 
