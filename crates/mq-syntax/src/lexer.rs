@@ -214,7 +214,7 @@ const MAX_INTERPOLATION_DEPTH: usize = 64;
 /// Offset of the `)` that closes a `\(` interpolation, where `text` starts right after the `\(`.
 /// Nested parentheses and string literals, including their own interpolations, are skipped.
 fn interpolation_end(text: &str, depth: usize) -> Option<usize> {
-    if depth > MAX_INTERPOLATION_DEPTH {
+    if depth >= MAX_INTERPOLATION_DEPTH {
         return None;
     }
 
@@ -2400,6 +2400,35 @@ mod tests {
             }
             other => panic!("unexpected error {other:?}"),
         }
+    }
+
+    fn segment_ranges(input: &str) -> Vec<Range> {
+        let tokens = Lexer::new(Options::default()).tokenize(input, 1.into()).unwrap();
+        match &tokens[0].kind {
+            TokenKind::InterpolatedString(segments) => segments
+                .iter()
+                .map(|segment| match segment {
+                    StringSegment::Text(_, range) | StringSegment::Expr(_, range) => *range,
+                })
+                .collect(),
+            other => panic!("unexpected token {other:?}"),
+        }
+    }
+
+    #[rstest]
+    #[case::single_line(r#""ab\(x)c""#, vec![range((1, 2), (1, 4)), range((1, 4), (1, 8)), range((1, 8), (1, 9))])]
+    #[case::multi_line("\"a\n\\(x)\nb\"", vec![range((1, 2), (2, 1)), range((2, 1), (2, 5)), range((2, 5), (3, 2))])]
+    #[case::dollar_brace(r#"s"ab${x}c""#, vec![range((1, 3), (1, 5)), range((1, 5), (1, 9)), range((1, 9), (1, 10))])]
+    fn test_interpolation_segment_ranges(#[case] input: &str, #[case] expected: Vec<Range>) {
+        assert_eq!(segment_ranges(input), expected);
+    }
+
+    #[rstest]
+    #[case::at_limit(MAX_INTERPOLATION_DEPTH, true)]
+    #[case::over_limit(MAX_INTERPOLATION_DEPTH + 1, false)]
+    fn test_interpolation_depth_limit(#[case] depth: usize, #[case] accepted: bool) {
+        let input = format!("{}1{}", "\"\\(".repeat(depth), ")\"".repeat(depth));
+        assert_eq!(kinds(&input, false).is_ok(), accepted);
     }
 
     fn kinds_error(input: &str) -> SyntaxError {

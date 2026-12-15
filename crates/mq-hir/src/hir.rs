@@ -919,6 +919,11 @@ mod tests {
     #[case::undefined(r#"s"${missing}""#, 1)]
     #[case::later_use_not_shadowed(r#"let x = 1 | s"${x}" | missing"#, 1)]
     #[case::defined("let x = 1\n| s\"${x}\"", 0)]
+    #[case::backslash_paren_undefined(r#""a\(missing)""#, 1)]
+    #[case::backslash_paren_later_use_not_shadowed(r#"let x = 1 | "\(x)" | missing"#, 1)]
+    #[case::backslash_paren_defined("let x = 1\n| \"\\(x)\"", 0)]
+    #[case::backslash_paren_nested_defined("let x = 1\n| \"\\(\"a\\(x)\")\"", 0)]
+    #[case::backslash_paren_after_newline("let x = 1\n| \"a\\(\n  x\n)\"", 0)]
     fn test_interpolation_embed_is_not_a_declaration(#[case] code: &str, #[case] expected: usize) {
         let mut hir = Hir::default();
         hir.builtin.disabled = true;
@@ -1079,6 +1084,7 @@ def foo(): 1", vec![" test".to_owned(), " test".to_owned(), "".to_owned()], vec!
     #[case::selector_table_row_col(".[1][2]", ".", SymbolKind::Selector(mq_syntax::Selector::Table(Some(1), Some(2))))]
     #[case::selector_table_any_col(".[][2]", ".", SymbolKind::Selector(mq_syntax::Selector::Table(None, Some(2))))]
     #[case::interpolated_string("s\"hello ${world}\"", "world", SymbolKind::Variable)]
+    #[case::backslash_paren_string("\"hello \\(world)\"", "world", SymbolKind::Variable)]
     #[case::include("include \"foo\"", "foo", SymbolKind::Include(SourceId::default()))]
     #[case::fn_expr("fn(): 42", "fn", SymbolKind::Keyword)]
     #[case::fn_with_params("fn(x, y): add(x, y);", "x", SymbolKind::Parameter)]
