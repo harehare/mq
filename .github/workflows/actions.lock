@@ -14,6 +14,7 @@ workflows:
     '.github/workflows/cargo-publish.yml':
         - 'actions-rust-lang/setup-rust-toolchain@v2.0.1'
         - 'actions/checkout@v7.0.1'
+        - 'rust-lang/crates-io-auth-action@v1.0.6'
     '.github/workflows/ci.yml':
         - 'actions-rust-lang/setup-rust-toolchain@v2.0.1'
         - 'actions/checkout@v7.0.1'
@@ -284,6 +285,11 @@ dependencies:
         commit: 'sha1-73e46992e05b19abd31f2f3c20e0e7370d762115'
         owner_id: 21320719
         repo_id: 262289747
+    'rust-lang/crates-io-auth-action@v1.0.6':
+        ref: 'v1.0.6'
+        commit: 'sha1-3268eb413133e2960fa4ae0e963ca76380c54cd9'
+        owner_id: 5430905
+        repo_id: 1008931044
     'rustsec/audit-check@v2.0.0':
         ref: 'v2.0.0'
         commit: 'sha1-69366f33c96575abad1ee0dba8212993eecbe998'
