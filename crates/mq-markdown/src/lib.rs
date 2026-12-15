@@ -83,6 +83,7 @@
 //! # #[cfg(not(feature = "html-to-markdown"))]
 //! # fn main() {}
 //! ```
+#![forbid(unsafe_code)]
 mod html_to_markdown;
 mod markdown;
 mod node;
