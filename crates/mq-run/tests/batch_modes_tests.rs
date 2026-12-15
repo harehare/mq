@@ -123,6 +123,56 @@ fn test_stream_matches_single_file_runs(#[case] query: &str) {
 }
 
 #[rstest]
+fn test_stream_matches_batch_on_markdown(#[values(".h", ".code", ".link_ref", "self")] query: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let content = "---\n# comment\n---\n\n# a\n\n```sh\necho 1\n\n# not heading\n```\n\n<!--\n\n# hidden\n\n-->\n\n\
+                   [x][l]\n\npara\n\n[l]: /u\n";
+    fs::write(dir.path().join("s.md"), content).unwrap();
+
+    assert_eq!(
+        stdout(dir.path(), &["--stream", query], &["s.md"]),
+        stdout(dir.path(), &[query], &["s.md"])
+    );
+}
+
+#[rstest]
+#[case::bare_cr_blank("# Keep\n\r", ".h", "markdown")]
+#[case::bare_cr_only("# a\r\rtext\r## b\r", "self", "markdown")]
+#[case::mixed_endings("# a\rb\r\n\r- c\r\r\n# d\r# e", "self", "markdown")]
+#[case::crlf_blocks(
+    "a\r\nb\r\n\r\n```\r\nc\r\nd\r\n```\r\n\r\n<div>\r\ne\r\n</div>\r\n",
+    "self",
+    "markdown"
+)]
+#[case::bare_cr_soft_break("a\rb\n\n```\rc\rd\r```\r", "self", "markdown")]
+#[case::crlf_html_document("a\r\nb\r\n", "self", "html")]
+#[case::indented_headings(" ## a\n\n  ## b\n", ".h2", "markdown")]
+#[case::html_references("[guide][g] x[^1]\n\n# h\n\n[g]: /guide\n[^1]: note\n", "self", "html")]
+fn test_stream_matches_batch(#[case] content: &str, #[case] query: &str, #[case] format: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("s.md"), content).unwrap();
+
+    assert_eq!(
+        stdout(dir.path(), &["--stream", "-F", format, query], &["s.md"]),
+        stdout(dir.path(), &["-F", format, query], &["s.md"])
+    );
+}
+
+#[rstest]
+#[case::unterminated_last_block("# A\r\n# B")]
+#[case::blank_between_blocks("a\r\n\r\n# B")]
+#[case::lf_first("# A\n# B\r\n# C")]
+fn test_stream_update_matches_batch(#[case] content: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("s.md"), content).unwrap();
+
+    assert_eq!(
+        stdout(dir.path(), &["--stream", "-U", "self"], &["s.md"]),
+        stdout(dir.path(), &["-U", "self"], &["s.md"])
+    );
+}
+
+#[rstest]
 fn test_mqc_matches_single_file_runs(
     #[values(&["-P", "1000"], &["-P", "0"])] mode: &[&str],
     #[values(&[], &["-S", r#""---""#])] flags: &[&str],

@@ -25,6 +25,7 @@ use crate::output::csv::{runtime_values_to_csv, runtime_values_to_tsv};
 use crate::output::is_unmatched;
 use exit_status::{ExitReason, HAD_RESULT, ReadFailure};
 use mq_help as help;
+use stream::{BlockGap, StreamBlocks};
 
 #[cfg(feature = "debug-trace")]
 mod bytecode;
@@ -37,6 +38,7 @@ mod module_search;
 mod module_update;
 mod mqc;
 mod section;
+mod stream;
 mod text_input;
 
 /// A file's query prefix and, for a `.mqc` program, its input format.
@@ -52,6 +54,20 @@ struct ProgramCache {
     file_vars_set: bool,
     /// The `--section` query, prepared on first use.
     section: Option<section::Filter>,
+}
+
+/// What one run of a program needs besides its input.
+struct ProgramRun<'a> {
+    program: &'a mq_lang::CompiledProgram,
+    separator: Option<&'a mq_lang::CompiledProgram>,
+    section: &'a mut Option<section::Filter>,
+    file: &'a Option<PathBuf>,
+    content: &'a ContentData,
+    /// Line ending of the whole input, which `content` may be only a block of.
+    eol: mq_markdown::LineEnding,
+    /// Other inputs write to the same destination.
+    batched: bool,
+    gap: Option<&'a mut BlockGap>,
 }
 
 /// Default limit on the decompressed size of a `.gz` input (1 GiB).
@@ -722,7 +738,8 @@ struct InputArgs {
     #[arg(long = "slurpfile", num_args = 2, value_names = ["NAME", "FILE"])]
     slurp_file: Option<Vec<String>>,
 
-    /// Enable streaming mode for processing large files line by line
+    /// Process large inputs piece by piece: Markdown block by block, MDX as a whole, others line by
+    /// line. Markdown read from a pipe resolves references only to earlier definitions
     #[arg(long, default_value_t = false)]
     stream: bool,
 
@@ -2888,15 +2905,18 @@ impl Cli {
         {
             cache.separator = Some(engine.compile(separator).map_err(|error| *error)?);
         }
-        self.run_program(
-            engine,
-            &cache.programs[index].1,
-            cache.separator.as_ref(),
-            &mut cache.section,
+        let input = self.resolve_input(file, content)?;
+        let run = ProgramRun {
+            program: &cache.programs[index].1,
+            separator: cache.separator.as_ref(),
+            section: &mut cache.section,
             file,
             content,
+            eol: self.line_ending(content.as_str()),
             batched,
-        )
+            gap: None,
+        };
+        self.run_program(engine, run, input)
     }
 
     /// Code run before the user's query: the input-format parser, then `nodes` for `--aggregate`.
@@ -3157,22 +3177,24 @@ impl Cli {
         self.emit_results(runtime_values, grep_input, &None, mq_markdown::LineEnding::Lf)
     }
 
-    /// Runs `program` on one input, with any file-scoped globals already installed. `batched` is
-    /// set when other inputs write to the same destination.
-    #[allow(clippy::too_many_arguments)]
+    /// Runs a program on one input, with any file-scoped globals already installed.
     fn run_program(
         &self,
         engine: &mut mq_lang::DefaultEngine,
-        program: &mq_lang::CompiledProgram,
-        separator: Option<&mq_lang::CompiledProgram>,
-        section: &mut Option<section::Filter>,
-        file: &Option<PathBuf>,
-        content: &ContentData,
-        batched: bool,
+        run: ProgramRun<'_>,
+        input: Vec<mq_lang::RuntimeValue>,
     ) -> miette::Result<()> {
-        let input = self.resolve_input(file, content)?;
+        let ProgramRun {
+            program,
+            separator,
+            section,
+            file,
+            content,
+            eol,
+            batched,
+            gap,
+        } = run;
         let mask = self.section_mask(section, &input, file)?;
-        let eol = self.line_ending(content);
         // `-U` writes back over the whole input, so only then is it kept beside the section.
         let (input, scoped) = if self.output.update {
             let scoped = section::apply_mask(input.clone(), mask.as_deref());
@@ -3240,6 +3262,13 @@ impl Cli {
                 )
                 .map_err(|e| *e)?;
             self.print(separator, false, eol)?;
+        }
+
+        if let Some(gap) = gap
+            && matches!(self.resolved_output_format(), OutputFormat::Markdown)
+            && gap.separates(runtime_values.values())
+        {
+            self.print_rendered(eol.as_str().as_bytes())?;
         }
 
         self.emit_results(runtime_values, grep_input, file, eol)
@@ -3336,75 +3365,130 @@ impl Cli {
         // path so short queries do not spend their time allocating query strings or recreating
         // `__FILE__` values.
         let mut cache = ProgramCache::default();
-        let mut program_index = 0;
-        let mut active_file: Option<Option<PathBuf>> = None;
 
-        self.process_lines(|file, line_no, line| {
-            let file_changed = active_file
-                .as_ref()
-                .is_none_or(|current_file| current_file.as_ref() != file);
-            if file_changed {
-                active_file = Some(file.cloned());
-                let current_file = active_file
-                    .as_ref()
-                    .ok_or_else(|| miette!("streaming input did not retain its active file"))?;
-                self.set_file_vars(&mut engine, &mut cache, current_file.as_deref());
+        let sources = match self.resolved_files()? {
+            Some(files) => files.into_iter().map(Some).collect(),
+            None => vec![None],
+        };
+        for source in sources {
+            let reader_file = source.filter(|file| !Self::is_stdin_path(file));
+            let file = reader_file.clone();
+            let format = self.resolved_input_format(&file, false);
+            // HTML resolves references and numbers footnotes over the whole document.
+            let whole = format == InputFormat::Mdx
+                || (format == InputFormat::Markdown && matches!(self.resolved_output_format(), OutputFormat::Html));
+            let mut blocks =
+                (!whole && format == InputFormat::Markdown).then(|| StreamBlocks::new(self.parse_options()));
+            let mut document = whole.then(String::new);
 
-                program_index = self.program_index(&mut engine, &mut cache, &query, current_file)?;
+            if let Some(blocks) = &mut blocks
+                && StreamBlocks::can_reread(file.as_deref())
+            {
+                Self::read_lines(reader_file.as_ref(), |_, line| {
+                    blocks.scan(&line);
+                    Ok(())
+                })?;
+                blocks.rewind();
             }
-            let current_file = active_file
-                .as_ref()
-                .ok_or_else(|| miette!("streaming input did not select an active file"))?;
-            if self.resolved_input_format(current_file, false) == InputFormat::Jsonl {
-                if line.trim().is_empty() {
+
+            let blocks_gap = blocks.is_some();
+            let mut program_index = None;
+            let mut gap = BlockGap::default();
+            // Taken from the first line, as a later block may have no newline to tell by.
+            let mut eol = None;
+            let mut run = |content: String, input: Option<Vec<mq_lang::RuntimeValue>>, eol| {
+                let index = match program_index {
+                    Some(index) => index,
+                    None => {
+                        self.set_file_vars(&mut engine, &mut cache, file.as_deref());
+                        let index = self.program_index(&mut engine, &mut cache, &query, &file)?;
+                        program_index = Some(index);
+                        index
+                    }
+                };
+                let content: ContentData = content.into();
+                let input = match input {
+                    Some(input) => {
+                        gap.enter(content.as_str().unwrap_or_default());
+                        input
+                    }
+                    None => self.resolve_input(&file, &content)?,
+                };
+                let run = ProgramRun {
+                    program: &cache.programs[index].1,
+                    separator: None,
+                    section: &mut cache.section,
+                    file: &file,
+                    content: &content,
+                    eol,
+                    batched: false,
+                    gap: blocks_gap.then_some(&mut gap),
+                };
+                self.run_program(&mut engine, run, input)
+            };
+
+            Self::read_lines(reader_file.as_ref(), |line_no, line| {
+                let eol = *eol.get_or_insert_with(|| self.line_ending(Some(&line)));
+                if let Some(blocks) = &mut blocks {
+                    for chunk in blocks.push(&line) {
+                        let (input, content) = blocks.parse(chunk)?;
+                        run(content, Some(input), eol)?;
+                    }
                     return Ok(());
                 }
-                check_jsonl_line(current_file.as_deref(), line_no, &line)?;
-            }
-            self.run_program(
-                &mut engine,
-                &cache.programs[program_index].1,
-                None,
-                &mut cache.section,
-                current_file,
-                &line.into(),
-                false,
-            )
-        })
-    }
-
-    fn process_lines<F>(&self, mut process: F) -> miette::Result<()>
-    where
-        F: FnMut(Option<&PathBuf>, usize, String) -> miette::Result<()>,
-    {
-        if let Some(files) = self.resolved_files()? {
-            for file in &files {
-                if Self::is_stdin_path(file) {
-                    Self::process_reader_lines(io::stdin().lock(), None, &mut process)?;
-                    continue;
+                if let Some(document) = &mut document {
+                    document.push_str(&line);
+                    return Ok(());
                 }
-                let file_handle = fs::File::open(file)
-                    .into_diagnostic()
-                    .wrap_err_with(|| ReadFailure(file.clone()))?;
-                Self::process_reader_lines(io::BufReader::new(file_handle), Some(file), &mut process)?;
+                let mut line = line;
+                if line.ends_with('\n') {
+                    line.pop();
+                    if line.ends_with('\r') {
+                        line.pop();
+                    }
+                }
+                if format == InputFormat::Jsonl {
+                    if line.trim().is_empty() {
+                        return Ok(());
+                    }
+                    check_jsonl_line(file.as_deref(), line_no, &line)?;
+                }
+                run(line, None, eol)
+            })?;
+
+            let eol = eol.unwrap_or_default();
+
+            if let Some(mut blocks) = blocks
+                && let Some(chunk) = blocks.finish()
+            {
+                let (input, content) = blocks.parse(chunk)?;
+                run(content, Some(input), eol)?;
             }
-        } else {
-            Self::process_reader_lines(io::stdin().lock(), None, &mut process)?;
+            if let Some(document) = document.filter(|document| !document.is_empty()) {
+                run(document, None, eol)?;
+            }
         }
         Ok(())
     }
 
-    fn process_reader_lines<R, F>(reader: R, file: Option<&PathBuf>, process: &mut F) -> miette::Result<()>
+    fn read_lines<F>(file: Option<&PathBuf>, mut process: F) -> miette::Result<()>
     where
-        R: BufRead,
-        F: FnMut(Option<&PathBuf>, usize, String) -> miette::Result<()>,
+        F: FnMut(usize, String) -> miette::Result<()>,
     {
         let wrap = |e: miette::Report| match file {
             Some(f) => e.wrap_err(ReadFailure(f.clone())),
             None => e,
         };
+        let reader: Box<dyn BufRead> = match file {
+            Some(file) => Box::new(io::BufReader::new(
+                fs::File::open(file)
+                    .into_diagnostic()
+                    .wrap_err_with(|| ReadFailure(file.clone()))?,
+            )),
+            None => Box::new(io::stdin().lock()),
+        };
         for (i, line) in text_input::lines(reader).map_err(wrap)?.enumerate() {
-            process(file, i + 1, line.map_err(wrap)?)?;
+            process(i + 1, line.map_err(wrap)?)?;
         }
         Ok(())
     }
@@ -3744,9 +3828,9 @@ impl Cli {
         value
     }
 
-    /// The line ending `-U` keeps from `content`; other modes write LF.
-    fn line_ending(&self, content: &ContentData) -> mq_markdown::LineEnding {
-        match content.as_str() {
+    /// The line ending `-U` keeps from `source`; other modes write LF.
+    fn line_ending(&self, source: Option<&str>) -> mq_markdown::LineEnding {
+        match source {
             Some(source) if self.output.update => mq_markdown::LineEnding::detect(source),
             _ => mq_markdown::LineEnding::Lf,
         }

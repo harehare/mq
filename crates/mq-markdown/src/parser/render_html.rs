@@ -4,9 +4,10 @@
 //! The output is the HTML of the CommonMark and GFM specs, line endings included: blocks start on a
 //! line of their own, and the line ending that the source has after the last block is kept.
 
+use super::block;
 use super::flavor::Flavor;
 use super::inline::{self, Document};
-use super::resolve::{self, References};
+use super::resolve::{self, ReferenceLabels, References};
 use super::tree::{Block, FencedBlock, InlineBlock, InlineKind, InlineSource, ListBlock, TableItem};
 use crate::node::{Code, Node, TableAlignKind};
 use rustc_hash::FxHashMap;
@@ -21,8 +22,8 @@ const SAFE_PROTOCOL_SRC: [&str; 2] = ["http", "https"];
 
 /// Renders `content` as HTML.
 pub(super) fn render(content: &str) -> String {
-    let blocks = super::block::parse(content, Flavor::Markdown, true);
-    let mut references = References::default();
+    let blocks = block::parse(content, Flavor::Markdown, true, 1);
+    let mut references = ReferenceLabels::default();
     resolve::collect(&blocks, &mut references);
 
     let mut html = Html {
@@ -168,7 +169,7 @@ fn is_loose(list: &ListBlock) -> bool {
 struct Html {
     out: String,
     eol: &'static str,
-    references: References,
+    references: ReferenceLabels,
     /// The destination and title of each definition, by normalized label. The first one wins.
     targets: FxHashMap<String, (String, Option<String>)>,
     /// Whether the innermost container is a tight list, which has paragraphs without `<p>`.
@@ -187,7 +188,10 @@ impl Html {
     /// The document that inline content is parsed in: the definitions of this one, as Markdown.
     fn document(&self) -> Document<'_> {
         Document {
-            references: &self.references,
+            references: References {
+                local: &self.references,
+                outer: None,
+            },
             flavor: Flavor::Markdown,
         }
     }

@@ -12,23 +12,44 @@ use crate::node::{
 use rustc_hash::FxHashSet;
 
 /// The identifiers that references can resolve to.
-#[derive(Default)]
-pub(super) struct References {
+#[derive(Clone, Debug, Default)]
+pub struct ReferenceLabels {
     /// Normalized labels of link reference definitions.
     pub(super) definitions: FxHashSet<String>,
     /// Normalized labels of footnote definitions.
     pub(super) footnotes: FxHashSet<String>,
 }
 
-pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor) -> Result<Vec<Node>, MdxError> {
-    let mut references = References::default();
-    collect(&blocks, &mut references);
+/// The identifiers of the content being parsed, and of the rest of the document.
+#[derive(Clone, Copy)]
+pub(super) struct References<'a> {
+    pub(super) local: &'a ReferenceLabels,
+    pub(super) outer: Option<&'a ReferenceLabels>,
+}
+
+impl References<'_> {
+    pub(super) fn has_definition(&self, ident: &str) -> bool {
+        self.local.definitions.contains(ident) || self.outer.is_some_and(|outer| outer.definitions.contains(ident))
+    }
+
+    pub(super) fn has_footnote(&self, ident: &str) -> bool {
+        self.local.footnotes.contains(ident) || self.outer.is_some_and(|outer| outer.footnotes.contains(ident))
+    }
+}
+
+pub(super) fn resolve(
+    blocks: Vec<Block>,
+    flavor: Flavor,
+    outer: Option<&ReferenceLabels>,
+) -> Result<Vec<Node>, MdxError> {
+    let mut local = ReferenceLabels::default();
+    collect(&blocks, &mut local);
 
     let mut nodes = Vec::new();
     flatten(
         blocks,
         Document {
-            references: &references,
+            references: References { local: &local, outer },
             flavor,
         },
         &mut nodes,
@@ -36,7 +57,7 @@ pub(super) fn resolve(blocks: Vec<Block>, flavor: Flavor) -> Result<Vec<Node>, M
     Ok(nodes)
 }
 
-pub(super) fn collect(blocks: &[Block], references: &mut References) {
+pub(super) fn collect(blocks: &[Block], references: &mut ReferenceLabels) {
     for block in blocks {
         match block {
             Block::Node(Node::Definition(definition)) => {

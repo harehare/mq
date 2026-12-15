@@ -18,7 +18,7 @@ pub(super) fn reference(context: &Context<'_>, text: &str, after: usize) -> Opti
     let src = context.src();
     // A label has at most 999 characters, which also keeps the normalizing of long text away.
     let defined =
-        |label: &str| label.chars().nth(999).is_none() && context.references.definitions.contains(&normalize(label));
+        |label: &str| label.chars().nth(999).is_none() && context.references.has_definition(&normalize(label));
 
     if src[after..].starts_with('[') {
         match parse_label(src, after) {
