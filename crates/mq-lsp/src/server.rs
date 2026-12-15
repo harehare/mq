@@ -517,7 +517,7 @@ impl LanguageServer for Backend {
                 ..Default::default()
             }));
             match nodes {
-                Some(nodes) => formatter.format_with_cst(&mut Vec::clone(&nodes)),
+                Some(nodes) => formatter.format_with_cst_and_source(&mut Vec::clone(&nodes), &text),
                 None => formatter.format(&text),
             }
         })

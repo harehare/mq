@@ -133,8 +133,17 @@ impl Formatter {
             return Err(errors);
         }
 
+        self.format_with_cst_and_source(&mut nodes, code)
+    }
+
+    /// Formats an already parsed CST of `code`, keeping string escapes as written.
+    pub fn format_with_cst_and_source(
+        &mut self,
+        nodes: &mut Vec<mq_syntax::Shared<mq_syntax::CstNode>>,
+        code: &str,
+    ) -> Result<String, mq_syntax::CstErrorReporter> {
         self.source = Some(Source::new(code));
-        let result = self.format_with_cst(&mut nodes);
+        let result = self.format_with_cst(nodes);
         self.source = None;
         result
     }
@@ -1579,26 +1588,43 @@ impl Formatter {
         }
     }
 
-    /// Writes an interpolated string in the form it was written in, `s"...${}..."` or `"...\(...)..."`.
+    /// Writes an interpolated string. With the source, segments are copied as written and only the
+    /// literal text is escaped. Without it, the string is rebuilt in the `"...\(...)"` form.
     fn append_interpolated_token(&mut self, token: &mq_syntax::Token) {
-        for prefix in ["s\"", "\""] {
-            if let Some(raw) = self.raw_literal(token, prefix) {
-                self.output.push_str(prefix);
-                Self::push_escaping_controls(&mut self.output, &raw, true);
-                self.output.push('"');
-                return;
+        if let mq_syntax::TokenKind::InterpolatedString(segments) = &token.kind {
+            for prefix in ["s\"", "\""] {
+                if self.raw_literal(token, prefix).is_some() {
+                    self.output.push_str(prefix);
+                    for segment in segments {
+                        match segment {
+                            mq_syntax::StringSegment::Text(_, range) => {
+                                let raw = self.source.as_ref().and_then(|s| s.slice(range)).unwrap_or_default();
+                                Self::push_escaping_controls(&mut self.output, raw, true);
+                            }
+                            mq_syntax::StringSegment::Expr(_, range) => {
+                                let raw = self.source.as_ref().and_then(|s| s.slice(range)).unwrap_or_default();
+                                self.output.push_str(raw);
+                            }
+                        }
+                    }
+                    self.output.push('"');
+                    return;
+                }
             }
-        }
 
-        self.output.push_str("s\"");
-        let escaped = token
-            .to_string()
-            .replace("\\", "\\\\") // Must be first to avoid double-escaping
-            .replace("\"", "\\\"")
-            .replace("\t", "\\t")
-            .replace("\r", "\\r");
-        self.output.push_str(&escaped);
-        self.output.push('"');
+            self.output.push('"');
+            for segment in segments {
+                match segment {
+                    mq_syntax::StringSegment::Text(text, _) => self.output.push_str(&Self::escape_string(text)),
+                    mq_syntax::StringSegment::Expr(expr, _) => {
+                        self.output.push_str("\\(");
+                        self.output.push_str(expr);
+                        self.output.push(')');
+                    }
+                }
+            }
+            self.output.push('"');
+        }
     }
 
     fn format_selector(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {
@@ -1942,7 +1968,8 @@ impl Formatter {
     fn push_escaping_controls(output: &mut String, raw: &str, keep_newlines: bool) {
         for ch in raw.chars() {
             match ch {
-                '\n' if keep_newlines => output.push('\n'),
+                // A trailing space would be trimmed from the line, so escape the newline instead.
+                '\n' if keep_newlines && !output.ends_with(' ') => output.push('\n'),
                 '\n' => output.push_str("\\n"),
                 '\t' => output.push_str("\\t"),
                 '\r' => output.push_str("\\r"),

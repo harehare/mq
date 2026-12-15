@@ -2579,3 +2579,34 @@ async fn test_invalid_input_declaration_is_reported_on_its_line() {
         .expect("invalid input declaration is reported");
     assert_eq!(range.start.line, 2);
 }
+
+#[tokio::test]
+async fn test_formatting_keeps_literal_placeholder_in_interpolated_string() {
+    let (service, _) = LspService::new(|client| Backend {
+        client,
+        hir: Arc::new(RwLock::new(mq_hir::Hir::default())),
+        source_map: RwLock::new(BiMap::new()),
+        type_env_map: DashMap::new(),
+        error_map: DashMap::new(),
+        documents: DashMap::new(),
+        versions: DashMap::new(),
+        workspace_roots: RwLock::new(Vec::new()),
+        config: LspConfig::default(),
+    });
+    let backend = service.inner();
+    let uri = Url::parse("file:///interp.mq").unwrap();
+    let text = "let x = 2 | \"${x}\\(\t1)  \n\\(x)\"";
+    backend.on_change(uri.clone(), text.to_string()).await;
+
+    let edits = backend
+        .formatting(ls_types::DocumentFormattingParams {
+            text_document: ls_types::TextDocumentIdentifier { uri: to_uri(&uri) },
+            options: Default::default(),
+            work_done_progress_params: Default::default(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let formatted = &edits[0].new_text;
+    assert!(formatted.contains("\"${x}\\(\t1)  \\n\\(x)\""), "{formatted:?}");
+}
