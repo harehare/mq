@@ -2008,3 +2008,29 @@ fn bom_prefixed_interpolation_is_copied_from_source() {
     let formatted = Formatter::new(None).format(code).unwrap();
     assert_eq!(formatted, "s\"${1 # (\n}\"\n");
 }
+
+/// Escaped braces and `$` keep their meaning, with and without source, and formatting is idempotent.
+#[rstest::rstest]
+#[case::text_only(r#"s"\{""#)]
+#[case::with_expr(r#"s"a\{${x}\{b""#)]
+#[case::dollar_and_brace(r#"s"$$\{""#)]
+#[case::fallback_with_comment("s\"\\{${1 # (\n}\"")]
+#[test]
+fn escaped_open_brace_round_trips(#[case] code: &str) {
+    let (mut nodes, errors) = mq_syntax::parse_recovery(code);
+    assert!(!errors.has_errors());
+    let without_source = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+    assert!(
+        !mq_syntax::parse_recovery(&without_source).1.has_errors(),
+        "{without_source:?}"
+    );
+    assert_eq!(interpolation_values(&without_source), interpolation_values(code));
+
+    let with_source = Formatter::new(None).format(code).unwrap();
+    assert_eq!(with_source.trim_end(), code);
+    assert_eq!(Formatter::new(None).format(&with_source).unwrap(), with_source);
+    assert_eq!(
+        Formatter::new(None).format(&without_source).unwrap().trim_end(),
+        without_source.trim_end()
+    );
+}

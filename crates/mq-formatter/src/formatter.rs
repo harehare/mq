@@ -1650,7 +1650,7 @@ impl Formatter {
         for segment in segments {
             match segment {
                 mq_syntax::StringSegment::Text(text, _) if braces => {
-                    out.push_str(&Self::escape_string(text).replace('$', "$$"));
+                    out.push_str(&Self::escape_string(text).replace('$', "$$").replace('{', "\\{"));
                 }
                 mq_syntax::StringSegment::Text(text, _) => out.push_str(&Self::escape_string(text)),
                 mq_syntax::StringSegment::Expr(expr, _) if braces => {
