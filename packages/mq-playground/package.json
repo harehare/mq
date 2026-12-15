@@ -33,7 +33,7 @@
     "jsdom": "^31.0.1",
     "oxlint": "^1.97.0",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@11.5.2"
