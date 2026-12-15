@@ -60,6 +60,20 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
     {
         return result;
     }
+    if let (Selector::Table(None, None), Some([first, second])) = (selector, args)
+        && let Some(result) = eval_chained_index_expr(value, first, second)
+    {
+        return result;
+    }
+    if let (Selector::Table(Some(row), Some(col)), None) = (selector, args)
+        && let Some(result) = eval_chained_index_expr(
+            value,
+            &RuntimeValue::Number(Number::from(*row as i64)),
+            &RuntimeValue::Number(Number::from(*col as i64)),
+        )
+    {
+        return result;
+    }
     match value {
         RuntimeValue::Markdown(node, _) => eval_markdown_selector(node, selector, args),
         RuntimeValue::String(s) => match selector {
@@ -144,6 +158,21 @@ fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<Runtime
         }
         _ => None,
     }
+}
+
+/// `.[a][b]` on a plain array or dict reads like `value[a][b]`. Arrays holding Markdown keep the
+/// table-cell meaning, so `None` is returned for them and for a missing first key.
+fn eval_chained_index_expr(value: &RuntimeValue, first: &RuntimeValue, second: &RuntimeValue) -> Option<RuntimeValue> {
+    let plain = match value {
+        RuntimeValue::Dict(_) => true,
+        RuntimeValue::Array(values) => values.iter().all(|v| !matches!(v, RuntimeValue::Markdown(..))),
+        _ => false,
+    };
+    if !plain {
+        return None;
+    }
+    let inner = eval_index_expr(value, first)?;
+    Some(eval_index_expr(&inner, second).unwrap_or(RuntimeValue::None))
 }
 
 fn string_char_at(s: &Shared<String>, index: Number) -> RuntimeValue {
@@ -260,6 +289,45 @@ mod tests {
                 RuntimeValue::None
             ])),
             "recursive dict results must remain flattened when selected through an array"
+        );
+    }
+
+    #[test]
+    fn chained_string_keys_read_nested_dict_values() {
+        let inner = RuntimeValue::Dict(Shared::new(DictMap::from_iter([(
+            Ident::new("b"),
+            RuntimeValue::Number(1.into()),
+        )])));
+        let dict = RuntimeValue::Dict(Shared::new(DictMap::from_iter([(Ident::new("a"), inner)])));
+        let key = |k: &str| RuntimeValue::String(Shared::new(k.to_string()));
+
+        assert_eq!(
+            eval_selector_expr_with_args(&dict, &Selector::Table(None, None), &[key("a"), key("b")]),
+            RuntimeValue::Number(1.into())
+        );
+        assert_eq!(
+            eval_selector_expr_with_args(&dict, &Selector::Table(None, None), &[key("a"), key("missing")]),
+            RuntimeValue::None
+        );
+    }
+
+    #[test]
+    fn chained_numeric_indexes_read_nested_array_values() {
+        let row = |a: i64, b: i64| {
+            RuntimeValue::Array(Shared::new(vec![
+                RuntimeValue::Number(a.into()),
+                RuntimeValue::Number(b.into()),
+            ]))
+        };
+        let input = RuntimeValue::Array(Shared::new(vec![row(1, 2), row(3, 4)]));
+
+        assert_eq!(
+            eval_selector_expr(&input, &Selector::Table(Some(1), Some(0))),
+            RuntimeValue::Number(3.into())
+        );
+        assert_eq!(
+            eval_selector_expr(&input, &Selector::Table(Some(5), Some(0))),
+            RuntimeValue::None
         );
     }
 
