@@ -3599,6 +3599,12 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::truncate_ascii(r#"truncate("hello world", 8, "...")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("hello...".to_string()))].into()))]
 // truncate: CJK characters count as two display columns each
 #[case::truncate_cjk(r#"truncate("あいうえお", 6, "...")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("あ...".to_string()))].into()))]
+// truncate: a wide character that does not fit is dropped, not split
+#[case::truncate_emoji_dropped(r#"truncate("a😀b", 2, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("a".to_string()))].into()))]
+#[case::truncate_emoji_ellipsis(r#"truncate("a😀b", 3, "…")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("a…".to_string()))].into()))]
+// truncate: a combining mark stays with its base character
+#[case::truncate_combining_kept(r#"truncate("e\u0301xyz", 2, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("e\u{301}x".to_string()))].into()))]
+#[case::truncate_combining_mid(r#"truncate("ab\u0301cd", 3, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("ab\u{301}c".to_string()))].into()))]
 #[case::truncate_none("truncate(None, 10, \"...\")", vec![RuntimeValue::None], Ok(vec![RuntimeValue::None].into()))]
 // update: non-None non-Markdown returns second value
 #[case::update_non_markdown_returns_value("update(42, 99)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(99.into())].into()))]
