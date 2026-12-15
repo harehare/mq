@@ -117,6 +117,7 @@ pub(super) mod selector {
     pub(crate) const DONE: u8 = 36;
     pub(crate) const ATTR: u8 = 37;
     pub(crate) const PROPERTY: u8 = 38;
+    pub(crate) const TABLE_INDEX: u8 = 39;
 }
 
 /// Opcode wire tags.

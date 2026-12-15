@@ -60,7 +60,7 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
     {
         return result;
     }
-    if let (Selector::Table(None, None), Some([first, second])) = (selector, args)
+    if let (Selector::TableIndex, Some([first, second])) = (selector, args)
         && let Some(result) = eval_chained_index_expr(value, first, second)
     {
         return result;
@@ -150,6 +150,13 @@ fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<Runtime
                 .unwrap_or(RuntimeValue::None),
         ),
         (RuntimeValue::String(s), RuntimeValue::Number(n)) => Some(string_char_at(s, *n)),
+        (RuntimeValue::Bytes(bytes), RuntimeValue::Number(n)) => Some(
+            builtin::resolve_index(*n, bytes.len())
+                .and_then(|i| bytes.get(i))
+                .map_or(RuntimeValue::None, |b| {
+                    RuntimeValue::Number(Number::from(i64::from(*b)))
+                }),
+        ),
         (RuntimeValue::Array(_) | RuntimeValue::Dict(_), RuntimeValue::String(key)) => {
             Some(eval_property_selector_expr(value, &Ident::new(key.as_str())))
         }
@@ -160,15 +167,21 @@ fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<Runtime
     }
 }
 
-/// `.[a][b]` on a plain array or dict reads like `value[a][b]`. Arrays holding Markdown keep the
-/// table-cell meaning, so `None` is returned for them and for a missing first key.
-fn eval_chained_index_expr(value: &RuntimeValue, first: &RuntimeValue, second: &RuntimeValue) -> Option<RuntimeValue> {
-    let plain = match value {
-        RuntimeValue::Dict(_) => true,
-        RuntimeValue::Array(values) => values.iter().all(|v| !matches!(v, RuntimeValue::Markdown(..))),
+/// True when Markdown is reachable through arrays and dicts, the containers the selector
+/// fallback traverses.
+fn contains_markdown(value: &RuntimeValue) -> bool {
+    match value {
+        RuntimeValue::Markdown(..) => true,
+        RuntimeValue::Array(values) => values.iter().any(contains_markdown),
+        RuntimeValue::Dict(map) => map.values().any(contains_markdown),
         _ => false,
-    };
-    if !plain {
+    }
+}
+
+/// `.[a][b]` on a plain array or dict reads like `value[a][b]`. Containers holding Markdown keep
+/// the table-cell meaning, so `None` is returned for them and for a missing first key.
+fn eval_chained_index_expr(value: &RuntimeValue, first: &RuntimeValue, second: &RuntimeValue) -> Option<RuntimeValue> {
+    if !matches!(value, RuntimeValue::Array(_) | RuntimeValue::Dict(_)) || contains_markdown(value) {
         return None;
     }
     let inner = eval_index_expr(value, first)?;
@@ -302,11 +315,11 @@ mod tests {
         let key = |k: &str| RuntimeValue::String(Shared::new(k.to_string()));
 
         assert_eq!(
-            eval_selector_expr_with_args(&dict, &Selector::Table(None, None), &[key("a"), key("b")]),
+            eval_selector_expr_with_args(&dict, &Selector::TableIndex, &[key("a"), key("b")]),
             RuntimeValue::Number(1.into())
         );
         assert_eq!(
-            eval_selector_expr_with_args(&dict, &Selector::Table(None, None), &[key("a"), key("missing")]),
+            eval_selector_expr_with_args(&dict, &Selector::TableIndex, &[key("a"), key("missing")]),
             RuntimeValue::None
         );
     }

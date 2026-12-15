@@ -4181,6 +4181,12 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     r#"to_markdown("> ```rust\n> fn a() {}\n> ```") | .blockquote .code.lang | compact | first()"#,
     vec![RuntimeValue::None],
     Ok(vec![RuntimeValue::String(Shared::new("rust".to_string()))].into()))]
+#[case::chained_index_keeps_cells_in_records(r#"[{"cell": to_md_table_cell("A1", 0, 0)}] | .[0][0] | first() | get("cell") | to_text()"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("A1".to_string()))].into()))]
+#[case::chained_index_plain_matrix(r#"[[42]] | .[0][0]"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(42.into())].into()))]
+#[case::named_table_selector_ignores_plain_matrix(r#"[[42]] | .table(0, 0) | compact | len()"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(0.into())].into()))]
+#[case::chained_index_reads_byte(r#"[b"AB"] | .[0][1]"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(66.into())].into()))]
+#[case::chained_index_reads_negative_byte(r#"[b"AB"] | .[0][-1]"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(66.into())].into()))]
+#[case::chained_index_byte_out_of_range(r#"[b"AB"] | .[0][5]"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::None].into()))]
 fn test_eval(mut engine: Engine, #[case] program: &str, #[case] input: Vec<RuntimeValue>, #[case] expected: MqResult) {
     assert_eq!(engine.eval(program, input.into_iter()), expected);
 }

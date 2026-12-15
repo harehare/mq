@@ -7121,7 +7121,7 @@ pub fn eval_selector_with_args(node: &mq_markdown::Node, selector: &Selector, ar
                 false
             }
         }
-        Selector::Table(..) => {
+        Selector::Table(..) | Selector::TableIndex => {
             if args.is_empty() {
                 return eval_selector(node, selector);
             }
@@ -7168,6 +7168,7 @@ pub fn eval_selector(node: &mq_markdown::Node, selector: &Selector) -> RuntimeVa
         Selector::Heading(depth) => node.is_heading(*depth),
         Selector::HorizontalRule => node.is_horizontal_rule(),
         Selector::Blockquote => node.is_blockquote(),
+        Selector::TableIndex => matches!(node, mq_markdown::Node::TableCell(_) | mq_markdown::Node::TableAlign(_)),
         Selector::Table(row, column) => match node {
             mq_markdown::Node::TableCell(mq_markdown::TableCell {
                 column: column2,
