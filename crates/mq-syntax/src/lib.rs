@@ -19,6 +19,7 @@
 //! - `ast-json`: JSON (de)serialization of the AST and tokens.
 //! - `sync`: `Arc`/`RwLock` instead of `Rc`/`RefCell` for [`Shared`] and [`SharedCell`].
 //! - `expr-display`: `Display` for AST expressions.
+#![cfg_attr(not(test), forbid(unsafe_code))]
 /// Id-indexed token and module-name storage.
 pub mod arena;
 /// The AST and its parser.
