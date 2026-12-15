@@ -3605,6 +3605,10 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 // truncate: a combining mark stays with its base character
 #[case::truncate_combining_kept(r#"truncate("e\u0301xyz", 2, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("e\u{301}x".to_string()))].into()))]
 #[case::truncate_combining_mid(r#"truncate("ab\u0301cd", 3, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("ab\u{301}c".to_string()))].into()))]
+// truncate: a ZWJ sequence or a flag is kept whole or dropped whole
+#[case::truncate_zwj_dropped(r#"truncate("a👨‍👩‍👧x", 2, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("a".to_string()))].into()))]
+#[case::truncate_zwj_kept(r#"truncate("👨‍👩‍👧xyz", 3, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("👨‍👩‍👧x".to_string()))].into()))]
+#[case::truncate_flag_dropped(r#"truncate("🇯🇵🇺🇸", 3, "")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("🇯🇵".to_string()))].into()))]
 #[case::truncate_none("truncate(None, 10, \"...\")", vec![RuntimeValue::None], Ok(vec![RuntimeValue::None].into()))]
 // update: non-None non-Markdown returns second value
 #[case::update_non_markdown_returns_value("update(42, 99)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(99.into())].into()))]

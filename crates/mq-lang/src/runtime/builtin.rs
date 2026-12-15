@@ -7367,42 +7367,32 @@ fn truncate_edits(text: &str, max_width: usize, ellipsis: &str) -> Vec<TextEdit>
 }
 
 /// Truncates `text` to `max_width` display columns, appending `ellipsis` (CJK counts as 2 columns).
+/// Cuts between grapheme clusters, so emoji sequences and combining marks are not split.
 fn truncate_str(text: &str, max_width: usize, ellipsis: &str) -> String {
     if text.width() <= max_width {
         return text.to_string();
     }
 
     let ellipsis_width = ellipsis.width();
-
     if ellipsis_width >= max_width {
-        let mut result = String::new();
-        let mut width = 0;
-        for c in ellipsis.chars() {
-            let cw = c.width().unwrap_or(0);
-            if width + cw > max_width {
-                break;
-            }
-            result.push(c);
-            width += cw;
-        }
-        return result;
+        return take_width(ellipsis, max_width).to_string();
     }
 
-    let target_width = max_width - ellipsis_width;
-    let mut result = String::new();
-    let mut width = 0;
-
-    for c in text.chars() {
-        let cw = c.width().unwrap_or(0);
-        if width + cw > target_width {
-            break;
-        }
-        result.push(c);
-        width += cw;
-    }
-
+    let mut result = take_width(text, max_width - ellipsis_width).to_string();
     result.push_str(ellipsis);
     result
+}
+
+/// The longest prefix of `text` made of whole grapheme clusters that fits in `max_width` columns.
+fn take_width(text: &str, max_width: usize) -> &str {
+    let mut width = 0;
+    for (index, grapheme) in text.grapheme_indices(true) {
+        width += grapheme.width();
+        if width > max_width {
+            return &text[..index];
+        }
+    }
+    text
 }
 
 fn repeat(value: &mut RuntimeValue, n: usize) -> Result<RuntimeValue, Error> {
