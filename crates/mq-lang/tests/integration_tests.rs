@@ -4451,6 +4451,16 @@ fn soft_builtin_resolves_inside_array_or_dict_literal(#[case] program: &str, #[c
 }
 
 #[rstest]
+#[case::single("get([1 | add(2)], 0)", RuntimeValue::Number(3.into()))]
+#[case::second_element("get([1, 2 | add(10), 3], 1)", RuntimeValue::Number(12.into()))]
+#[case::chain("get([1 | add(2) | mul(3)], 0)", RuntimeValue::Number(9.into()))]
+fn pipe_in_array_element(#[case] program: &str, #[case] expected: RuntimeValue) {
+    let mut engine = DefaultEngine::default();
+    let result = engine.eval(program, std::iter::once(RuntimeValue::None));
+    assert_eq!(result, Ok(vec![expected].into()));
+}
+
+#[rstest]
 // A module function referenced only inside an array/dict literal must not be pruned from the
 // compiled module: `reachable_module_functions` walks call graphs via `collect_referenced_names`.
 #[case::include(

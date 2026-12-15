@@ -1112,7 +1112,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                     let element = if matches!(kind, TokenKind::DotDotDot) {
                         self.parse_spread_element(elem_token)?
                     } else {
-                        self.parse_expr(elem_token)?
+                        self.parse_arg_expr(elem_token)?
                     };
                     elements.push(element);
                     self.expect_array_element_end(&opening)?;

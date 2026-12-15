@@ -1780,7 +1780,8 @@ impl<'a> Parser<'a> {
                 if matches!(parser.peek_token()?.kind, TokenKind::DotDotDot) {
                     parser.parse_spread(leading_trivia)
                 } else {
-                    parser.parse_expr(leading_trivia, false)
+                    let expr = parser.parse_expr(leading_trivia, false)?;
+                    parser.parse_implicit_pipeline(expr)
                 }
             },
         );
