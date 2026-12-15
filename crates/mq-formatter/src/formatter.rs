@@ -1472,17 +1472,7 @@ impl Formatter {
         match &token.kind {
             mq_syntax::TokenKind::StringLiteral(s) => self.append_string_literal(token, s),
             mq_syntax::TokenKind::NumberLiteral(n) => self.append_display(&n.value()),
-            mq_syntax::TokenKind::InterpolatedString(_) => {
-                self.output.push_str("s\"");
-                let escaped = token
-                    .to_string()
-                    .replace('\\', "\\\\")
-                    .replace('"', "\\\"")
-                    .replace('\t', "\\t")
-                    .replace('\r', "\\r");
-                self.output.push_str(&escaped);
-                self.output.push('"');
-            }
+            mq_syntax::TokenKind::InterpolatedString(_) => self.append_interpolated_token(token),
             _ => self.append_display(token),
         }
     }
@@ -1585,22 +1575,30 @@ impl Formatter {
         } = &**node
         {
             self.append_indent(indent_level);
-            if let Some(raw) = self.raw_literal(token, "s\"") {
-                self.output.push_str("s\"");
+            self.append_interpolated_token(token);
+        }
+    }
+
+    /// Writes an interpolated string in the form it was written in, `s"...${}..."` or `"...\(...)..."`.
+    fn append_interpolated_token(&mut self, token: &mq_syntax::Token) {
+        for prefix in ["s\"", "\""] {
+            if let Some(raw) = self.raw_literal(token, prefix) {
+                self.output.push_str(prefix);
                 Self::push_escaping_controls(&mut self.output, &raw, true);
                 self.output.push('"');
                 return;
             }
-            self.output.push_str("s\"");
-            let escaped = token
-                .to_string()
-                .replace("\\", "\\\\") // Must be first to avoid double-escaping
-                .replace("\"", "\\\"")
-                .replace("\t", "\\t")
-                .replace("\r", "\\r");
-            self.output.push_str(&escaped);
-            self.output.push('"');
         }
+
+        self.output.push_str("s\"");
+        let escaped = token
+            .to_string()
+            .replace("\\", "\\\\") // Must be first to avoid double-escaping
+            .replace("\"", "\\\"")
+            .replace("\t", "\\t")
+            .replace("\r", "\\r");
+        self.output.push_str(&escaped);
+        self.output.push('"');
     }
 
     fn format_selector(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {

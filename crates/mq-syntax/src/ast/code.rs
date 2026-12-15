@@ -319,7 +319,7 @@ impl Node {
                 for segment in segments.iter() {
                     match segment {
                         StringSegment::Text(text) => {
-                            buf.push_str(&escape_string(text));
+                            buf.push_str(&escape_interpolated_text(text));
                         }
                         StringSegment::Expr(expr) => {
                             buf.push_str("${");
@@ -396,6 +396,11 @@ fn escape_string(s: &str) -> String {
         }
     }
     result
+}
+
+/// Escapes the text of an `s"..."` string, where `$` and `{` would otherwise start an interpolation.
+fn escape_interpolated_text(s: &str) -> String {
+    escape_string(s).replace('$', "$$").replace('{', "\\{")
 }
 
 /// Matches `TokenKind::binary_op_precedence` so generated code re-parses into the same tree.
@@ -1286,6 +1291,10 @@ mod tests {
     #[case::text_only(
         Expr::InterpolatedString(thin_vec![StringSegment::Text("hello".to_string())]),
         r#"s"hello""#
+    )]
+    #[case::text_with_interpolation_markers(
+        Expr::InterpolatedString(thin_vec![StringSegment::Text("${x} $".to_string())]),
+        r#"s"$$\{x} $$""#
     )]
     #[case::with_expr(
         Expr::InterpolatedString(thin_vec![
