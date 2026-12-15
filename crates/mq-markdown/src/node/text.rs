@@ -473,6 +473,10 @@ mod tests {
     #[case::autolink("# a http://b.c *d*", "b.c", "x", "# a [http://b.c](http://b.c) *d*")]
     #[case::emptied_link("# [a](u) *b*", "a", "", "#  *b*")]
     #[case::multibyte("# 日本語の*見出し*", "の見", "と", "# 日本語と*出し*")]
+    #[case::emoji("# a *😀b* c", "😀", "★", "# a *★b* c")]
+    #[case::across_emoji("# a😀 *😀b*", "😀 😀", "-", "# a-*b*")]
+    #[case::combining("# e\u{301} *x*", "e", "E", "# E\u{301} *x*")]
+    #[case::into_code_multibyte("# 日 `本語`", "本", "x", "# 日 `x語`")]
     #[case::prepend_before_code("# `a` b", "", "-", "# -`a`\\- -b-")]
     fn edit_text(#[case] input: &str, #[case] from: &str, #[case] to: &str, #[case] expected: &str) {
         assert_eq!(replace(parse(input), from, to).to_string(), expected);
