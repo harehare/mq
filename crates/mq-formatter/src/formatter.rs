@@ -7,6 +7,8 @@ use mq_syntax::{CstNode, CstNodeKind};
 pub struct Formatter {
     config: FormatterConfig,
     output: String,
+    /// Byte ranges of `output` that line cleanup must keep as written.
+    verbatim: Vec<std::ops::Range<usize>>,
     indent_cache: Vec<String>,
     source: Option<Source>,
 }
@@ -20,6 +22,8 @@ struct Source {
 
 impl Source {
     fn new(text: &str) -> Self {
+        // The lexer drops a leading BOM before assigning columns.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let line_starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
@@ -116,6 +120,7 @@ impl Formatter {
         Self {
             config: config.unwrap_or_default(),
             output: String::new(),
+            verbatim: Vec::new(),
             indent_cache: Vec::new(),
             source: None,
         }
@@ -165,17 +170,30 @@ impl Formatter {
             }
         }
 
-        if !self.output.contains('\n') {
-            return Ok(self.output.trim_end().to_string());
+        let verbatim = std::mem::take(&mut self.verbatim);
+        let output = std::mem::take(&mut self.output);
+
+        if !output.contains('\n') {
+            return Ok(output.trim_end().to_string());
         }
 
-        let mut result = String::with_capacity(self.output.len());
-        for line in self.output.lines() {
-            result.push_str(line.trim_end());
+        let mut result = String::with_capacity(output.len());
+        let mut start = 0;
+        for line in output.split_inclusive('\n') {
+            let end = start + line.trim_end_matches('\n').len();
+            let mut keep = end;
+            // Trailing whitespace inside a verbatim span belongs to a string literal.
+            while let Some(c) = output[start..keep].chars().next_back()
+                && c.is_whitespace()
+                && !verbatim.iter().any(|r| r.contains(&(keep - c.len_utf8())))
+            {
+                keep -= c.len_utf8();
+            }
+            result.push_str(&output[start..keep]);
             result.push('\n');
+            start += line.len();
         }
 
-        self.output.clear();
         Ok(result)
     }
 
@@ -1603,7 +1621,9 @@ impl Formatter {
                             }
                             mq_syntax::StringSegment::Expr(_, range) => {
                                 let raw = self.source.as_ref().and_then(|s| s.slice(range)).unwrap_or_default();
+                                let start = self.output.len();
                                 self.output.push_str(raw);
+                                self.verbatim.push(start..self.output.len());
                             }
                         }
                     }
@@ -1612,19 +1632,61 @@ impl Formatter {
                 }
             }
 
-            self.output.push('"');
-            for segment in segments {
-                match segment {
-                    mq_syntax::StringSegment::Text(text, _) => self.output.push_str(&Self::escape_string(text)),
-                    mq_syntax::StringSegment::Expr(expr, _) => {
-                        self.output.push_str("\\(");
-                        self.output.push_str(expr);
-                        self.output.push(')');
-                    }
+            let backslash = Self::rebuilt_interpolation(segments, false);
+            let rebuilt = if Self::reparses_to(&backslash, segments) {
+                backslash
+            } else {
+                Self::rebuilt_interpolation(segments, true)
+            };
+            let start = self.output.len();
+            self.output.push_str(&rebuilt);
+            self.verbatim.push(start..self.output.len());
+        }
+    }
+
+    /// Builds a literal from segments as `"...\(expr)..."`, or `s"...${expr}..."` for `braces`.
+    fn rebuilt_interpolation(segments: &[mq_syntax::StringSegment], braces: bool) -> String {
+        let mut out = String::from(if braces { "s\"" } else { "\"" });
+        for segment in segments {
+            match segment {
+                mq_syntax::StringSegment::Text(text, _) if braces => {
+                    out.push_str(&Self::escape_string(text).replace('$', "$$"));
+                }
+                mq_syntax::StringSegment::Text(text, _) => out.push_str(&Self::escape_string(text)),
+                mq_syntax::StringSegment::Expr(expr, _) if braces => {
+                    out.push_str("${");
+                    out.push_str(expr);
+                    out.push('}');
+                }
+                mq_syntax::StringSegment::Expr(expr, _) => {
+                    out.push_str("\\(");
+                    out.push_str(expr);
+                    out.push(')');
                 }
             }
-            self.output.push('"');
         }
+        out.push('"');
+        out
+    }
+
+    /// Whether `literal` lexes back to a single string with the same expressions as `segments`.
+    fn reparses_to(literal: &str, segments: &[mq_syntax::StringSegment]) -> bool {
+        let lexer = mq_syntax::Lexer::new(mq_syntax::LexerOptions::default());
+        let Ok(tokens) = lexer.tokenize(literal, mq_syntax::arena::ArenaId::new(0)) else {
+            return false;
+        };
+        let exprs = |segs: &[mq_syntax::StringSegment]| {
+            segs.iter()
+                .filter_map(|s| match s {
+                    mq_syntax::StringSegment::Expr(e, _) => Some(e.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        matches!(
+            tokens.iter().filter(|t| !matches!(t.kind, mq_syntax::TokenKind::Eof)).collect::<Vec<_>>().as_slice(),
+            [t] if matches!(&t.kind, mq_syntax::TokenKind::InterpolatedString(got) if exprs(got) == exprs(segments))
+        )
     }
 
     fn format_selector(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {

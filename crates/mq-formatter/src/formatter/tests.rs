@@ -1973,3 +1973,38 @@ proptest::proptest! {
         );
     }
 }
+
+#[test]
+fn reused_formatter_does_not_leak_single_line_output() {
+    let mut formatter = Formatter::new(None);
+    let first = formatter.format("\"first  \n\\(1)\"").unwrap();
+    assert!(!first.contains('\n'));
+    assert_eq!(formatter.format("2").unwrap(), "2");
+}
+
+#[rstest]
+#[case::tab_before_lf("\"\\(\"a\t\nb\")\"")]
+#[case::crlf_in_nested_literal("\"\\(\"a\r\nb\")\"")]
+fn interpolation_keeps_raw_whitespace_in_nested_literals(#[case] code: &str) {
+    let expected = interpolation_values(code);
+    let formatted = Formatter::new(None).format(code).unwrap();
+    assert_eq!(formatted, format!("{code}\n"));
+    assert_eq!(interpolation_values(&formatted), expected);
+}
+
+#[test]
+fn brace_interpolation_with_unmatched_paren_comment_survives_without_source() {
+    let code = "s\"${1 # (\n}\"";
+    let (mut nodes, errors) = mq_syntax::parse_recovery(code);
+    assert!(!errors.has_errors());
+    let formatted = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+    assert!(!mq_syntax::parse_recovery(&formatted).1.has_errors(), "{formatted:?}");
+    assert_eq!(interpolation_values(&formatted), interpolation_values(code));
+}
+
+#[test]
+fn bom_prefixed_interpolation_is_copied_from_source() {
+    let code = "\u{feff}s\"${1 # (\n}\"";
+    let formatted = Formatter::new(None).format(code).unwrap();
+    assert_eq!(formatted, "s\"${1 # (\n}\"\n");
+}
