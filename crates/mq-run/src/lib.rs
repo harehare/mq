@@ -22,6 +22,7 @@
 //!
 //! ```rust,no_run
 //! use mq_run::Cli;
+//! use clap::Parser;
 //!
 //! fn main() -> std::process::ExitCode {
 //!     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -29,7 +30,7 @@
 //!         return code;
 //!     }
 //!
-//!     let cli = Cli::parse_args(args);
+//!     let cli = Cli::parse_from(args);
 //!     cli.run().expect("CLI execution failed");
 //!     std::process::ExitCode::SUCCESS
 //! }
