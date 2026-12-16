@@ -2,15 +2,13 @@
 
 #![cfg(feature = "debugger")]
 
-use clap::Parser;
-
 fn main() -> std::process::ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if let Some(code) = mq_run::Cli::run_external_subcommand(&args) {
         return code;
     }
 
-    let cli = mq_run::Cli::parse_from(args);
+    let cli = mq_run::Cli::parse_args(args);
     match cli.run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {

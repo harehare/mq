@@ -1,7 +1,5 @@
 //! The `mq` binary.
 
-use clap::Parser;
-
 #[cfg(feature = "use_mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -19,7 +17,7 @@ fn main() -> std::process::ExitCode {
         return code;
     }
 
-    let cli = match mq_run::Cli::parse_from(args).with_env_defaults() {
+    let cli = match mq_run::Cli::parse_args(args).with_env_defaults() {
         Ok(cli) => cli,
         Err(err) => {
             eprintln!("{err:?}");

@@ -1,4 +1,4 @@
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use colored::Colorize;
 use miette::IntoDiagnostic;
 use miette::WrapErr;
@@ -8,7 +8,7 @@ use mq_lang::DictMap;
 use mq_syntax::Shared;
 use rayon::prelude::*;
 use std::collections::HashSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::io::BufRead;
 use std::io::IsTerminal;
@@ -82,6 +82,22 @@ fn parse_query(value: &str) -> Result<String, String> {
         return Err("unknown option".to_string());
     }
     Ok(value.to_string())
+}
+
+/// Whether `arg` is a short option with its value attached (`-B1`, `-cF=json`).
+fn has_attached_value(cmd: &clap::Command, arg: &OsStr) -> bool {
+    let Some(cluster) = arg.to_str().and_then(|arg| arg.strip_prefix('-')) else {
+        return false;
+    };
+    let mut chars = cluster.chars();
+    while let Some(c) = chars.next() {
+        match cmd.get_arguments().find(|a| a.get_short() == Some(c)) {
+            Some(a) if a.get_action().takes_values() => return !chars.as_str().is_empty(),
+            Some(_) => {}
+            None => return false,
+        }
+    }
+    false
 }
 
 fn parse_timeout(value: &str) -> Result<Duration, String> {
@@ -1237,6 +1253,30 @@ enum HelpFormat {
 }
 
 impl Cli {
+    /// Parses the command line, exiting on error like [`clap::Parser::parse_from`].
+    pub fn parse_args(args: Vec<OsString>) -> Self {
+        Self::try_parse_args(args).unwrap_or_else(|err| err.exit())
+    }
+
+    fn try_parse_args(args: Vec<OsString>) -> Result<Self, clap::Error> {
+        let mut cmd = Self::command();
+        // A hyphen-accepting query makes clap read `-B1` as the query, so turn that off.
+        let attached = args
+            .iter()
+            .skip(1)
+            .take_while(|arg| *arg != "--")
+            .any(|arg| has_attached_value(&cmd, arg));
+        if attached {
+            // `mut_arg` would move the query behind `files`.
+            cmd = cmd.mut_args(|arg| match arg.get_id().as_str() {
+                "query" => arg.allow_hyphen_values(false),
+                _ => arg,
+            });
+        }
+        let matches = cmd.try_get_matches_from_mut(args)?;
+        Self::from_arg_matches(&matches).map_err(|err| err.format(&mut cmd))
+    }
+
     /// Reserved `mq help` topic name for general CLI usage examples (not a function,
     /// selector, or module).
     const EXAMPLES_TOPIC: &'static str = "examples";

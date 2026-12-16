@@ -67,6 +67,20 @@ fn test_cli_query_starting_with_hyphen(#[case] query: &str, #[case] stdout: &str
 }
 
 #[rstest]
+#[case::number(&["-P5"])]
+#[case::equals(&["-I=markdown"])]
+#[case::after_flag(&["-eFtext"])]
+fn test_cli_short_option_with_attached_value(#[case] options: &[&str]) {
+    cargo::cargo_bin_cmd!("mq")
+        .args(options)
+        .arg(".h.value")
+        .write_stdin("# T\n")
+        .assert()
+        .success()
+        .stdout("T\n");
+}
+
+#[rstest]
 #[case::text("text", ".h", "T\nS\n")]
 #[case::csv("csv", ".h", "value\n# T\n## S\n")]
 #[case::csv_list("csv", ".list", "value\n- a\n- b\n")]
