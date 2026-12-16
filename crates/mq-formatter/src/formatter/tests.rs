@@ -1818,11 +1818,8 @@ fn test_format_interpolation_keeps_value_and_parses(#[case] code: &str) {
 #[rstest]
 #[case::literal_placeholder(r#"let x = 2 | "${x}\(1)""#, r#"let x = 2 | "${x}\(1)""#)]
 #[case::quoted_expr(r#""\("a" + "b")""#, r#""\("a" + "b")""#)]
-fn test_format_with_cst_and_source_keeps_interpolation(#[case] code: &str, #[case] expected: &str) {
-    let (mut nodes, _) = mq_syntax::parse_recovery(code);
-    let result = Formatter::new(None)
-        .format_with_cst_and_source(&mut nodes, code)
-        .unwrap();
+fn test_format_keeps_interpolation(#[case] code: &str, #[case] expected: &str) {
+    let result = Formatter::new(None).format(code).unwrap();
     assert_eq!(result.trim_end(), expected);
 }
 
@@ -1910,21 +1907,6 @@ fn test_format_interpolation_preserves_values_with_source() {
         );
         let twice = Formatter::new(None).format(&once).unwrap();
         assert_eq!(once, twice, "not idempotent: {code:?}");
-    }
-}
-
-#[test]
-fn test_format_with_cst_and_source_preserves_values() {
-    for code in INTERPOLATION_CASES {
-        let (mut nodes, _) = mq_syntax::parse_recovery(code);
-        let once = Formatter::new(None)
-            .format_with_cst_and_source(&mut nodes, code)
-            .unwrap();
-        assert_eq!(
-            interpolation_values(code),
-            interpolation_values(&once),
-            "{code:?} -> {once:?}"
-        );
     }
 }
 

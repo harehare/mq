@@ -138,17 +138,8 @@ impl Formatter {
             return Err(errors);
         }
 
-        self.format_with_cst_and_source(&mut nodes, code)
-    }
-
-    /// Formats an already parsed CST of `code`, keeping string escapes as written.
-    pub fn format_with_cst_and_source(
-        &mut self,
-        nodes: &mut Vec<mq_syntax::Shared<mq_syntax::CstNode>>,
-        code: &str,
-    ) -> Result<String, mq_syntax::CstErrorReporter> {
         self.source = Some(Source::new(code));
-        let result = self.format_with_cst(nodes);
+        let result = self.format_with_cst(&mut nodes);
         self.source = None;
         result
     }
