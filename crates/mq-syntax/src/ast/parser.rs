@@ -885,7 +885,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                 Some(t) => t,
                 None => return Err(eof_closing_err(&opening, self.module_id)),
             };
-            let value_node = self.parse_expr(value_token)?;
+            let value_node = self.parse_arg_expr(value_token)?;
 
             pairs.push(Shared::new(Node {
                 token_id,

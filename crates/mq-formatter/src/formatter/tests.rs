@@ -305,6 +305,11 @@ s"test${val1}"
 #[case::number_small_fraction("1e-9", "0.000000001")]
 #[case::number_long_fraction("3.14159265358979", "3.14159265358979")]
 #[case::number_integral_float("2.0", "2")]
+#[case::dict_value_pipe("{\"a\":1|add(2),\"b\":3}", "{\"a\": 1 | add(2), \"b\": 3}")]
+#[case::dict_value_pipe_multiline(
+    "{\n\"a\": 1\n| add(2),\n\"b\": 2\n}",
+    "{\n  \"a\": 1\n    | add(2),\n  \"b\": 2\n}\n"
+)]
 #[case::array_empty("[]", "[]")]
 #[case::array_single_element("[1]", "[1]")]
 #[case::array_multiple_elements("[1,2,3]", "[1, 2, 3]")]

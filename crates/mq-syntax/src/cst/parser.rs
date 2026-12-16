@@ -1839,6 +1839,7 @@ impl<'a> Parser<'a> {
                 let colon = parser.next_node(|token_kind| matches!(token_kind, TokenKind::Colon), NodeKind::Token)?;
                 let value_leading_trivia = parser.parse_leading_trivia();
                 let value = parser.parse_expr(value_leading_trivia, false)?;
+                let value = parser.parse_implicit_pipeline(value)?;
 
                 Ok(Shared::new(Node {
                     kind: NodeKind::DictEntry { key, colon, value },

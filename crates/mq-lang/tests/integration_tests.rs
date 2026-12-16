@@ -4399,6 +4399,29 @@ fn pipe_in_array_element(#[case] program: &str, #[case] expected: RuntimeValue) 
 }
 
 #[rstest]
+#[case::single(r#"get({"a": 1 | add(2)}, "a")"#, RuntimeValue::Number(3.into()))]
+#[case::before_next_entry(r#"get({a: 1 | add(10), b: 3}, "a")"#, RuntimeValue::Number(11.into()))]
+#[case::chain(r#"get({"a": 1 | add(2) | mul(3)}, "a")"#, RuntimeValue::Number(9.into()))]
+#[case::trailing_comma(r#"get({"a": 1 | add(2),}, "a")"#, RuntimeValue::Number(3.into()))]
+#[case::multiline("get({\n  \"a\": 1\n    | add(2),\n}, \"a\")", RuntimeValue::Number(3.into()))]
+#[case::nested_in_array(r#"get(get([{"a": 1 | add(2)}], 0), "a")"#, RuntimeValue::Number(3.into()))]
+fn pipe_in_dict_value(#[case] program: &str, #[case] expected: RuntimeValue) {
+    let mut engine = DefaultEngine::default();
+    let result = engine.eval(program, std::iter::once(RuntimeValue::None));
+    assert_eq!(result, Ok(vec![expected].into()));
+}
+
+#[rstest]
+#[case::trailing_pipe(r#"{"a": 1 |}"#)]
+#[case::pipe_before_comma(r#"{"a": 1 |, "b": 2}"#)]
+#[case::double_pipe(r#"{"a": 1 | | add(1)}"#)]
+#[case::unclosed(r#"{"a": 1 | add(1)"#)]
+fn invalid_pipe_in_dict_value(#[case] program: &str) {
+    let mut engine = DefaultEngine::default();
+    assert!(engine.eval(program, std::iter::once(RuntimeValue::None)).is_err());
+}
+
+#[rstest]
 // A module function referenced only inside an array/dict literal must not be pruned from the
 // compiled module: `reachable_module_functions` walks call graphs via `collect_referenced_names`.
 #[case::include(
