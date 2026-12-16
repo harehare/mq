@@ -60,10 +60,24 @@ fn test_cli_halt_exits_with_code(#[case] query: &str, #[case] code: i32, #[case]
 #[case::unary_minus("-(1 + 2)", "-3\n")]
 fn test_cli_query_starting_with_hyphen(#[case] query: &str, #[case] stdout: &str) {
     cargo::cargo_bin_cmd!("mq")
-        .args(["-I", "null", query])
+        .args(["-I", "null", "--", query])
         .assert()
         .success()
         .stdout(stdout.to_owned());
+}
+
+#[rstest]
+#[case::number(&["-P5"])]
+#[case::equals(&["-I=markdown"])]
+#[case::after_flag(&["-eFtext"])]
+fn test_cli_short_option_with_attached_value(#[case] options: &[&str]) {
+    cargo::cargo_bin_cmd!("mq")
+        .args(options)
+        .arg(".h.value")
+        .write_stdin("# T\n")
+        .assert()
+        .success()
+        .stdout("T\n");
 }
 
 #[rstest]
