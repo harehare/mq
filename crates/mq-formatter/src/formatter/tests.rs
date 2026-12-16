@@ -531,6 +531,7 @@ process();"#,
 #[case::symbol_keeps_escape(r#":"\u{41}""#, r#":"\u{41}""#)]
 #[case::interpolated_string_keeps_quote_and_backslash(r#"s"\"${a}\\""#, r#"s"\"${a}\\""#)]
 #[case::interpolated_string_keeps_raw_newline("s\"a\n${x}\"", "s\"a\n${x}\"\n")]
+#[case::interpolated_string_keeps_unicode_space_before_newline("s\"a\u{3000}\n${x}\"", "s\"a\u{3000}\n${x}\"\n")]
 #[case::backslash_paren_string_keeps_its_form(r#"let x = "a\(b)c""#, r#"let x = "a\(b)c""#)]
 #[case::backslash_paren_string_keeps_dollar_brace_text(r#"let x = "${a}\(b)""#, r#"let x = "${a}\(b)""#)]
 #[case::backslash_paren_string_keeps_nested_string(r#"let x = "\("a" + "\(b)")""#, r#"let x = "\("a" + "\(b)")""#)]

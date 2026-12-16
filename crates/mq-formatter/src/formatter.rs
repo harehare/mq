@@ -7,8 +7,8 @@ use mq_syntax::{CstNode, CstNodeKind};
 pub struct Formatter {
     config: FormatterConfig,
     output: String,
-    /// Byte ranges of `output` that line cleanup must keep as written.
-    verbatim: Vec<std::ops::Range<usize>>,
+    /// Byte ranges of `output` exempt from trailing-whitespace trimming.
+    no_trim: Vec<std::ops::Range<usize>>,
     indent_cache: Vec<String>,
     source: Option<Source>,
 }
@@ -120,7 +120,7 @@ impl Formatter {
         Self {
             config: config.unwrap_or_default(),
             output: String::new(),
-            verbatim: Vec::new(),
+            no_trim: Vec::new(),
             indent_cache: Vec::new(),
             source: None,
         }
@@ -170,7 +170,7 @@ impl Formatter {
             }
         }
 
-        let verbatim = std::mem::take(&mut self.verbatim);
+        let no_trim = std::mem::take(&mut self.no_trim);
         let output = std::mem::take(&mut self.output);
 
         if !output.contains('\n') {
@@ -182,10 +182,10 @@ impl Formatter {
         for line in output.split_inclusive('\n') {
             let end = start + line.trim_end_matches('\n').len();
             let mut keep = end;
-            // Trailing whitespace inside a verbatim span belongs to a string literal.
+            // Trailing whitespace inside a `no_trim` range belongs to a string literal.
             while let Some(c) = output[start..keep].chars().next_back()
                 && c.is_whitespace()
-                && !verbatim.iter().any(|r| r.contains(&(keep - c.len_utf8())))
+                && !no_trim.iter().any(|r| r.contains(&(keep - c.len_utf8())))
             {
                 keep -= c.len_utf8();
             }
@@ -1617,13 +1617,15 @@ impl Formatter {
                         match segment {
                             mq_syntax::StringSegment::Text(_, range) => {
                                 let raw = self.source.as_ref().and_then(|s| s.slice(range)).unwrap_or_default();
+                                let start = self.output.len();
                                 Self::push_escaping_controls(&mut self.output, raw, true);
+                                self.no_trim.push(start..self.output.len());
                             }
                             mq_syntax::StringSegment::Expr(_, range) => {
                                 let raw = self.source.as_ref().and_then(|s| s.slice(range)).unwrap_or_default();
                                 let start = self.output.len();
                                 self.output.push_str(raw);
-                                self.verbatim.push(start..self.output.len());
+                                self.no_trim.push(start..self.output.len());
                             }
                         }
                     }
@@ -1640,7 +1642,7 @@ impl Formatter {
             };
             let start = self.output.len();
             self.output.push_str(&rebuilt);
-            self.verbatim.push(start..self.output.len());
+            self.no_trim.push(start..self.output.len());
         }
     }
 
