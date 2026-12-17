@@ -8,12 +8,14 @@ use super::line::{BOM, to_u32};
 use super::render_html::is_spread;
 use super::resolve::{Frames, References, collect};
 use super::tree::{Block, InlineBlock, InlineKind, InlineSource, JsxTag, ListBlock, QuoteBlock, TableItem};
-use crate::mdast::{Align, MdxAttribute, MdxAttributeValue, MdxAttributeValueExpression, Node, ReferenceType};
+use crate::mdast::{self, Align, MdxAttribute, MdxAttributeValue, MdxAttributeValueExpression, ReferenceType};
 use crate::node::{self, MdxAttributeContent, Point, Position, TableAlignKind};
 
-pub(super) fn resolve(content: &str, blocks: Vec<Block>, flavor: Flavor) -> Result<Node, MdxError> {
+pub(super) fn resolve(content: &str, blocks: Vec<Block>, flavor: Flavor) -> Result<mdast::Node, MdxError> {
     let mut references = References::default();
+
     collect(&blocks, &mut references);
+
     let context = Context {
         doc: Document {
             references: &references,
@@ -22,7 +24,8 @@ pub(super) fn resolve(content: &str, blocks: Vec<Block>, flavor: Flavor) -> Resu
         lines: line_starts(content),
         content,
     };
-    Ok(Node::Root {
+
+    Ok(mdast::Node::Root {
         children: flow(blocks, &context)?,
         position: Some(Position {
             start: Point { line: 1, column: 1 },
@@ -51,6 +54,7 @@ impl Context<'_> {
             column += to_u32(char.len_utf16());
             found.then_some(index)
         });
+
         &line[offset.unwrap_or(line.len())..]
     }
 
@@ -58,9 +62,11 @@ impl Context<'_> {
     fn extend_over_quote_blanks(&self, position: &mut Position, last_line: u32) {
         for line in position.end.line + 1..=last_line {
             let text = self.rest_of_line(&Point { line, column: 1 });
+
             if !text.contains('>') || !text.chars().all(|char| matches!(char, '>' | ' ' | '\t')) {
                 break;
             }
+
             position.end = Point {
                 line,
                 column: 1 + to_u32(text.len()),
@@ -79,6 +85,7 @@ impl Context<'_> {
 fn line_starts(content: &str) -> Vec<usize> {
     let bytes = content.as_bytes();
     let first = if content.starts_with(BOM) { BOM.len_utf8() } else { 0 };
+
     std::iter::once(first)
         .chain(
             memchr::memchr2_iter(b'\n', b'\r', bytes)
@@ -93,6 +100,7 @@ fn end_of(content: &str) -> Point {
     let content = content.strip_prefix(BOM).unwrap_or(content);
     let mut point = Point { line: 1, column: 1 };
     let mut chars = content.chars().peekable();
+
     while let Some(char) = chars.next() {
         match char {
             '\r' if chars.peek() == Some(&'\n') => {}
@@ -106,16 +114,17 @@ fn end_of(content: &str) -> Point {
     point
 }
 
-fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<Node>, MdxError> {
+fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<mdast::Node>, MdxError> {
     let mut frames = Frames::new(blocks.len(), element);
     for block in blocks {
         match block {
             Block::Node(node) => {
                 let mut node = convert(node, None);
-                if let Node::ThematicBreak {
+
+                if let mdast::Node::ThematicBreak {
                     position: Some(position),
                 }
-                | Node::Definition {
+                | mdast::Node::Definition {
                     position: Some(position),
                     ..
                 } = &mut node
@@ -126,7 +135,8 @@ fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<Node>, MdxError
             }
             Block::Fenced(fenced) => {
                 let mut node = convert(fenced.node, None);
-                if let Node::Math {
+
+                if let mdast::Node::Math {
                     meta,
                     position: Some(position),
                     ..
@@ -142,7 +152,8 @@ fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<Node>, MdxError
             }
             Block::Inline(block) => {
                 let mut node = inline_block(block, context)?;
-                if let Node::Heading {
+
+                if let mdast::Node::Heading {
                     position: Some(position),
                     ..
                 } = &mut node
@@ -156,9 +167,8 @@ fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<Node>, MdxError
             Block::Footnote(footnote) => {
                 let children = flow(footnote.children, context)?;
                 let mut position = context.skip_indent(footnote.position);
-                // The blank lines that follow are not part of the definition in mdast.
-                // An empty definition ends with its first line.
-                position.end = children.last().and_then(Node::position).map_or_else(
+
+                position.end = children.last().and_then(mdast::Node::position).map_or_else(
                     || {
                         let mut end = position.start.clone();
                         end.column += to_u32(context.rest_of_line(&end).encode_utf16().count());
@@ -166,7 +176,7 @@ fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<Node>, MdxError
                     },
                     |last| last.end.clone(),
                 );
-                frames.push(Node::FootnoteDefinition {
+                frames.push(mdast::Node::FootnoteDefinition {
                     label: Some(inline::unescape(&footnote.label)),
                     identifier: footnote.ident,
                     children,
@@ -181,15 +191,13 @@ fn flow(blocks: Vec<Block>, context: &Context<'_>) -> Result<Vec<Node>, MdxError
     frames.finish()
 }
 
-/// Moves the start of a setext heading to the definitions that its paragraph began with, as
-/// `mdast-util-from-markdown` does.
-fn include_definitions(heading: &mut Position, before: &[Node]) {
+fn include_definitions(heading: &mut Position, before: &[mdast::Node]) {
     if heading.start.line == heading.end.line {
         return;
     }
     for node in before.iter().rev() {
         match node {
-            Node::Definition {
+            mdast::Node::Definition {
                 position: Some(position),
                 ..
             } if position.end.line + 1 == heading.start.line => heading.start = position.start.clone(),
@@ -198,8 +206,8 @@ fn include_definitions(heading: &mut Position, before: &[Node]) {
     }
 }
 
-fn element(tag: JsxTag, children: Vec<Node>, end: Option<Point>) -> Node {
-    Node::MdxJsxFlowElement {
+fn element(tag: JsxTag, children: Vec<mdast::Node>, end: Option<Point>) -> mdast::Node {
+    mdast::Node::MdxJsxFlowElement {
         name: tag.name,
         attributes: attributes(tag.attributes),
         children,
@@ -228,18 +236,18 @@ fn attributes(attributes: Vec<MdxAttributeContent>) -> Vec<MdxAttribute> {
         .collect()
 }
 
-fn inlines(source: &InlineSource, doc: Document<'_>) -> Result<Vec<Node>, MdxError> {
+fn inlines(source: &InlineSource, doc: Document<'_>) -> Result<Vec<mdast::Node>, MdxError> {
     Ok(children(inline::parse(source, doc)?, Some(source)))
 }
 
 /// Converts `nodes`, joining adjacent text.
-fn children(nodes: Vec<node::Node>, source: Option<&InlineSource>) -> Vec<Node> {
-    let mut children: Vec<Node> = Vec::with_capacity(nodes.len());
+fn children(nodes: Vec<node::Node>, source: Option<&InlineSource>) -> Vec<mdast::Node> {
+    let mut children: Vec<mdast::Node> = Vec::with_capacity(nodes.len());
     for node in nodes {
         match (children.last_mut(), convert(node, source)) {
             (
-                Some(Node::Text { value, position }),
-                Node::Text {
+                Some(mdast::Node::Text { value, position }),
+                mdast::Node::Text {
                     value: next,
                     position: next_position,
                 },
@@ -255,17 +263,19 @@ fn children(nodes: Vec<node::Node>, source: Option<&InlineSource>) -> Vec<Node> 
     children
 }
 
-fn inline_block(block: InlineBlock, context: &Context<'_>) -> Result<Node, MdxError> {
+fn inline_block(block: InlineBlock, context: &Context<'_>) -> Result<mdast::Node, MdxError> {
     let children = inlines(&block.source, context.doc)?;
     Ok(match block.kind {
         InlineKind::Paragraph => {
             // The trailing whitespace of the last line is not inline content, but is in the paragraph.
             let mut end = block.source.end_point(block.source.text.len());
             let rest = context.rest_of_line(&end);
+
             if rest.trim_start_matches([' ', '\t']).is_empty() {
                 end.column += to_u32(rest.len());
             }
-            Node::Paragraph {
+
+            mdast::Node::Paragraph {
                 children,
                 position: Some(Position {
                     start: block.source.point(0),
@@ -273,7 +283,7 @@ fn inline_block(block: InlineBlock, context: &Context<'_>) -> Result<Node, MdxEr
                 }),
             }
         }
-        InlineKind::Heading { depth, position } => Node::Heading {
+        InlineKind::Heading { depth, position } => mdast::Node::Heading {
             depth: depth.get(),
             children,
             position: Some(context.skip_indent(position)),
@@ -281,7 +291,7 @@ fn inline_block(block: InlineBlock, context: &Context<'_>) -> Result<Node, MdxEr
     })
 }
 
-fn quote_node(quote: QuoteBlock, context: &Context<'_>) -> Result<Node, MdxError> {
+fn quote_node(quote: QuoteBlock, context: &Context<'_>) -> Result<mdast::Node, MdxError> {
     #[cfg(feature = "callout")]
     let (header, blocks) = {
         let mut blocks = quote.children;
@@ -292,7 +302,7 @@ fn quote_node(quote: QuoteBlock, context: &Context<'_>) -> Result<Node, MdxError
 
     let mut children = flow(blocks, context)?;
     for child in &mut children {
-        if let Node::List {
+        if let mdast::Node::List {
             position: Some(position),
             ..
         } = child
@@ -304,7 +314,7 @@ fn quote_node(quote: QuoteBlock, context: &Context<'_>) -> Result<Node, MdxError
 
     #[cfg(feature = "callout")]
     if let Some(header) = header {
-        return Ok(Node::Callout {
+        return Ok(mdast::Node::Callout {
             kind: header.kind,
             fold: header.fold,
             title: header.title,
@@ -312,12 +322,13 @@ fn quote_node(quote: QuoteBlock, context: &Context<'_>) -> Result<Node, MdxError
             position,
         });
     }
-    Ok(Node::Blockquote { children, position })
+    Ok(mdast::Node::Blockquote { children, position })
 }
 
-fn list_node(list: ListBlock, context: &Context<'_>) -> Result<Node, MdxError> {
+fn list_node(list: ListBlock, context: &Context<'_>) -> Result<mdast::Node, MdxError> {
     let mut items = Vec::with_capacity(list.items.len());
     let mut bounds: Option<Position> = None;
+
     for item in list.items {
         let position = context.skip_indent(Position {
             start: item.position.start,
@@ -327,14 +338,15 @@ fn list_node(list: ListBlock, context: &Context<'_>) -> Result<Node, MdxError> {
             Some(bounds) => bounds.end = position.end.clone(),
             None => bounds = Some(position.clone()),
         }
-        items.push(Node::ListItem {
+        items.push(mdast::Node::ListItem {
             spread: is_spread(&item.children),
             checked: item.checked,
             children: flow(item.children, context)?,
             position: Some(position),
         });
     }
-    Ok(Node::List {
+
+    Ok(mdast::Node::List {
         ordered: list.ordered,
         start: list.start,
         spread: list.spread,
@@ -344,10 +356,11 @@ fn list_node(list: ListBlock, context: &Context<'_>) -> Result<Node, MdxError> {
 }
 
 /// Groups the flat cells of a table into rows.
-fn table(items: Vec<TableItem>, context: &Context<'_>) -> Result<Node, MdxError> {
+fn table(items: Vec<TableItem>, context: &Context<'_>) -> Result<mdast::Node, MdxError> {
     let mut align = Vec::new();
-    let mut rows: Vec<(usize, Position, Vec<Node>)> = Vec::new();
+    let mut rows: Vec<(usize, Position, Vec<mdast::Node>)> = Vec::new();
     let mut end = None;
+
     for item in items {
         match item {
             TableItem::Cell {
@@ -366,7 +379,7 @@ fn table(items: Vec<TableItem>, context: &Context<'_>) -> Result<Node, MdxError>
                     Some(source) => inlines(&source, context.doc)?,
                     None => Vec::new(),
                 };
-                let cell = Node::TableCell {
+                let cell = mdast::Node::TableCell {
                     children,
                     position: Some(position.clone()),
                 };
@@ -402,11 +415,12 @@ fn table(items: Vec<TableItem>, context: &Context<'_>) -> Result<Node, MdxError>
         start: first.start.clone(),
         end,
     });
-    Ok(Node::Table {
+
+    Ok(mdast::Node::Table {
         align,
         children: rows
             .into_iter()
-            .map(|(_, position, children)| Node::TableRow {
+            .map(|(_, position, children)| mdast::Node::TableRow {
                 children,
                 position: Some(position),
             })
@@ -440,54 +454,53 @@ fn reference(source: Option<&InlineSource>, position: Option<&Position>) -> (Ref
         None => (ReferenceType::Shortcut, inner.strip_prefix('[').unwrap_or(inner)),
     };
     let label = inline::unescape(label);
+
     (kind, Some(label))
 }
 
 /// Converts a node that the block or inline parser made.
-fn convert(node: node::Node, source: Option<&InlineSource>) -> Node {
-    use node::Node as Md;
-
+fn convert(node: node::Node, source: Option<&InlineSource>) -> mdast::Node {
     match node {
-        Md::Text(text) => Node::Text {
+        node::Node::Text(text) => mdast::Node::Text {
             value: text.value,
             position: text.position,
         },
-        Md::Emphasis(node) => Node::Emphasis {
+        node::Node::Emphasis(node) => mdast::Node::Emphasis {
             children: children(node.values, source),
             position: node.position,
         },
-        Md::Strong(node) => Node::Strong {
+        node::Node::Strong(node) => mdast::Node::Strong {
             children: children(node.values, source),
             position: node.position,
         },
-        Md::Delete(node) => Node::Delete {
+        node::Node::Delete(node) => mdast::Node::Delete {
             children: children(node.values, source),
             position: node.position,
         },
-        Md::CodeInline(node) => Node::InlineCode {
+        node::Node::CodeInline(node) => mdast::Node::InlineCode {
             value: node.value.into(),
             position: node.position,
         },
-        Md::MathInline(node) => Node::InlineMath {
+        node::Node::MathInline(node) => mdast::Node::InlineMath {
             value: node.value.into(),
             position: node.position,
         },
-        Md::Break(node) => Node::Break {
+        node::Node::Break(node) => mdast::Node::Break {
             position: node.position,
         },
-        Md::Html(node) => Node::Html {
+        node::Node::Html(node) => mdast::Node::Html {
             value: node.value,
             position: node.position,
         },
-        Md::Link(node) => Node::Link {
+        node::Node::Link(node) => mdast::Node::Link {
             url: node.url.0,
             title: node.title.map(|title| title.0),
             children: children(node.values, source),
             position: node.position,
         },
-        Md::LinkRef(node) => {
+        node::Node::LinkRef(node) => {
             let (reference_type, label) = reference(source, node.position.as_ref());
-            Node::LinkReference {
+            mdast::Node::LinkReference {
                 identifier: node.ident,
                 label: label.or(node.label),
                 reference_type,
@@ -495,15 +508,15 @@ fn convert(node: node::Node, source: Option<&InlineSource>) -> Node {
                 position: node.position,
             }
         }
-        Md::Image(node) => Node::Image {
+        node::Node::Image(node) => mdast::Node::Image {
             url: node.url,
             title: node.title,
             alt: node.alt,
             position: node.position,
         },
-        Md::ImageRef(node) => {
+        node::Node::ImageRef(node) => {
             let (reference_type, label) = reference(source, node.position.as_ref());
-            Node::ImageReference {
+            mdast::Node::ImageReference {
                 identifier: node.ident,
                 label: label.or(node.label),
                 reference_type,
@@ -511,72 +524,72 @@ fn convert(node: node::Node, source: Option<&InlineSource>) -> Node {
                 position: node.position,
             }
         }
-        Md::FootnoteRef(node) => Node::FootnoteReference {
+        node::Node::FootnoteRef(node) => mdast::Node::FootnoteReference {
             identifier: node.ident,
             label: node.label,
             position: node.position,
         },
-        Md::Definition(node) => Node::Definition {
+        node::Node::Definition(node) => mdast::Node::Definition {
             identifier: node.ident,
             label: node.label,
             url: node.url.0,
             title: node.title.map(|title| title.0),
             position: node.position,
         },
-        Md::Code(node) => Node::Code {
+        node::Node::Code(node) => mdast::Node::Code {
             lang: node.lang,
             meta: node.meta,
             value: node.value,
             position: node.position,
         },
-        Md::Math(node) => Node::Math {
+        node::Node::Math(node) => mdast::Node::Math {
             meta: None,
             value: node.value,
             position: node.position,
         },
-        Md::HorizontalRule(node) => Node::ThematicBreak {
+        node::Node::HorizontalRule(node) => mdast::Node::ThematicBreak {
             position: node.position,
         },
-        Md::Yaml(node) => Node::Yaml {
+        node::Node::Yaml(node) => mdast::Node::Yaml {
             value: node.value,
             position: node.position,
         },
-        Md::Toml(node) => Node::Toml {
+        node::Node::Toml(node) => mdast::Node::Toml {
             value: node.value,
             position: node.position,
         },
-        Md::MdxJsEsm(node) => Node::MdxjsEsm {
+        node::Node::MdxJsEsm(node) => mdast::Node::MdxjsEsm {
             value: node.value.into(),
             position: node.position,
         },
-        Md::MdxFlowExpression(node) => Node::MdxFlowExpression {
+        node::Node::MdxFlowExpression(node) => mdast::Node::MdxFlowExpression {
             value: node.value.into(),
             position: node.position,
         },
-        Md::MdxTextExpression(node) => Node::MdxTextExpression {
+        node::Node::MdxTextExpression(node) => mdast::Node::MdxTextExpression {
             value: node.value.into(),
             position: node.position,
         },
-        Md::MdxJsxTextElement(node) => Node::MdxJsxTextElement {
+        node::Node::MdxJsxTextElement(node) => mdast::Node::MdxJsxTextElement {
             name: node.name.map(Into::into),
             attributes: attributes(node.attributes),
             children: children(node.children, source),
             position: node.position,
         },
         #[cfg(feature = "wikilink")]
-        Md::WikiLink(node) => Node::WikiLink {
+        node::Node::WikiLink(node) => mdast::Node::WikiLink {
             target: node.target,
             text: node.text,
             position: node.position,
         },
         #[cfg(feature = "embed")]
-        Md::Embed(node) => Node::Embed {
+        node::Node::Embed(node) => mdast::Node::Embed {
             target: node.target,
             display: node.display,
             position: node.position,
         },
         // Block containers, which `flow` builds from the block tree, and nodes the parser does not make.
-        node => Node::Text {
+        node => mdast::Node::Text {
             position: node.position(),
             value: node.value(),
         },
