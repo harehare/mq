@@ -3043,7 +3043,17 @@ impl Cli {
     fn process_batch(&self) -> Result<(), miette::Error> {
         let query = self.get_query()?;
         self.precompile_before_stdin(&query)?;
-        let files = self.read_contents()?;
+        let (files, read_errors) = self.read_contents_partial()?;
+        if files.is_empty() {
+            let mut iter = read_errors.into_iter();
+            if let Some(first_err) = iter.next() {
+                let mut stderr = io::stderr().lock();
+                for err in iter {
+                    let _ = Self::write_human_error(&mut stderr, &err);
+                }
+                return Err(first_err);
+            }
+        }
         // Checked for every file first, so a later one cannot fail after an earlier one is rewritten.
         for (file, _) in &files {
             self.check_section_input(file)?;
@@ -3080,6 +3090,17 @@ impl Cli {
             let mut cache = ProgramCache::default();
             for (file, content) in &files {
                 self.execute(&mut engine, &mut cache, &query, file, content, batched)?;
+            }
+        }
+
+        if !read_errors.is_empty() {
+            let mut iter = read_errors.into_iter();
+            if let Some(first_err) = iter.next() {
+                let mut stderr = io::stderr().lock();
+                for err in iter {
+                    let _ = Self::write_human_error(&mut stderr, &err);
+                }
+                return Err(first_err);
             }
         }
 
@@ -3667,6 +3688,40 @@ impl Cli {
             text_input::decode_text(decompressed)
                 .map(ContentData::Text)
                 .wrap_err_with(|| ReadFailure(file.to_path_buf()))
+        }
+    }
+
+    fn read_contents_partial(&self) -> miette::Result<(Vec<(Option<PathBuf>, ContentData)>, Vec<miette::Report>)> {
+        if matches!(self.explicit_input_format(), Some(InputFormat::Null)) {
+            return Ok((vec![(None, ContentData::empty())], Vec::new()));
+        }
+
+        match self.resolved_files()? {
+            Some(files) if files.len() > 1 && !self.output.in_place && !self.input.eval_all => {
+                let results: Vec<_> =
+                    if files.len() > self.parallel_threshold && !files.iter().any(|file| Self::is_stdin_path(file)) {
+                        files.par_iter().map(|file| self.read_file_content(file)).collect()
+                    } else {
+                        files.iter().map(|file| self.read_file_content(file)).collect()
+                    };
+                let mut ok_files = Vec::with_capacity(results.len());
+                let mut errors = Vec::new();
+                for res in results {
+                    match res {
+                        Ok(item) => ok_files.push(item),
+                        Err(err) => errors.push(err),
+                    }
+                }
+                Ok((ok_files, errors))
+            }
+            Some(files) => Ok((self.read_files_content(&files)?, Vec::new())),
+            None => {
+                if io::stdin().is_terminal() {
+                    return Ok((vec![(None, ContentData::empty())], Vec::new()));
+                }
+
+                Ok((vec![(None, self.read_stdin()?)], Vec::new()))
+            }
         }
     }
 
