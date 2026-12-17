@@ -6,19 +6,22 @@ use super::flavor::Flavor;
 use super::inline::{self, Document};
 use super::line::{BOM, to_u32};
 use super::render_html::is_spread;
-use super::resolve::{Frames, References, collect};
+use super::resolve::{Frames, ReferenceLabels, References, collect};
 use super::tree::{Block, InlineBlock, InlineKind, InlineSource, JsxTag, ListBlock, QuoteBlock, TableItem};
 use crate::mdast::{self, Align, MdxAttribute, MdxAttributeValue, MdxAttributeValueExpression, ReferenceType};
 use crate::node::{self, MdxAttributeContent, Point, Position, TableAlignKind};
 
 pub(super) fn resolve(content: &str, blocks: Vec<Block>, flavor: Flavor) -> Result<mdast::Node, MdxError> {
-    let mut references = References::default();
+    let mut local = ReferenceLabels::default();
 
-    collect(&blocks, &mut references);
+    collect(&blocks, &mut local);
 
     let context = Context {
         doc: Document {
-            references: &references,
+            references: References {
+                local: &local,
+                outer: None,
+            },
             flavor,
         },
         lines: line_starts(content),

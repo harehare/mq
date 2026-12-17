@@ -56,7 +56,7 @@ pub(crate) fn parse_mdast(content: &str, frontmatter: bool, mdx: bool) -> miette
     let content = replace_nul(content);
     let content = content.as_ref();
     let flavor = if mdx { Flavor::Mdx } else { Flavor::Markdown };
-    resolve_mdast::resolve(content, block::parse(content, flavor, frontmatter), flavor)
+    resolve_mdast::resolve(content, block::parse(content, flavor, frontmatter, 1), flavor)
         .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 
