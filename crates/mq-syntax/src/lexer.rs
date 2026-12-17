@@ -114,8 +114,6 @@ pub fn parse_interpolation_segments(input: &str, module_id: ModuleId) -> Result<
     }
 }
 
-/// Outcome of scanning a number: `Fatal` is a malformed exponent, which rejects the whole token
-/// instead of letting the caller try other token kinds.
 enum NumberScan {
     Match(usize, f64),
     NoMatch,
@@ -221,6 +219,7 @@ fn interpolation_end(text: &str, depth: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut open = 0usize;
     let mut i = 0;
+
     while i < bytes.len() {
         match bytes[i] {
             b'(' => open += 1,
@@ -2419,6 +2418,9 @@ mod tests {
     #[case::single_line(r#""ab\(x)c""#, vec![range((1, 2), (1, 4)), range((1, 4), (1, 8)), range((1, 8), (1, 9))])]
     #[case::multi_line("\"a\n\\(x)\nb\"", vec![range((1, 2), (2, 1)), range((2, 1), (2, 5)), range((2, 5), (3, 2))])]
     #[case::dollar_brace(r#"s"ab${x}c""#, vec![range((1, 3), (1, 5)), range((1, 5), (1, 9)), range((1, 9), (1, 10))])]
+    #[case::multibyte(r#""あ\(x)い""#, vec![range((1, 2), (1, 3)), range((1, 3), (1, 7)), range((1, 7), (1, 8))])]
+    #[case::multibyte_in_nested_string(r#""😀\(f("é\(y)"))😀""#, vec![range((1, 2), (1, 3)), range((1, 3), (1, 16)), range((1, 16), (1, 17))])]
+    #[case::multibyte_multi_line("\"あ\n\\(x)い\"", vec![range((1, 2), (2, 1)), range((2, 1), (2, 5)), range((2, 5), (2, 6))])]
     fn test_interpolation_segment_ranges(#[case] input: &str, #[case] expected: Vec<Range>) {
         assert_eq!(segment_ranges(input), expected);
     }
