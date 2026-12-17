@@ -1478,6 +1478,26 @@ fn test_eval_debug_expression_vm_resolves_unbound_soft_builtin() {
     );
 }
 
+// A soft builtin referenced only from an imported helper must still be loaded.
+#[cfg(feature = "debugger")]
+#[test]
+fn test_eval_debug_expression_vm_resolves_soft_builtin_used_by_imported_helper() {
+    use crate::RuntimeValue;
+
+    let temp_dir = tempfile::tempdir().unwrap();
+    std::fs::write(temp_dir.path().join("checks.mq"), "def same(a, b): eq(a, b);").unwrap();
+
+    let mut engine = DefaultEngine::default();
+    engine.set_search_paths(vec![temp_dir.path().to_path_buf()]);
+
+    assert_eq!(
+        engine
+            .eval_debug_expression("import \"checks\" | checks::same(1, 1)", RuntimeValue::NONE, &[])
+            .unwrap()[0],
+        RuntimeValue::Boolean(true)
+    );
+}
+
 // A paused-frame binding must still shadow a same-named soft builtin.
 #[cfg(feature = "debugger")]
 #[test]

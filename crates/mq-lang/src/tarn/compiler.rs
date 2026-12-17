@@ -259,7 +259,17 @@ pub(crate) fn compile_debug_expression<R: ModuleResolver>(
             CompileOptions::new(prelude, false),
             seeds,
         ) {
-            Ok((compiled, _)) => return Ok(compiled),
+            Ok((compiled, unresolved)) => {
+                let mut grew = false;
+                for name in unresolved {
+                    if !bindings.contains(&name) && SOFT_BUILTIN_NAMES.contains(&name) && reachable.insert(name) {
+                        grew = true;
+                    }
+                }
+                if !grew {
+                    return Ok(compiled);
+                }
+            }
             Err(CompileError::UndefinedIdent(name, _)) => {
                 let ident = Ident::new(&name);
                 if bindings.contains(&ident) || !SOFT_BUILTIN_NAMES.contains(&ident) || !reachable.insert(ident) {
@@ -3195,6 +3205,7 @@ impl<R: ModuleResolver> Compiler<R> {
             Expr::Assign(ident, value) => {
                 if self.compile_add_assign_local(ident.name, value)?
                     || self.compile_add_assign_upvalue(ident.name, value)?
+                    || self.compile_set_assign_local(ident.name, value)?
                 {
                     return Ok(());
                 }
@@ -4014,6 +4025,27 @@ impl<R: ModuleResolver> Compiler<R> {
     /// run gives the same result as reading it before.
     fn cannot_run_user_code_in(&mut self, index: &Shared<Node>, value: &Shared<Node>) -> bool {
         self.cannot_run_user_code(index) && self.cannot_run_user_code(value)
+    }
+
+    /// Compiles `x = set(x, key, value)` on a mutable local `x` as `x[key] = value`; reading `x`
+    /// first would leave a second reference alive and copy the collection on every update.
+    ///
+    /// Returns `false`, emitting nothing, for any other assignment.
+    fn compile_set_assign_local(&mut self, name: Ident, value: &Shared<Node>) -> CompileResult<bool> {
+        let Some(args) = self.unshadowed_builtin_args(value, builtins::SET.into(), 3) else {
+            return Ok(false);
+        };
+        let Some(Resolved::Local(slot)) = self.resolve(name) else {
+            return Ok(false);
+        };
+        if self.scope_mut().is_immutable(slot)
+            || !matches!(&args[0].expr, Expr::Ident(target) if target.name == name)
+            || self.is_used_by_nested_function(name)
+        {
+            return Ok(false);
+        }
+        self.compile_index_assign(name, &args[1], &args[2])?;
+        Ok(true)
     }
 
     fn compile_local_binary(&mut self, op: BinaryOp, lhs: &Shared<Node>, rhs: &Shared<Node>) -> bool {
