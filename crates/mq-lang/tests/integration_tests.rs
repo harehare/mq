@@ -851,6 +851,33 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::interpolated_pipeline("s\"v=${1 | add(2)} w=${\"ab\" | upcase()}\"",
         vec![RuntimeValue::Number(0.into())],
              Ok(vec!["v=3 w=AB".to_string().into()].into()))]
+#[case::backslash_paren_variable(r#"let val1 = "Hello" | "\(val1) World!""#,
+        vec![RuntimeValue::Number(0.into())],
+             Ok(vec!["Hello World!".to_string().into()].into()))]
+#[case::backslash_paren_self(r#""\(self) World!""#,
+        vec![RuntimeValue::String(Shared::new("Hello".into()))],
+             Ok(vec!["Hello World!".to_string().into()].into()))]
+#[case::backslash_paren_pipeline(r#""v=\(1 | add(2)) w=\("ab" | upcase())""#,
+        vec![RuntimeValue::Number(0.into())],
+             Ok(vec!["v=3 w=AB".to_string().into()].into()))]
+#[case::backslash_paren_nested_interpolation(r#""a\("b\(1 + 1)c")d""#,
+        vec![RuntimeValue::Number(0.into())],
+             Ok(vec!["ab2cd".to_string().into()].into()))]
+#[case::backslash_paren_closing_paren_in_string(r#""\(")")""#,
+        vec![RuntimeValue::Number(0.into())],
+             Ok(vec![")".to_string().into()].into()))]
+#[case::backslash_paren_keeps_dollar_brace_text(r#""${x}\(1)""#,
+        vec![RuntimeValue::Number(0.into())],
+             Ok(vec!["${x}1".to_string().into()].into()))]
+#[case::backslash_paren_after_escaped_backslash(r#""\\(1)""#,
+        vec![RuntimeValue::Number(0.into())],
+             Ok(vec!["\\(1)".to_string().into()].into()))]
+#[case::escaped_closing_paren_is_text(r#""a\)b""#,
+        vec![RuntimeValue::Number(0.into())],
+             Ok(vec!["a)b".to_string().into()].into()))]
+#[case::backslash_paren_expression_and_self(r#""\(1 + 2)\(self)""#,
+        vec![RuntimeValue::String(Shared::new("x".into()))],
+             Ok(vec!["3x".to_string().into()].into()))]
 #[case::nest(".link | update(\"test\")",
       vec![RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{ values: vec![
            mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
@@ -4692,6 +4719,9 @@ fn error_span_text<'a>(err: &mq_lang::Error, program: &'a str) -> &'a str {
 #[case::multiline_expr("s\"a ${\n  error(\"boom\")\n} b\"", "error")]
 #[case::multibyte_text_before(r#"s"あい ${error("boom")}""#, "error")]
 #[case::second_interpolation(r#"s"${1} and ${error("boom")}""#, "error")]
+#[case::backslash_paren_single_line(r#""a \(error("boom")) b""#, "error")]
+#[case::backslash_paren_second_interpolation(r#""\(1) and \(error("boom"))""#, "error")]
+#[case::backslash_paren_multibyte_text_before(r#""あい \(error("boom"))""#, "error")]
 #[case::after_pipe_on_later_line("let x = 1\n| s\"v=${x}, ${error(\"boom\")}\"", "error")]
 #[case::inside_function("def f(): s\"a ${error(\"boom\")}\"; | f()", "f")]
 fn interpolation_runtime_error_points_at_inner_expression(
@@ -4709,6 +4739,8 @@ fn interpolation_runtime_error_points_at_inner_expression(
 #[case::unclosed_paren_points_at_end_of_expr(r#"s"a ${ (1 } b""#, "closing", "}")]
 #[case::multiline_missing_rhs("s\"a ${\n  1 +\n} b\"", "Expected an expression after `+`", "+")]
 #[case::after_other_segment(r#"s"${1} ${ 2 * }""#, "Expected an expression after `*`", "*")]
+#[case::backslash_paren_missing_rhs(r#""a \( 1 + ) b""#, "Expected an expression after `+`", "+")]
+#[case::backslash_paren_after_other_segment(r#""\(1) \( 2 * )""#, "Expected an expression after `*`", "*")]
 fn interpolation_syntax_error_keeps_cause_and_position(
     mut engine: Engine,
     #[case] program: &str,
@@ -4725,6 +4757,8 @@ fn interpolation_syntax_error_keeps_cause_and_position(
 #[rstest]
 #[case::empty_expr(r#"s"a ${} b""#)]
 #[case::whitespace_only_expr(r#"s"a ${  } b""#)]
+#[case::backslash_paren_empty_expr(r#""a \() b""#)]
+#[case::backslash_paren_whitespace_only_expr(r#""a \(  ) b""#)]
 fn interpolation_empty_expression_reports_end_of_input(mut engine: Engine, #[case] program: &str) {
     let err = engine.eval(program, std::iter::once(RuntimeValue::None)).unwrap_err();
     assert!(format!("{err}").contains("Unexpected end of input"), "got {err}");

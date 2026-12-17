@@ -30,6 +30,25 @@ let price = 25
 # => "The price is $25"
 ```
 
+## The `\( )` Form
+
+A plain string with `\(` and `)` also embeds an expression, as in jq. It needs no `s` prefix and holds the same expression or pipeline as `${}`.
+
+```mq
+let name = "Alice"
+| "Hello, \(name)!"
+# => "Hello, Alice!"
+```
+
+The closing `)` is the one that matches the opening `\(`. Nested parentheses and string literals, including their own `\( )`, are skipped.
+
+```mq
+"sum: \(add(1, (2 * 3))) and \("a)b")"
+# => "sum: 7 and a)b"
+```
+
+`\(` always starts an interpolation in a plain string, and `${}` stays literal text there. To write a literal `\(`, double the backslash: `"\\("`.
+
 ## Examples
 
 ```mq

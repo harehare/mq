@@ -508,7 +508,6 @@ impl LanguageServer for Backend {
         };
 
         let text = Arc::clone(&snapshot.text);
-        let nodes = snapshot.nodes.clone();
         // Replace the whole original text, not the formatted length.
         let end = document_end_position(&text);
         let formatted_text = tokio::task::spawn_blocking(move || {
@@ -516,10 +515,7 @@ impl LanguageServer for Backend {
                 indent_width: 2,
                 ..Default::default()
             }));
-            match nodes {
-                Some(nodes) => formatter.format_with_cst(&mut Vec::clone(&nodes)),
-                None => formatter.format(&text),
-            }
+            formatter.format(&text)
         })
         .await
         .map_err(|_| jsonrpc::Error::new(jsonrpc::ErrorCode::InternalError))?

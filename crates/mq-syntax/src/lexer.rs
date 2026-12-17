@@ -114,8 +114,6 @@ pub fn parse_interpolation_segments(input: &str, module_id: ModuleId) -> Result<
     }
 }
 
-/// Outcome of scanning a number: `Fatal` is a malformed exponent, which rejects the whole token
-/// instead of letting the caller try other token kinds.
 enum NumberScan {
     Match(usize, f64),
     NoMatch,
@@ -188,7 +186,6 @@ fn is_plain_string_escape(c: char) -> bool {
         c,
         '/' | '['
             | ']'
-            | '('
             | ')'
             | '{'
             | '}'
@@ -207,6 +204,49 @@ fn is_plain_string_escape(c: char) -> bool {
             | 'w'
             | 'W'
     )
+}
+
+/// Deepest `\(...)` nesting accepted inside a string, so hostile input cannot exhaust the stack.
+const MAX_INTERPOLATION_DEPTH: usize = 64;
+
+/// Offset of the `)` that closes a `\(` interpolation, where `text` starts right after the `\(`.
+/// Nested parentheses and string literals, including their own interpolations, are skipped.
+fn interpolation_end(text: &str, depth: usize) -> Option<usize> {
+    if depth >= MAX_INTERPOLATION_DEPTH {
+        return None;
+    }
+
+    let bytes = text.as_bytes();
+    let mut open = 0usize;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => open += 1,
+            b')' if open == 0 => return Some(i),
+            b')' => open -= 1,
+            b'"' => i += 1 + quoted_end(&text[i + 1..], depth)?,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Offset of the closing quote of a string literal, where `text` starts right after the opening quote.
+fn quoted_end(text: &str, depth: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => return Some(i),
+            b'\\' if bytes.get(i + 1) == Some(&b'(') => i += 2 + interpolation_end(&text[i + 2..], depth + 1)?,
+            b'\\' => i += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Decodes the escape following a `\` (`rest` starts right after it) as `(char, bytes consumed)`.
@@ -779,12 +819,69 @@ impl<'a> Cursor<'a> {
             self.reset(mark);
             return None;
         };
-        if self.bytes.get(end) != Some(&b'"') {
-            self.reset(mark);
-            return None;
+        match self.bytes.get(end) {
+            Some(b'"') => {
+                self.advance(end + 1);
+                Some(self.token_from(start, TokenKind::StringLiteral(text)))
+            }
+            Some(b'\\') => {
+                let token = self.backslash_interpolated_string(start, text, end);
+                if token.is_none() {
+                    self.reset(mark);
+                }
+                token
+            }
+            _ => {
+                self.reset(mark);
+                None
+            }
         }
-        self.advance(end + 1);
-        Some(self.token_from(start, TokenKind::StringLiteral(text)))
+    }
+
+    /// Reads the rest of a `"..."` literal that holds `\(...)` interpolations. `text` is the plain text
+    /// read so far and `end` the offset of the first `\(`.
+    fn backslash_interpolated_string(&mut self, start: Position, mut text: String, mut end: usize) -> Option<Token> {
+        let mut segments = Vec::with_capacity(3);
+        loop {
+            let text_start = self.position();
+            self.advance(end);
+            if !text.is_empty() {
+                segments.push(StringSegment::Text(
+                    text,
+                    Range {
+                        start: text_start,
+                        end: self.position(),
+                    },
+                ));
+            }
+
+            if self.peek(0) == Some(b'"') {
+                self.advance_ascii(1);
+                return Some(self.token_from(start, TokenKind::InterpolatedString(segments)));
+            }
+
+            if self.peek(0) != Some(b'\\') {
+                return None;
+            }
+
+            let expr_start = self.position();
+            let close = interpolation_end(&self.rest()[2..], 0)?;
+            let expr = SmolStr::new(&self.rest()[2..2 + close]);
+            self.advance(self.pos + 2 + close + 1);
+            segments.push(StringSegment::Expr(
+                expr,
+                Range {
+                    start: expr_start,
+                    end: self.position(),
+                },
+            ));
+
+            (text, end) = if self.peek(0) == Some(b'"') {
+                (String::new(), self.pos)
+            } else {
+                self.escaped_text(|c| c != '"' && c != '\\', true)?
+            };
+        }
     }
 
     /// Reads text made of `normal` characters and `\` escapes starting at the cursor and returns it
@@ -803,6 +900,9 @@ impl<'a> Cursor<'a> {
                 let next = index + 1;
                 if next >= rest.len() {
                     return None;
+                }
+                if plain_string_escapes && rest.as_bytes()[next] == b'(' {
+                    break;
                 }
                 let (decoded, used) = decode_escape(&rest[next..], plain_string_escapes)?;
                 text.push(decoded);
@@ -2019,6 +2119,58 @@ mod tests {
         r#"s"${ "a" + 1 }""#,
         vec![TokenKind::InterpolatedString(vec![StringSegment::Expr(" \"a\" + 1 ".into(), Range::default())])]
     )]
+    #[case::backslash_paren_interpolation(
+        r#""a\(b)c""#,
+        vec![TokenKind::InterpolatedString(vec![
+            text("a"),
+            StringSegment::Expr("b".into(), Range::default()),
+            text("c"),
+        ])]
+    )]
+    #[case::backslash_paren_alone(
+        r#""\(x)""#,
+        vec![TokenKind::InterpolatedString(vec![StringSegment::Expr("x".into(), Range::default())])]
+    )]
+    #[case::backslash_paren_several(
+        r#""\(a)\(b)""#,
+        vec![TokenKind::InterpolatedString(vec![
+            StringSegment::Expr("a".into(), Range::default()),
+            StringSegment::Expr("b".into(), Range::default()),
+        ])]
+    )]
+    #[case::backslash_paren_keeps_nested_parentheses(
+        r#""\(f(1, (2)))""#,
+        vec![TokenKind::InterpolatedString(vec![StringSegment::Expr("f(1, (2))".into(), Range::default())])]
+    )]
+    #[case::backslash_paren_skips_parenthesis_in_string(
+        r#""\(")")""#,
+        vec![TokenKind::InterpolatedString(vec![StringSegment::Expr(r#"")""#.into(), Range::default())])]
+    )]
+    #[case::backslash_paren_skips_escaped_quote_in_string(
+        r#""\("\")")""#,
+        vec![TokenKind::InterpolatedString(vec![StringSegment::Expr(r#""\")""#.into(), Range::default())])]
+    )]
+    #[case::backslash_paren_nested_interpolation(
+        r#""\("a\(b)")""#,
+        vec![TokenKind::InterpolatedString(vec![StringSegment::Expr(r#""a\(b)""#.into(), Range::default())])]
+    )]
+    #[case::backslash_paren_decodes_other_escapes(
+        r#""a\n\(b)\t""#,
+        vec![TokenKind::InterpolatedString(vec![
+            text("a\n"),
+            StringSegment::Expr("b".into(), Range::default()),
+            text("\t"),
+        ])]
+    )]
+    #[case::escaped_backslash_before_paren_is_text(
+        r#""\\(x)""#,
+        vec![TokenKind::StringLiteral("\\(x)".into())]
+    )]
+    #[case::escaped_closing_paren_is_text(r#""a\)b""#, vec![TokenKind::StringLiteral("a)b".into())])]
+    #[case::backslash_paren_is_not_special_in_bytes(
+        r#"b"\x28""#,
+        vec![TokenKind::BytesLiteral(vec![b'('])]
+    )]
     #[case::interpolation_without_closing_brace_falls_back(
         r#"s"${x""#,
         vec![ident("s"), TokenKind::StringLiteral("${x".into())]
@@ -2183,6 +2335,12 @@ mod tests {
     #[case::non_ascii_after_identifier("foo é")]
     #[case::bare_dollar("$ a")]
     #[case::bad_interpolation_escape(r#"s"\q""#)]
+    #[case::backslash_paren_without_closing_paren(r#""\(x""#)]
+    #[case::backslash_paren_with_unclosed_string(r#""\("x)""#)]
+    #[case::backslash_paren_nested_without_closing_paren(r#""\("a\(b")""#)]
+    #[case::backslash_paren_at_end(r#""\("#)]
+    #[case::unterminated_after_interpolation(r#""\(x)abc"#)]
+    #[case::unterminated_right_after_interpolation(r#""\(x)"#)]
     fn test_lex_errors(#[case] input: &str) {
         for include_spaces in [false, true] {
             assert!(
@@ -2241,6 +2399,38 @@ mod tests {
             }
             other => panic!("unexpected error {other:?}"),
         }
+    }
+
+    fn segment_ranges(input: &str) -> Vec<Range> {
+        let tokens = Lexer::new(Options::default()).tokenize(input, 1.into()).unwrap();
+        match &tokens[0].kind {
+            TokenKind::InterpolatedString(segments) => segments
+                .iter()
+                .map(|segment| match segment {
+                    StringSegment::Text(_, range) | StringSegment::Expr(_, range) => *range,
+                })
+                .collect(),
+            other => panic!("unexpected token {other:?}"),
+        }
+    }
+
+    #[rstest]
+    #[case::single_line(r#""ab\(x)c""#, vec![range((1, 2), (1, 4)), range((1, 4), (1, 8)), range((1, 8), (1, 9))])]
+    #[case::multi_line("\"a\n\\(x)\nb\"", vec![range((1, 2), (2, 1)), range((2, 1), (2, 5)), range((2, 5), (3, 2))])]
+    #[case::dollar_brace(r#"s"ab${x}c""#, vec![range((1, 3), (1, 5)), range((1, 5), (1, 9)), range((1, 9), (1, 10))])]
+    #[case::multibyte(r#""あ\(x)い""#, vec![range((1, 2), (1, 3)), range((1, 3), (1, 7)), range((1, 7), (1, 8))])]
+    #[case::multibyte_in_nested_string(r#""😀\(f("é\(y)"))😀""#, vec![range((1, 2), (1, 3)), range((1, 3), (1, 16)), range((1, 16), (1, 17))])]
+    #[case::multibyte_multi_line("\"あ\n\\(x)い\"", vec![range((1, 2), (2, 1)), range((2, 1), (2, 5)), range((2, 5), (2, 6))])]
+    fn test_interpolation_segment_ranges(#[case] input: &str, #[case] expected: Vec<Range>) {
+        assert_eq!(segment_ranges(input), expected);
+    }
+
+    #[rstest]
+    #[case::at_limit(MAX_INTERPOLATION_DEPTH, true)]
+    #[case::over_limit(MAX_INTERPOLATION_DEPTH + 1, false)]
+    fn test_interpolation_depth_limit(#[case] depth: usize, #[case] accepted: bool) {
+        let input = format!("{}1{}", "\"\\(".repeat(depth), ")\"".repeat(depth));
+        assert_eq!(kinds(&input, false).is_ok(), accepted);
     }
 
     fn kinds_error(input: &str) -> SyntaxError {

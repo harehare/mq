@@ -536,6 +536,12 @@ process();"#,
 #[case::symbol_keeps_escape(r#":"\u{41}""#, r#":"\u{41}""#)]
 #[case::interpolated_string_keeps_quote_and_backslash(r#"s"\"${a}\\""#, r#"s"\"${a}\\""#)]
 #[case::interpolated_string_keeps_raw_newline("s\"a\n${x}\"", "s\"a\n${x}\"\n")]
+#[case::interpolated_string_keeps_unicode_space_before_newline("s\"a\u{3000}\n${x}\"", "s\"a\u{3000}\n${x}\"\n")]
+#[case::backslash_paren_string_keeps_its_form(r#"let x = "a\(b)c""#, r#"let x = "a\(b)c""#)]
+#[case::backslash_paren_string_keeps_dollar_brace_text(r#"let x = "${a}\(b)""#, r#"let x = "${a}\(b)""#)]
+#[case::backslash_paren_string_keeps_nested_string(r#"let x = "\("a" + "\(b)")""#, r#"let x = "\("a" + "\(b)")""#)]
+#[case::backslash_paren_string_keeps_unicode_escape(r#"let x = "\u{E000}\(x)""#, r#"let x = "\u{E000}\(x)""#)]
+#[case::backslash_paren_string_keeps_raw_newline("let x = \"a\n\\(x)\"", "let x = \"a\n\\(x)\"\n")]
 #[case::array_arg_after_pipe(
     "def f():\n  let r = 1\n  | g(r, [\n  1,\n  2,\n  ])\nend",
     "def f():\n  let r = 1\n  | g(r, [\n      1,\n      2,\n    ])\nend\n"
@@ -1695,6 +1701,11 @@ const STRING_PIECES: &[&str] = &[
     "\\s",
     "\\(",
     "\\{",
+    "\\(x)",
+    "\\(f(1, (2)))",
+    "\\(\"a)\")",
+    "\\(\"\\(y)\")",
+    "${x}",
     "\\x41",
     "\\x1b",
     "\\u{41}",
@@ -1791,4 +1802,223 @@ fn test_format_comment_after_pipe_with_max_width() {
     assert!(!once.contains("  #"), "double space before comment: {once:?}");
     let twice = Formatter::new(Some(config())).format(&once).unwrap();
     assert_eq!(once, twice);
+}
+
+#[rstest]
+#[case::tab_indented_expr("let x = \"a\n\\(\t1 + 2)\"")]
+#[case::space_before_newline("let x = \"first  \n\\(1)\"")]
+#[case::space_before_newline_s_form("let x = s\"first  \n${1}\"")]
+fn test_format_interpolation_keeps_value_and_parses(#[case] code: &str) {
+    let once = Formatter::new(None).format(code).unwrap();
+    let twice = Formatter::new(None).format(&once).unwrap();
+    assert_eq!(once.trim_end(), twice.trim_end());
+    if code.contains("  \n") {
+        assert!(once.contains("first  "), "spaces lost: {once:?}");
+    }
+    if code.contains('\t') {
+        assert!(once.contains("\\(\t1 + 2)"), "tab altered: {once:?}");
+    }
+}
+
+#[rstest]
+#[case::literal_placeholder(r#"let x = 2 | "${x}\(1)""#, r#"let x = 2 | "${x}\(1)""#)]
+#[case::quoted_expr(r#""\("a" + "b")""#, r#""\("a" + "b")""#)]
+fn test_format_keeps_interpolation(#[case] code: &str, #[case] expected: &str) {
+    let result = Formatter::new(None).format(code).unwrap();
+    assert_eq!(result.trim_end(), expected);
+}
+
+#[rstest]
+#[case::literal_placeholder(r#"let x = 2 | "${x}\(1)""#)]
+#[case::quoted_expr(r#""\("a" + "b")""#)]
+#[case::s_form(r#"s"a${1}b""#)]
+fn test_format_with_cst_without_source_reparses_interpolation(#[case] code: &str) {
+    let (mut nodes, _) = mq_syntax::parse_recovery(code);
+    let result = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+    let (_, errors) = mq_syntax::parse_recovery(&result);
+    assert!(!errors.has_errors(), "{result:?}");
+    if code.contains("${x}") {
+        assert!(result.contains("\\(1)") && !result.contains("s\"${x}"), "{result:?}");
+    }
+}
+
+/// Decoded segments of every interpolated string in `code`, as `(is_expr, text)` pairs.
+/// Expression sources are compared as written, since they are what gets evaluated.
+fn interpolation_values(code: &str) -> Vec<Vec<(bool, String)>> {
+    fn walk(node: &mq_syntax::Shared<mq_syntax::CstNode>, out: &mut Vec<Vec<(bool, String)>>) {
+        if let Some(token) = &node.token
+            && let mq_syntax::TokenKind::InterpolatedString(segments) = &token.kind
+        {
+            out.push(
+                segments
+                    .iter()
+                    .map(|s| match s {
+                        mq_syntax::StringSegment::Text(t, _) => (false, t.clone()),
+                        mq_syntax::StringSegment::Expr(e, _) => (true, e.to_string()),
+                    })
+                    .collect(),
+            );
+        }
+        node.children().for_each(|c| walk(c, out));
+    }
+    let (nodes, errors) = mq_syntax::parse_recovery(code);
+    assert!(!errors.has_errors(), "does not parse: {code:?}");
+    let mut out = Vec::new();
+    nodes.iter().for_each(|n| walk(n, &mut out));
+    out
+}
+
+fn merge_texts(values: Vec<Vec<(bool, String)>>) -> Vec<Vec<(bool, String)>> {
+    values
+        .into_iter()
+        .map(|segments| {
+            let mut merged: Vec<(bool, String)> = Vec::new();
+            for (is_expr, text) in segments {
+                match merged.last_mut() {
+                    Some((false, last)) if !is_expr => last.push_str(&text),
+                    _ => merged.push((is_expr, text)),
+                }
+            }
+            merged
+        })
+        .collect()
+}
+
+const INTERPOLATION_CASES: &[&str] = &[
+    r#"let x = 2 | "${x}\(1)""#,
+    r#"s"${x}${1}""#,
+    "\"a\n\\(\t1 + 2)\"",
+    "\"first  \n\\(1)\"",
+    "\"first \t\n\\(1)\"",
+    "s\"first  \n${1}\"",
+    "\"a\\(1)  \n  b\\(2)  \n\"",
+    "\"\\(\"\\(x)\")\"",
+    "\"\\(\"a\" + \"b\")\"",
+    "\"q\\\"b\\\\ \\t\\r\\u{41}\\(x)\"",
+    "s\"q\\\"b\\\\ \\t$$a${x}\"",
+    "\"\\(f(1, (2)))\\(g())\"",
+    "\"\\(\n  1 +\n\t2\n)\"",
+    "[\"a\\(1)\", s\"b${2}\"]",
+];
+
+#[test]
+fn test_format_interpolation_preserves_values_with_source() {
+    for code in INTERPOLATION_CASES {
+        let once = Formatter::new(None).format(code).unwrap();
+        assert_eq!(
+            interpolation_values(code),
+            interpolation_values(&once),
+            "{code:?} -> {once:?}"
+        );
+        let twice = Formatter::new(None).format(&once).unwrap();
+        assert_eq!(once, twice, "not idempotent: {code:?}");
+    }
+}
+
+#[test]
+fn test_format_with_cst_without_source_preserves_values() {
+    for code in INTERPOLATION_CASES {
+        let (mut nodes, _) = mq_syntax::parse_recovery(code);
+        let once = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+        assert_eq!(
+            merge_texts(interpolation_values(code)),
+            merge_texts(interpolation_values(&once)),
+            "{code:?} -> {once:?}"
+        );
+    }
+}
+
+#[test]
+fn test_format_with_cst_without_source_keeps_expr_verbatim() {
+    let code = "\"a\\(\t\"x\" + \"y\")\"";
+    let (mut nodes, _) = mq_syntax::parse_recovery(code);
+    let result = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+    assert_eq!(result.trim_end(), code);
+}
+
+proptest::proptest! {
+    /// Interpolated text and expressions keep their values through formatting, with and without source.
+    #[test]
+    fn prop_interpolation_values_are_preserved(
+        pieces in proptest::collection::vec(proptest::sample::select(&[
+            "a", " ", "  ", "\n", "\\n", "\\t", "\t", "\\\\", "\\\"", "${x}", "$", "\\(1)", "\\(\t1 + 2)", "\\(\"s\")", "\\(f(1))",
+        ][..]), 0..10),
+    ) {
+        let code = format!("\"{}\"", pieces.concat());
+        proptest::prop_assume!(!mq_syntax::parse_recovery(&code).1.has_errors());
+        let expected = interpolation_values(&code);
+
+        let once = Formatter::new(None).format(&code).unwrap();
+        proptest::prop_assert_eq!(&expected, &interpolation_values(&once), "{:?} -> {:?}", code, once);
+        proptest::prop_assert_eq!(&Formatter::new(None).format(&once).unwrap(), &once);
+
+        let (mut nodes, _) = mq_syntax::parse_recovery(&code);
+        let no_source = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+        proptest::prop_assert_eq!(
+            merge_texts(expected),
+            merge_texts(interpolation_values(&no_source)),
+            "{:?} -> {:?}", code, no_source
+        );
+    }
+}
+
+#[test]
+fn reused_formatter_does_not_leak_single_line_output() {
+    let mut formatter = Formatter::new(None);
+    let first = formatter.format("\"first  \n\\(1)\"").unwrap();
+    assert!(!first.contains('\n'));
+    assert_eq!(formatter.format("2").unwrap(), "2");
+}
+
+#[rstest]
+#[case::tab_before_lf("\"\\(\"a\t\nb\")\"")]
+#[case::crlf_in_nested_literal("\"\\(\"a\r\nb\")\"")]
+fn interpolation_keeps_raw_whitespace_in_nested_literals(#[case] code: &str) {
+    let expected = interpolation_values(code);
+    let formatted = Formatter::new(None).format(code).unwrap();
+    assert_eq!(formatted, format!("{code}\n"));
+    assert_eq!(interpolation_values(&formatted), expected);
+}
+
+#[test]
+fn brace_interpolation_with_unmatched_paren_comment_survives_without_source() {
+    let code = "s\"${1 # (\n}\"";
+    let (mut nodes, errors) = mq_syntax::parse_recovery(code);
+    assert!(!errors.has_errors());
+    let formatted = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+    assert!(!mq_syntax::parse_recovery(&formatted).1.has_errors(), "{formatted:?}");
+    assert_eq!(interpolation_values(&formatted), interpolation_values(code));
+}
+
+#[test]
+fn bom_prefixed_interpolation_is_copied_from_source() {
+    let code = "\u{feff}s\"${1 # (\n}\"";
+    let formatted = Formatter::new(None).format(code).unwrap();
+    assert_eq!(formatted, "s\"${1 # (\n}\"\n");
+}
+
+/// Escaped braces and `$` keep their meaning, with and without source, and formatting is idempotent.
+#[rstest::rstest]
+#[case::text_only(r#"s"\{""#)]
+#[case::with_expr(r#"s"a\{${x}\{b""#)]
+#[case::dollar_and_brace(r#"s"$$\{""#)]
+#[case::fallback_with_comment("s\"\\{${1 # (\n}\"")]
+#[test]
+fn escaped_open_brace_round_trips(#[case] code: &str) {
+    let (mut nodes, errors) = mq_syntax::parse_recovery(code);
+    assert!(!errors.has_errors());
+    let without_source = Formatter::new(None).format_with_cst(&mut nodes).unwrap();
+    assert!(
+        !mq_syntax::parse_recovery(&without_source).1.has_errors(),
+        "{without_source:?}"
+    );
+    assert_eq!(interpolation_values(&without_source), interpolation_values(code));
+
+    let with_source = Formatter::new(None).format(code).unwrap();
+    assert_eq!(with_source.trim_end(), code);
+    assert_eq!(Formatter::new(None).format(&with_source).unwrap(), with_source);
+    assert_eq!(
+        Formatter::new(None).format(&without_source).unwrap().trim_end(),
+        without_source.trim_end()
+    );
 }

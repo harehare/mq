@@ -7,6 +7,8 @@ use mq_syntax::{CstNode, CstNodeKind};
 pub struct Formatter {
     config: FormatterConfig,
     output: String,
+    /// Byte ranges of `output` exempt from trailing-whitespace trimming.
+    no_trim: Vec<std::ops::Range<usize>>,
     indent_cache: Vec<String>,
     source: Option<Source>,
 }
@@ -20,6 +22,8 @@ struct Source {
 
 impl Source {
     fn new(text: &str) -> Self {
+        // The lexer drops a leading BOM before assigning columns.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let line_starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
@@ -116,6 +120,7 @@ impl Formatter {
         Self {
             config: config.unwrap_or_default(),
             output: String::new(),
+            no_trim: Vec::new(),
             indent_cache: Vec::new(),
             source: None,
         }
@@ -156,17 +161,30 @@ impl Formatter {
             }
         }
 
-        if !self.output.contains('\n') {
-            return Ok(self.output.trim_end().to_string());
+        let no_trim = std::mem::take(&mut self.no_trim);
+        let output = std::mem::take(&mut self.output);
+
+        if !output.contains('\n') {
+            return Ok(output.trim_end().to_string());
         }
 
-        let mut result = String::with_capacity(self.output.len());
-        for line in self.output.lines() {
-            result.push_str(line.trim_end());
+        let mut result = String::with_capacity(output.len());
+        let mut start = 0;
+        for line in output.split_inclusive('\n') {
+            let end = start + line.trim_end_matches('\n').len();
+            let mut keep = end;
+            // Trailing whitespace inside a `no_trim` range belongs to a string literal.
+            while let Some(c) = output[start..keep].chars().next_back()
+                && c.is_whitespace()
+                && !no_trim.iter().any(|r| r.contains(&(keep - c.len_utf8())))
+            {
+                keep -= c.len_utf8();
+            }
+            result.push_str(&output[start..keep]);
             result.push('\n');
+            start += line.len();
         }
 
-        self.output.clear();
         Ok(result)
     }
 
@@ -1472,17 +1490,7 @@ impl Formatter {
         match &token.kind {
             mq_syntax::TokenKind::StringLiteral(s) => self.append_string_literal(token, s),
             mq_syntax::TokenKind::NumberLiteral(n) => self.append_display(&n.value()),
-            mq_syntax::TokenKind::InterpolatedString(_) => {
-                self.output.push_str("s\"");
-                let escaped = token
-                    .to_string()
-                    .replace('\\', "\\\\")
-                    .replace('"', "\\\"")
-                    .replace('\t', "\\t")
-                    .replace('\r', "\\r");
-                self.output.push_str(&escaped);
-                self.output.push('"');
-            }
+            mq_syntax::TokenKind::InterpolatedString(_) => self.append_interpolated_token(token),
             _ => self.append_display(token),
         }
     }
@@ -1585,22 +1593,93 @@ impl Formatter {
         } = &**node
         {
             self.append_indent(indent_level);
-            if let Some(raw) = self.raw_literal(token, "s\"") {
-                self.output.push_str("s\"");
-                Self::push_escaping_controls(&mut self.output, &raw, true);
-                self.output.push('"');
-                return;
-            }
-            self.output.push_str("s\"");
-            let escaped = token
-                .to_string()
-                .replace("\\", "\\\\") // Must be first to avoid double-escaping
-                .replace("\"", "\\\"")
-                .replace("\t", "\\t")
-                .replace("\r", "\\r");
-            self.output.push_str(&escaped);
-            self.output.push('"');
+            self.append_interpolated_token(token);
         }
+    }
+
+    /// Writes an interpolated string. With the source, segments are copied as written and only the
+    /// literal text is escaped. Without it, the string is rebuilt in the `"...\(...)"` form.
+    fn append_interpolated_token(&mut self, token: &mq_syntax::Token) {
+        if let mq_syntax::TokenKind::InterpolatedString(segments) = &token.kind {
+            for prefix in ["s\"", "\""] {
+                if self.raw_literal(token, prefix).is_some() {
+                    self.output.push_str(prefix);
+                    for segment in segments {
+                        match segment {
+                            mq_syntax::StringSegment::Text(_, range) => {
+                                let raw = self.source.as_ref().and_then(|s| s.slice(range)).unwrap_or_default();
+                                let start = self.output.len();
+                                Self::push_escaping_controls(&mut self.output, raw, true);
+                                self.no_trim.push(start..self.output.len());
+                            }
+                            mq_syntax::StringSegment::Expr(_, range) => {
+                                let raw = self.source.as_ref().and_then(|s| s.slice(range)).unwrap_or_default();
+                                let start = self.output.len();
+                                self.output.push_str(raw);
+                                self.no_trim.push(start..self.output.len());
+                            }
+                        }
+                    }
+                    self.output.push('"');
+                    return;
+                }
+            }
+
+            let backslash = Self::rebuilt_interpolation(segments, false);
+            let rebuilt = if Self::reparses_to(&backslash, segments) {
+                backslash
+            } else {
+                Self::rebuilt_interpolation(segments, true)
+            };
+            let start = self.output.len();
+            self.output.push_str(&rebuilt);
+            self.no_trim.push(start..self.output.len());
+        }
+    }
+
+    /// Builds a literal from segments as `"...\(expr)..."`, or `s"...${expr}..."` for `braces`.
+    fn rebuilt_interpolation(segments: &[mq_syntax::StringSegment], braces: bool) -> String {
+        let mut out = String::from(if braces { "s\"" } else { "\"" });
+        for segment in segments {
+            match segment {
+                mq_syntax::StringSegment::Text(text, _) if braces => {
+                    out.push_str(&Self::escape_string(text).replace('$', "$$").replace('{', "\\{"));
+                }
+                mq_syntax::StringSegment::Text(text, _) => out.push_str(&Self::escape_string(text)),
+                mq_syntax::StringSegment::Expr(expr, _) if braces => {
+                    out.push_str("${");
+                    out.push_str(expr);
+                    out.push('}');
+                }
+                mq_syntax::StringSegment::Expr(expr, _) => {
+                    out.push_str("\\(");
+                    out.push_str(expr);
+                    out.push(')');
+                }
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    /// Whether `literal` lexes back to a single string with the same expressions as `segments`.
+    fn reparses_to(literal: &str, segments: &[mq_syntax::StringSegment]) -> bool {
+        let lexer = mq_syntax::Lexer::new(mq_syntax::LexerOptions::default());
+        let Ok(tokens) = lexer.tokenize(literal, mq_syntax::arena::ArenaId::new(0)) else {
+            return false;
+        };
+        let exprs = |segs: &[mq_syntax::StringSegment]| {
+            segs.iter()
+                .filter_map(|s| match s {
+                    mq_syntax::StringSegment::Expr(e, _) => Some(e.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        matches!(
+            tokens.iter().filter(|t| !matches!(t.kind, mq_syntax::TokenKind::Eof)).collect::<Vec<_>>().as_slice(),
+            [t] if matches!(&t.kind, mq_syntax::TokenKind::InterpolatedString(got) if exprs(got) == exprs(segments))
+        )
     }
 
     fn format_selector(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {
@@ -1944,7 +2023,8 @@ impl Formatter {
     fn push_escaping_controls(output: &mut String, raw: &str, keep_newlines: bool) {
         for ch in raw.chars() {
             match ch {
-                '\n' if keep_newlines => output.push('\n'),
+                // A trailing space would be trimmed from the line, so escape the newline instead.
+                '\n' if keep_newlines && !output.ends_with(' ') => output.push('\n'),
                 '\n' => output.push_str("\\n"),
                 '\t' => output.push_str("\\t"),
                 '\r' => output.push_str("\\r"),

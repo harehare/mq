@@ -559,6 +559,10 @@ let name = "Alice"
 let price = 25
 | s"The price is $$${price}"
 # => "The price is $25"
+
+# A plain string also interpolates with \( ), as in jq
+| "Hello, \(name)!"
+# => "Hello, Alice!"
 ```
 
 ---

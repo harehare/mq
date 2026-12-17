@@ -20,7 +20,7 @@
 - [Variable Declarations](https://mqlang.org/book/reference/variables): let (immutable), var (mutable), destructuring
 - [Def Expression](https://mqlang.org/book/reference/def): Named function definitions with default parameters
 - [Fn Expression](https://mqlang.org/book/reference/fn): Anonymous lambda functions
-- [String Interpolation](https://mqlang.org/book/reference/string_interpolation): s"text ${expr}" syntax
+- [String Interpolation](https://mqlang.org/book/reference/string_interpolation): s"text ${expr}" and "text \(expr)" syntax
 - [Assignment Operators](https://mqlang.org/book/reference/assignment_operators): =, |=, +=, -=, *=, /=, %=, //=
 - [Comments](https://mqlang.org/book/reference/comments): # doc-comments
 - [Self](https://mqlang.org/book/reference/self): self and . as the current value
