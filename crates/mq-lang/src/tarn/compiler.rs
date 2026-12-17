@@ -615,7 +615,7 @@ fn collect_soft_builtin_names(node: &Shared<Node>, shadowed: &FxHashSet<Ident>, 
             collect_soft_builtin_names(lhs, shadowed, names);
             collect_soft_builtin_names(rhs, shadowed, names);
         }
-        Expr::UnaryOp(_, operand) => collect_soft_builtin_names(operand, shadowed, names),
+        Expr::UnaryOp(_, operand) | Expr::Spread(operand) => collect_soft_builtin_names(operand, shadowed, names),
         Expr::Index(target, index) => {
             collect_soft_builtin_names(target, shadowed, names);
             collect_soft_builtin_names(index, shadowed, names);
@@ -940,7 +940,7 @@ impl NestedFunctionNames {
             Expr::As(_, value) | Expr::Let(_, value) | Expr::Var(_, value) | Expr::Paren(value) => {
                 self.node(value, nested);
             }
-            Expr::UnaryOp(_, operand) => self.node(operand, nested),
+            Expr::UnaryOp(_, operand) | Expr::Spread(operand) => self.node(operand, nested),
             Expr::Index(target, index) => {
                 self.node(target, nested);
                 self.node(index, nested);
@@ -1084,7 +1084,7 @@ fn collect_referenced_names(node: &Shared<Node>, names: &mut FxHashSet<Ident>) {
             collect_referenced_names(lhs, names);
             collect_referenced_names(rhs, names);
         }
-        Expr::UnaryOp(_, operand) => collect_referenced_names(operand, names),
+        Expr::UnaryOp(_, operand) | Expr::Spread(operand) => collect_referenced_names(operand, names),
         Expr::Index(target, index) => {
             collect_referenced_names(target, names);
             collect_referenced_names(index, names);
@@ -1183,7 +1183,7 @@ fn node_is_straight_line(node: &Shared<Node>, bindings: bool) -> bool {
         Expr::PathAssign(_, keys, value) => keys.iter().all(simple) && simple(value),
         Expr::Call(_, args) | Expr::Array(args) => args.iter().all(simple),
         Expr::BinaryOp(_, lhs, rhs) => simple(lhs) && simple(rhs),
-        Expr::UnaryOp(_, operand) => simple(operand),
+        Expr::UnaryOp(_, operand) | Expr::Spread(operand) => simple(operand),
         Expr::And(operands) | Expr::Or(operands) => operands.iter().all(simple),
         Expr::Index(target, index) => simple(target) && simple(index),
         Expr::Block(body) => bindings && program_is_straight_line(body),
@@ -1249,14 +1249,12 @@ fn map_arg(
     f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>,
 ) -> Shared<Node> {
     match &arg.expr {
-        Expr::Call(ident, inner) if ident.name == builtins::SPREAD.into() => {
+        Expr::Spread(inner) => {
             let inner = match wrap_spread {
-                Some(wrap) => [f(&with_expr(arg, wrap([Shared::clone(arg)].into_iter().collect())))]
-                    .into_iter()
-                    .collect(),
-                None => inner.iter().map(&mut *f).collect(),
+                Some(wrap) => f(&with_expr(arg, wrap([Shared::clone(arg)].into_iter().collect()))),
+                None => f(inner),
             };
-            with_expr(arg, Expr::Call(ident.clone(), inner))
+            with_expr(arg, Expr::Spread(inner))
         }
         _ => f(arg),
     }
@@ -1349,7 +1347,7 @@ fn node_any(node: &Shared<Node>, stop: &impl Fn(&Expr) -> Option<bool>) -> bool 
         Expr::CallDynamic(callee, args) => any_node(callee) || any_in(args),
         Expr::And(operands) | Expr::Or(operands) => any_in(operands),
         Expr::BinaryOp(_, lhs, rhs) => any_node(lhs) || any_node(rhs),
-        Expr::UnaryOp(_, operand) => any_node(operand),
+        Expr::UnaryOp(_, operand) | Expr::Spread(operand) => any_node(operand),
         Expr::Index(target, index) => any_node(target) || any_node(index),
         Expr::Slice(target, start, end) => any_node(target) || any_node(start) || end.as_ref().is_some_and(any_node),
         Expr::InterpolatedString(segments) => segments
@@ -3197,7 +3195,6 @@ impl<R: ModuleResolver> Compiler<R> {
             Expr::Assign(ident, value) => {
                 if self.compile_add_assign_local(ident.name, value)?
                     || self.compile_add_assign_upvalue(ident.name, value)?
-                    || self.compile_set_assign_local(ident.name, value)?
                 {
                     return Ok(());
                 }
@@ -3257,6 +3254,10 @@ impl<R: ModuleResolver> Compiler<R> {
                 Ok(())
             }
             Expr::Call(ident, args) => self.compile_call(ident.name, args),
+            Expr::Spread(_) => Err(CompileError::Unsupported(
+                "spread outside an array or dict literal",
+                self.current_token_id,
+            )),
             Expr::Array(args) => self.compile_array_call(args),
             Expr::Dict(args) => self.compile_dict_literal(args),
             Expr::CallDynamic(callee, args) => {
@@ -3552,33 +3553,6 @@ impl<R: ModuleResolver> Compiler<R> {
             return Ok(());
         }
 
-        if args.len() == 2
-            && let Some(op) = fast_path_binop(&ident)
-        {
-            if self.compile_local_binary(op, &args[0], &args[1]) {
-                return Ok(());
-            }
-
-            self.compile_expr(&args[0])?;
-            self.compile_expr(&args[1])?;
-            self.set_call_token_id(call_token_id);
-            self.emit(binary_op_opcode(op));
-
-            return Ok(());
-        }
-        if args.len() == 1 && !shadowed && ident == builtins::NOT.into() {
-            self.compile_expr(&args[0])?;
-            self.emit(OpCode::Not);
-
-            return Ok(());
-        }
-        if args.len() == 1 && ident == builtins::NEGATE.into() {
-            self.compile_expr(&args[0])?;
-            self.set_call_token_id(call_token_id);
-            self.emit(OpCode::Neg);
-
-            return Ok(());
-        }
         if ident == builtins::LEN.into()
             && args.len() == 1
             && let Some(slot) = self.current_local_slot(&args[0])
@@ -3587,6 +3561,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
             return Ok(());
         }
+
         if args.len() == 1
             && !shadowed
             && let Some(func) = builtin::get_builtin_functions(&ident)
@@ -3600,6 +3575,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
             return Ok(());
         }
+
         if ident == builtins::NEXT.into() {
             if args.len() <= 1 {
                 if let Some(arg) = args.first() {
@@ -3616,6 +3592,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
             return self.compile_resume_builtin_call(ResumeBuiltin::Next, args, call_token_id);
         }
+
         if ident == builtins::SEND.into() {
             if (1..=2).contains(&args.len()) {
                 if args.len() == 2 {
@@ -3625,10 +3602,13 @@ impl<R: ModuleResolver> Compiler<R> {
                     self.emit(OpCode::GetLocal(SELF_SLOT));
                     self.compile_expr(&args[0])?;
                 }
+
                 self.set_call_token_id(call_token_id);
                 self.emit(OpCode::Resume(2));
+
                 return Ok(());
             }
+
             return self.compile_resume_builtin_call(ResumeBuiltin::Send, args, call_token_id);
         }
 
@@ -3684,7 +3664,7 @@ impl<R: ModuleResolver> Compiler<R> {
             Expr::Ident(_) => self.current_local_slot(node) == Some(slot),
             Expr::Call(_, args) => args.iter().any(|arg| self.reads_local(arg, slot)),
             Expr::BinaryOp(_, lhs, rhs) => self.reads_local(lhs, slot) || self.reads_local(rhs, slot),
-            Expr::UnaryOp(_, operand) | Expr::Paren(operand) => self.reads_local(operand, slot),
+            Expr::UnaryOp(_, operand) | Expr::Spread(operand) | Expr::Paren(operand) => self.reads_local(operand, slot),
             _ => false,
         }
     }
@@ -4036,27 +4016,6 @@ impl<R: ModuleResolver> Compiler<R> {
         self.cannot_run_user_code(index) && self.cannot_run_user_code(value)
     }
 
-    /// Compiles `x = set(x, key, value)` on a mutable local `x` as `x[key] = value`; reading `x`
-    /// first would leave a second reference alive and copy the collection on every update.
-    ///
-    /// Returns `false`, emitting nothing, for any other assignment.
-    fn compile_set_assign_local(&mut self, name: Ident, value: &Shared<Node>) -> CompileResult<bool> {
-        let Some(args) = self.unshadowed_builtin_args(value, builtins::SET.into(), 3) else {
-            return Ok(false);
-        };
-        let Some(Resolved::Local(slot)) = self.resolve(name) else {
-            return Ok(false);
-        };
-        if self.scope_mut().is_immutable(slot)
-            || !matches!(&args[0].expr, Expr::Ident(target) if target.name == name)
-            || self.is_used_by_nested_function(name)
-        {
-            return Ok(false);
-        }
-        self.compile_index_assign(name, &args[1], &args[2])?;
-        Ok(true)
-    }
-
     fn compile_local_binary(&mut self, op: BinaryOp, lhs: &Shared<Node>, rhs: &Shared<Node>) -> bool {
         let Some(left_slot) = self.current_local_slot(lhs) else {
             return false;
@@ -4120,7 +4079,7 @@ impl<R: ModuleResolver> Compiler<R> {
         self.compile_expr(target)?;
         self.compile_expr(index)?;
         self.set_call_token_id(token_id);
-        self.emit_call_builtin(builtins::GET.into(), 2);
+        self.emit(OpCode::Index);
         Ok(())
     }
 
@@ -4168,16 +4127,14 @@ impl<R: ModuleResolver> Compiler<R> {
     }
 
     fn is_spread(arg: &Node) -> bool {
-        matches!(&arg.expr, Expr::Call(spread_ident, _) if spread_ident.name == builtins::SPREAD.into())
+        matches!(&arg.expr, Expr::Spread(_))
     }
 
     fn compile_array_call(&mut self, args: &ast::Args) -> CompileResult<()> {
         self.emit(OpCode::ArrayNew);
         for arg in args {
-            if let Expr::Call(spread_ident, spread_args) = &arg.expr
-                && spread_ident.name == builtins::SPREAD.into()
-            {
-                self.compile_expr(&spread_args[0])?;
+            if let Expr::Spread(operand) = &arg.expr {
+                self.compile_expr(operand)?;
                 self.emit(OpCode::ArraySpread);
             } else {
                 self.compile_expr(arg)?;
@@ -4199,10 +4156,8 @@ impl<R: ModuleResolver> Compiler<R> {
         }
         self.emit(OpCode::ArrayNew);
         for arg in args {
-            if let Expr::Call(spread_ident, spread_args) = &arg.expr
-                && spread_ident.name == builtins::SPREAD.into()
-            {
-                self.compile_expr(&spread_args[0])?;
+            if let Expr::Spread(operand) = &arg.expr {
+                self.compile_expr(operand)?;
                 self.emit(OpCode::DictSpread);
             } else {
                 self.compile_expr(arg)?;
@@ -4223,10 +4178,8 @@ impl<R: ModuleResolver> Compiler<R> {
         }
         self.emit(OpCode::DictNew);
         for arg in args {
-            if let Expr::Call(spread_ident, spread_args) = &arg.expr
-                && spread_ident.name == builtins::SPREAD.into()
-            {
-                self.compile_expr(&spread_args[0])?;
+            if let Expr::Spread(operand) = &arg.expr {
+                self.compile_expr(operand)?;
                 self.emit(OpCode::DictSpread);
             } else if let Expr::Array(pair) = &arg.expr
                 && pair.len() == 2
@@ -4317,17 +4270,8 @@ impl<R: ModuleResolver> Compiler<R> {
         .then_some(args)
     }
 
-    /// The operand of `!x`, or of an unshadowed builtin `not(x)` call.
-    fn negated_operand<'a>(&mut self, node: &'a Shared<Node>) -> Option<&'a Shared<Node>> {
-        if let Expr::UnaryOp(ast::UnaryOp::Not, operand) = &node.expr {
-            return Some(operand);
-        }
-        self.unshadowed_builtin_args(node, builtins::NOT.into(), 1)
-            .map(|args| &args[0])
-    }
-
     fn compile_branch(&mut self, node: &Shared<Node>, jump_when: bool) -> CompileResult<Vec<usize>> {
-        if let Some(operand) = self.negated_operand(node) {
+        if let Expr::UnaryOp(ast::UnaryOp::Not, operand) = &node.expr {
             self.begin_node(node);
             return self.compile_branch(operand, !jump_when);
         }
@@ -4698,35 +4642,6 @@ pub(super) fn to_vm_binary_op(op: ast::BinaryOp) -> BinaryOp {
         ast::BinaryOp::Le => BinaryOp::Le,
         ast::BinaryOp::Gt => BinaryOp::Gt,
         ast::BinaryOp::Ge => BinaryOp::Ge,
-    }
-}
-
-fn fast_path_binop(name: &Ident) -> Option<BinaryOp> {
-    let name = *name;
-    if name == builtins::ADD.into() {
-        Some(BinaryOp::Add)
-    } else if name == builtins::SUB.into() {
-        Some(BinaryOp::Sub)
-    } else if name == builtins::MUL.into() {
-        Some(BinaryOp::Mul)
-    } else if name == builtins::DIV.into() {
-        Some(BinaryOp::Div)
-    } else if name == builtins::MOD.into() {
-        Some(BinaryOp::Mod)
-    } else if name == builtins::EQ.into() {
-        Some(BinaryOp::Eq)
-    } else if name == builtins::NE.into() {
-        Some(BinaryOp::Ne)
-    } else if name == builtins::LT.into() {
-        Some(BinaryOp::Lt)
-    } else if name == builtins::LTE.into() {
-        Some(BinaryOp::Le)
-    } else if name == builtins::GT.into() {
-        Some(BinaryOp::Gt)
-    } else if name == builtins::GTE.into() {
-        Some(BinaryOp::Ge)
-    } else {
-        None
     }
 }
 

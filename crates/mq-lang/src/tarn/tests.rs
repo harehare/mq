@@ -401,7 +401,6 @@ fn grouped_conditions_branch_without_materializing_a_value(#[case] code: &str) {
 
 #[rstest]
 #[case::not_operator("let a = true | let b = !a | b")]
-#[case::not_call("let a = true | let b = not(a) | b")]
 #[case::not_in_array("let a = true | [!a, !!a]")]
 #[case::negate_operator("let a = 1 | let b = -a | b")]
 fn prefix_operators_compile_to_opcodes_not_builtin_calls(#[case] code: &str) {
@@ -1546,8 +1545,6 @@ fn captured_locals_skip_in_place_opcodes(#[case] code: &str, #[case] unexpected:
 #[case::add_array("var a = [1] | a += [2]", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::AddAssignLocal(_)))]
 #[case::add_array_used_before_own_binding("var a = [1] | def f(): a | var a = 2 | a; | a += [2]", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::AddAssignLocal(_)))]
 #[case::add_array_captured_by_closure("var a = [1] | def f(): a; | a += [2]", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::AddAssignLocal(_)))]
-#[case::set_assign_dict("var d = {} | d = set(d, \"a\", 1)", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::SetIndexLocal(_)))]
-#[case::set_assign_array("var a = [1] | a = set(a, 0, 2)", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::SetIndexLocal(_)))]
 #[case::index_set_other_function_param("var a = [1] | def f(a): a; | a[0] = 2", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::SetIndexLocal(_)))]
 #[case::add_array_other_function_param("var a = [1] | def f(a): a; | a += [2]", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::AddAssignLocal(_)))]
 #[case::index_set_other_function_local("var a = [1] | def f(): var a = [] | a; | a[0] = 2", |op: &super::bytecode::OpCode| matches!(op, super::bytecode::OpCode::SetIndexLocal(_)))]
@@ -2041,18 +2038,6 @@ fn direct_builtin_calls_with_common_arities_preserve_results(#[case] code: &str,
 #[case("\"1\" < 1", false)]
 fn direct_comparisons_preserve_builtin_semantics(#[case] code: &str, #[case] expected: bool) {
     assert_eq!(run(code), RuntimeValue::Boolean(expected));
-}
-
-#[test]
-fn direct_markdown_comparisons_match_builtin_calls() {
-    assert_eq!(
-        run("to_h(\"a\", 1) == to_h(\"a\", 1)"),
-        run("eq(to_h(\"a\", 1), to_h(\"a\", 1))")
-    );
-    assert_eq!(
-        run("to_h(\"a\", 1) < to_h(\"b\", 1)"),
-        run("lt(to_h(\"a\", 1), to_h(\"b\", 1))")
-    );
 }
 
 #[test]

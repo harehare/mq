@@ -377,6 +377,8 @@ pub(crate) enum OpCode {
     },
     Neg,
     Not,
+    /// Pops a key and a target and pushes `target[key]`.
+    Index,
     ArrayNew,
     /// Creates an empty array with capacity taken from an array-valued local.
     ArrayNewWithCapacityLocal(u16),
@@ -661,6 +663,7 @@ impl OpCode {
             | Self::Ge
             | Self::Neg
             | Self::Not
+            | Self::Index
             | Self::ArrayNew
             | Self::ArrayPush
             | Self::ArraySpread
@@ -768,6 +771,7 @@ impl OpCode {
             Self::JumpIfFalseLocalNumberConst { .. } => "JumpIfFalseLocalNumberConst",
             Self::Neg => "Neg",
             Self::Not => "Not",
+            Self::Index => "Index",
             Self::ArrayNew => "ArrayNew",
             Self::ArrayNewWithCapacityLocal(_) => "ArrayNewWithCapacityLocal",
             Self::ArrayPush => "ArrayPush",
@@ -2037,6 +2041,7 @@ pub(crate) fn stack_effect(op: &OpCode) -> (usize, usize) {
         | OpCode::ArraySpread
         | OpCode::DictSpread
         | OpCode::ArrayGetAt
+        | OpCode::Index
         | OpCode::ArraySliceFrom => (2, 1),
         OpCode::DictInsert => (3, 1),
         OpCode::BinaryLocalLocal { .. } | OpCode::BinaryLocalConst { .. } | OpCode::BinaryLocalNumberConst { .. } => {
