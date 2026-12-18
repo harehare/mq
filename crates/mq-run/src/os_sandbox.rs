@@ -69,6 +69,23 @@ mod unsupported;
 mod tests {
     use super::*;
 
+    /// Marker in the warning for a kernel that enforces only some of the requested Landlock rights.
+    #[cfg(target_os = "linux")]
+    const PARTIAL: &str = "part of the Landlock";
+
+    /// Returns false when the kernel has no Landlock, which is fatal on CI and a skip elsewhere.
+    #[cfg(target_os = "linux")]
+    fn kernel_supported(stdout: &str) -> bool {
+        if stdout.contains("UNSUPPORTED") {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "OS sandbox unsupported on this CI runner: {stdout}"
+            );
+            return false;
+        }
+        true
+    }
+
     #[test]
     fn unrestricted_policy_is_a_noop() {
         let p = Policy {
@@ -92,8 +109,12 @@ mod tests {
                 ..Default::default()
             };
             if let Some(e) = apply(&policy) {
-                println!("UNSUPPORTED {e}");
-                return;
+                if e.contains(PARTIAL) {
+                    println!("PARTIAL");
+                } else {
+                    println!("UNSUPPORTED {e}");
+                    return;
+                }
             }
             let allowed = std::fs::write(dir.join("allowed/ok.txt"), "x").is_ok();
             let denied = std::fs::write(dir.join("denied.txt"), "x").is_err();
@@ -117,16 +138,18 @@ mod tests {
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         let _ = std::fs::remove_dir_all(&dir);
-        if stdout.contains("UNSUPPORTED") {
-            // Skipping locally is fine, but CI must prove the kernel actually enforces.
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "OS sandbox unsupported on this CI runner: {stdout}"
-            );
+        if !kernel_supported(&stdout) {
             return;
         }
+        // An older kernel may lack TCP rules, so the network field is only checked on full support.
+        let result = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("RESULT "))
+            .unwrap_or_default();
+        let f: Vec<&str> = result.split(' ').collect();
+        let net_ok = stdout.contains("PARTIAL") || f.get(2) == Some(&"true");
         assert!(
-            stdout.contains("RESULT true true true true"),
+            f.len() == 4 && f[0] == "true" && f[1] == "true" && f[3] == "true" && net_ok,
             "unexpected child output: {stdout}"
         );
     }
@@ -143,8 +166,12 @@ mod tests {
                 ..Default::default()
             };
             if let Some(e) = apply(&policy) {
-                println!("UNSUPPORTED {e}");
-                return;
+                if e.contains(PARTIAL) {
+                    println!("PARTIAL");
+                } else {
+                    println!("UNSUPPORTED {e}");
+                    return;
+                }
             }
             let mut engine = mq_lang::DefaultEngine::default();
             engine.set_io(mq_syntax::Shared::new(
@@ -175,11 +202,7 @@ mod tests {
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         let _ = std::fs::remove_dir_all(&dir);
-        if stdout.contains("UNSUPPORTED") {
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "OS sandbox unsupported on this CI runner: {stdout}"
-            );
+        if !kernel_supported(&stdout) {
             return;
         }
         assert!(
