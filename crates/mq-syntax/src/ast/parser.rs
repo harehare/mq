@@ -1057,8 +1057,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
         }))
     }
 
-    /// Parses a `...expr` spread element, wrapping it in a `SPREAD` marker call that
-    /// `eval_builtin` expands in place when building the enclosing array/dict.
+    /// Parses a `...expr` spread element of an array or dict literal.
     fn parse_spread_element(&mut self, dots_token: &Token) -> Result<Shared<Node>, SyntaxError> {
         let token_id = self.alloc_token(dots_token);
         let next_token = self
@@ -1069,10 +1068,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
 
         Ok(Shared::new(Node {
             token_id,
-            expr: Expr::Call(
-                IdentWithToken::new_with_token(constants::builtins::SPREAD, Some(self.alloc_ident_token(dots_token))),
-                smallvec![inner],
-            ),
+            expr: Expr::Spread(inner),
         }))
     }
 

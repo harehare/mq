@@ -692,6 +692,7 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         }
         OpCode::Neg => writer.u8(tags::opcode::NEG),
         OpCode::Not => writer.u8(tags::opcode::NOT),
+        OpCode::Index => writer.u8(tags::opcode::INDEX),
         OpCode::ArrayNew => writer.u8(tags::opcode::ARRAY_NEW),
         OpCode::ArrayNewWithCapacityLocal(slot) => {
             writer.u8(tags::opcode::ARRAY_NEW_WITH_CAPACITY_LOCAL);
@@ -1387,6 +1388,7 @@ impl Decoder<'_> {
             },
             tags::opcode::NEG => OpCode::Neg,
             tags::opcode::NOT => OpCode::Not,
+            tags::opcode::INDEX => OpCode::Index,
             tags::opcode::ARRAY_NEW => OpCode::ArrayNew,
             tags::opcode::ARRAY_NEW_WITH_CAPACITY_LOCAL => OpCode::ArrayNewWithCapacityLocal(r.var_u16()?),
             tags::opcode::ARRAY_PUSH => OpCode::ArrayPush,

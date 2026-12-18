@@ -202,7 +202,7 @@ impl Node {
                 start: lhs.range(Shared::clone(&arena)).start,
                 end: rhs.range(Shared::clone(&arena)).end,
             },
-            Expr::UnaryOp(_, operand) => Range {
+            Expr::UnaryOp(_, operand) | Expr::Spread(operand) => Range {
                 start: arena[self.token_id].range.start,
                 end: operand.range(Shared::clone(&arena)).end,
             },
@@ -497,12 +497,13 @@ pub enum Expr {
     /// `!operand` / `-operand`. Never desugared into `Call`, so it compiles to a direct VM
     /// opcode regardless of name resolution/shadowing.
     UnaryOp(UnaryOp, Shared<Node>),
-    /// An `[...]` array literal. Each spread element (`...expr`) remains a nested
-    /// `Call` on `constants::builtins::SPREAD`.
+    /// An `[...]` array literal. Spread elements (`...expr`) are nested `Spread` nodes.
     Array(Args),
     /// A `{...}` dict literal. Each entry is a nested `Array` of `[key, value]`,
-    /// except spread entries (`...expr`), which remain a nested `Call` on `SPREAD`.
+    /// except spread entries (`...expr`), which are nested `Spread` nodes.
     Dict(Args),
+    /// A `...expr` element of an array or dict literal.
+    Spread(Shared<Node>),
     /// A call whose callee is an arbitrary expression.
     CallDynamic(Shared<Node>, Args),
     /// A named function definition.
@@ -606,6 +607,7 @@ impl Display for Expr {
             Expr::Literal(literal) => write!(f, "{}", literal),
             Expr::Ident(ident) => write!(f, "{}", ident),
             Expr::Self_ => write!(f, "self"),
+            Expr::Spread(operand) => write!(f, "...{}", operand.expr),
             Expr::Env(name) => write!(f, "${}", name),
             _ => write!(f, ""),
         }

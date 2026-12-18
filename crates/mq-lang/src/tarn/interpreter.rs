@@ -452,7 +452,9 @@ fn run_impl_capturing_locals_with_env(
     let top_level_chunk = &chunks[0];
     let reusable_locals = !top_level_chunk.captures_local_slots();
     let mut locals = limits.take_locals(top_level_chunk.local_count, top_level_chunk.captured_local_slots());
+
     locals.set(SELF_SLOT, StackValue::Value(input));
+
     if bindings.len() + 1 > locals.len() {
         if reusable_locals {
             limits.recycle_locals(locals);
@@ -463,6 +465,7 @@ fn run_impl_capturing_locals_with_env(
             limits.into_pools(),
         );
     }
+
     for (slot, value) in bindings.iter().cloned().enumerate() {
         locals.set(slot as u16 + 1, StackValue::Value(value));
     }
@@ -490,10 +493,13 @@ fn run_impl_capturing_locals_with_env(
                 .map(|value| (*name, into_runtime_value(value, chunks)))
         })
         .collect();
+
     if reusable_locals {
         execution.limits.recycle_locals(locals);
     }
+
     let result = raw_result.map(|result| into_runtime_value(result, chunks));
+
     (result, captured, limits.into_pools())
 }
 
@@ -510,24 +516,21 @@ fn into_runtime_value(v: StackValue, chunks: &Shared<Vec<Chunk>>) -> RuntimeValu
     }
 }
 
-/// Appends `rhs` to a directly stored string local in place.
 #[inline(always)]
 fn append_to_string_local(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -> bool {
     let Some(RuntimeValue::String(target)) = locals.direct_runtime_value_mut(local) else {
         return false;
     };
+
     match rhs {
         RuntimeValue::String(suffix) => runtime_value::string_mut(target).push_str(suffix),
         RuntimeValue::Number(n) => runtime_value::string_mut(target).push_str(&n.to_string()),
         _ => return false,
     }
+
     true
 }
 
-/// Applies `local + rhs` to a directly stored collection local in place.
-///
-/// Kept out of line and off the numeric update paths, which only reach it after their own fast
-/// paths decline.
 #[inline(never)]
 fn add_to_local_in_place(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -> VmResult<bool> {
     if let Some(cell) = locals.captured_cell(local) {
@@ -536,17 +539,16 @@ fn add_to_local_in_place(locals: &mut Locals, local: u16, rhs: &RuntimeValue) ->
         {
             return Ok(true);
         }
+
         return add_to_cell_in_place(cell, rhs).map_err(VmError::from);
     }
+
     match locals.direct_runtime_value_mut(local) {
         Some(target) if builtin::can_add_in_place(target) => builtin::add_in_place(target, rhs).map_err(VmError::from),
         _ => Ok(false),
     }
 }
 
-/// Runs `SetIndexLocal`: `local[key] = value`, in place when the local is stored directly.
-///
-/// Kept out of line so the dispatch loop does not carry this cold-ish body.
 #[inline(never)]
 fn set_index_local(
     locals: &mut Locals,
@@ -562,6 +564,7 @@ fn set_index_local(
     } else {
         false
     };
+
     if !updated {
         // A captured local, or operands `set` does not accept.
         let mut target = local_runtime_value(locals, slot, chunks)?;
@@ -570,27 +573,29 @@ fn set_index_local(
         }
         locals.set(slot, StackValue::Value(target));
     }
+
     Ok(())
 }
 
-/// Runs `SetIndexUpvalue`: `upvalue[key] = value`, in place when the variable is a dict or array.
 #[inline(never)]
 fn set_index_upvalue(cell: &Cell, stack: &mut Vec<StackValue>, chunks: &Shared<Vec<Chunk>>) -> VmResult<()> {
     let mut value = into_runtime_value(stack.pop().expect("verified bytecode keeps an operand"), chunks);
     let key = into_runtime_value(stack.pop().expect("verified bytecode keeps an operand"), chunks);
+
     if set_index_in_cell(cell, &key, &mut value).map_err(VmError::from)? {
         return Ok(());
     }
-    // The cell may hold a sanitized self-reference form that only `read_cell` upgrades.
+
     let mut target = into_runtime_value(read_cell(cell), chunks);
+
     if !builtin::set_in_place(&mut target, &key, &mut value).map_err(VmError::from)? {
         return Err(builtin::Error::InvalidTypes(builtins::SET.to_string(), vec![target, key, value]).into());
     }
+
     write_cell(cell, StackValue::Value(target));
     Ok(())
 }
 
-/// Pops the operand and the `depth` keys pushed before it.
 fn pop_path_operands(
     stack: &mut Vec<StackValue>,
     depth: u8,
@@ -604,7 +609,6 @@ fn pop_path_operands(
     (operand, keys)
 }
 
-/// Runs `CheckPathLocal`: reads `local[k1]...[kn]` for its error only.
 #[inline(never)]
 fn check_path_local(
     stack: &[StackValue],
@@ -629,13 +633,14 @@ fn check_path_local(
             std::borrow::Cow::Owned(local_runtime_value(locals, slot, chunks)?)
         }
     };
+
     if builtin::path_exists(&target, &keys) {
         return Ok(());
     }
+
     builtin::get_path(&target, &keys).map(drop).map_err(VmError::from)
 }
 
-/// Runs `GetLocalBelow`: pushes the local below the top `below` stack values.
 #[inline(never)]
 fn get_local_below(stack: &mut Vec<StackValue>, locals: &mut Locals, slot: u16, below: u8, take: bool) {
     let value = if take { locals.take(slot) } else { locals.get(slot) };
@@ -643,7 +648,6 @@ fn get_local_below(stack: &mut Vec<StackValue>, locals: &mut Locals, slot: u16, 
     stack.insert(at, value);
 }
 
-/// Runs `SetIndexUpvalue` or `PathUpvalue`, so the dispatch loop carries a single arm for both.
 #[inline(never)]
 fn upvalue_update(
     stack: &mut Vec<StackValue>,
@@ -662,7 +666,6 @@ fn upvalue_update(
     }
 }
 
-/// Runs `PathUpvalue`: a path check, store or add on a variable of an enclosing function.
 #[inline(never)]
 fn path_upvalue(
     stack: &mut Vec<StackValue>,
@@ -684,13 +687,17 @@ fn path_upvalue(
         let target = into_runtime_value(read_cell(cell), chunks);
         return builtin::get_path(&target, &keys).map(drop).map_err(VmError::from);
     }
+
     let (operand, keys) = pop_path_operands(stack, depth, chunks);
+
     if op == PathOp::Set {
         return set_path_cell(cell, &keys, operand, chunks);
     }
+
     if add_path_in_cell(cell, &keys, &operand).map_err(VmError::from)? {
         return Ok(());
     }
+
     let lhs = builtin::get_path(&into_runtime_value(read_cell(cell), chunks), &keys).map_err(VmError::from)?;
     let result = eval_binary_op(
         BinaryOp::Add,
@@ -701,10 +708,10 @@ fn path_upvalue(
         execution.env,
         execution.host_functions,
     )?;
+
     set_path_cell(cell, &keys, result, chunks)
 }
 
-/// `cell[k1]...[kn] = value`, in place when the cell holds a plain value.
 fn set_path_cell(
     cell: &Cell,
     keys: &[RuntimeValue],
@@ -714,7 +721,9 @@ fn set_path_cell(
     if set_path_in_cell(cell, keys, &mut value).map_err(VmError::from)? {
         return Ok(());
     }
+
     let mut target = into_runtime_value(read_cell(cell), chunks);
+
     builtin::set_path_in_place(&mut target, keys, &mut value).map_err(VmError::from)?;
     write_cell(cell, StackValue::Value(target));
     Ok(())
@@ -745,7 +754,6 @@ fn add_assign_path_from_stack(
     add_assign_path_local(locals, slot, &keys, rhs, chunks, execution)
 }
 
-/// Runs `SetPathLocal`: `local[k1]...[kn] = value`, in place when the local is stored directly.
 #[inline(never)]
 fn set_path_local(
     locals: &mut Locals,
@@ -757,19 +765,19 @@ fn set_path_local(
     if let Some(target) = locals.direct_runtime_value_mut(slot) {
         return builtin::set_path_in_place(target, keys, &mut value).map_err(VmError::from);
     }
+
     if let Some(cell) = locals.captured_cell(slot)
         && set_path_in_cell(cell, keys, &mut value).map_err(VmError::from)?
     {
         return Ok(());
     }
+
     let mut target = local_runtime_value(locals, slot, chunks)?;
     builtin::set_path_in_place(&mut target, keys, &mut value).map_err(VmError::from)?;
     locals.set(slot, StackValue::Value(target));
     Ok(())
 }
 
-/// Runs `AddAssignPathLocal`: `local[k1]...[kn] = local[k1]...[kn] + rhs`, appending to the
-/// element in place when it is a string or array reached through existing entries.
 #[inline(never)]
 fn add_assign_path_local(
     locals: &mut Locals,
@@ -788,6 +796,7 @@ fn add_assign_path_local(
                     *number = result;
                     return Ok(());
                 }
+
                 if builtin::add_in_place(element, &rhs).map_err(VmError::from)? {
                     return Ok(());
                 }
@@ -804,6 +813,7 @@ fn add_assign_path_local(
         }
     }
     .map_err(VmError::from)?;
+
     let result = eval_binary_op(
         BinaryOp::Add,
         lhs,
@@ -816,8 +826,6 @@ fn add_assign_path_local(
     set_path_local(locals, slot, keys, result, chunks)
 }
 
-/// Runs `AddAssignLocal` for everything but a number added to a directly stored number:
-/// `local = local + rhs`, in place when the local is a directly stored collection.
 #[inline(never)]
 fn add_assign_local(
     locals: &mut Locals,
@@ -842,8 +850,6 @@ fn add_assign_local(
     Ok(())
 }
 
-/// Runs `AddAssignUpvalue`: `upvalue = upvalue + rhs`, in place when the variable is a string or
-/// array.
 #[inline(never)]
 fn add_assign_upvalue(
     cell: &Cell,
@@ -895,6 +901,7 @@ fn debug_bindings(
     let mut bindings = Vec::with_capacity(chunk.debug_symbols.bindings().len());
     let mut local_slots = Vec::new();
     let mut upvalue_slots = Vec::new();
+
     for (name, slot) in chunk.debug_symbols.bindings() {
         let value = match slot {
             DebugSlot::Local(slot) => locals.get_checked(*slot),
@@ -953,9 +960,11 @@ fn run_chunk(
         #[cfg(feature = "debugger")]
         debug,
     );
+
     if reusable_locals {
         execution.limits.recycle_locals(locals);
     }
+
     result
 }
 
@@ -988,8 +997,6 @@ enum DriveOutcome {
     Failed(VmError, Locals),
 }
 
-/// The trampoline: an explicit `Vec<Frame>` replaces Rust's own call stack, so mq call depth is
-/// decoupled from Rust stack depth. Returns the bottom frame's `Locals` unrecycled.
 fn run_frames(
     initial: Frame,
     root_chunks: &Shared<Vec<Chunk>>,
@@ -1024,10 +1031,6 @@ fn run_frames(
     result
 }
 
-/// Pushes `initial` and drives it to completion. A generator call constructs a
-/// `RuntimeValue::Coroutine` instead of entering the generator's frame, so top-level evaluation
-/// never observes `DriveOutcome::Suspended`; only `OpCode::Resume`'s direct `drive_frames` call
-/// does.
 fn drive_initial_frame<const CHECK_TIMEOUT: bool>(
     initial: Frame,
     root_chunks: &Shared<Vec<Chunk>>,
@@ -1056,7 +1059,6 @@ fn drive_initial_frame<const CHECK_TIMEOUT: bool>(
     }
 }
 
-/// Only a corrupted `.mqc` file yields at the top level.
 #[cold]
 #[inline(never)]
 fn yield_outside_generator(
@@ -1075,8 +1077,6 @@ fn yield_outside_generator(
     (Err(VmError::Corrupt("yield outside a generator")), locals)
 }
 
-/// Shared by `drive_initial_frame` (seeds a single fresh frame) and `OpCode::Resume` (restores a
-/// coroutine's saved, possibly multi-frame, stack).
 fn drive_frames<const CHECK_TIMEOUT: bool>(
     root_chunks: &Shared<Vec<Chunk>>,
     frames: &mut Vec<Frame>,
@@ -1311,7 +1311,6 @@ fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<O
     Ok(Some(true))
 }
 
-/// Pops frames until a `try` body catches `e` (`Ok(())`) or the stack empties (`Err`).
 #[cold]
 #[allow(
     clippy::ptr_arg,
@@ -1327,6 +1326,7 @@ fn unwind_frames(
 ) -> Result<(), (VmError, Locals)> {
     let capture_trace = execution.capture_stack_trace && !frames.iter().any(|frame| frame.on_complete.is_try_body());
     let mut stack_trace = capture_trace.then(|| capture_stack_trace(frames, root_chunks));
+
     loop {
         if frames.len() == 1 {
             if let Some(stack_trace) = stack_trace.take() {
@@ -1350,13 +1350,13 @@ fn unwind_frames(
         ) else {
             return Err(empty_frame_stack_error());
         };
-        // Discard partial operands the failed frame left above its own stack_base (e.g. an
-        // in-progress array/dict literal), matching the truncation `run_frame_slice` does
-        // on success so a catch frame, or the next frame up the chain, starts clean.
+
         operand_stack.truncate(failed_stack_base);
+
         let Continuation::Deferred(deferred) = continuation else {
             continue;
         };
+
         match *deferred {
             DeferredContinuation::ResumeBindParams(pending) => {
                 execution.limits.recycle_pending_locals(pending);
@@ -1420,7 +1420,6 @@ fn unwind_frames(
     }
 }
 
-/// Captures active frames for an uncaught-error trace.
 #[cold]
 fn capture_stack_trace(frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>) -> Box<[StackTraceFrame]> {
     frames
@@ -1437,8 +1436,6 @@ fn capture_stack_trace(frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>) -> Bo
         .collect()
 }
 
-// Keep the opcode loop separate from the trampoline's continuation and unwinding paths.
-// Inlining it into `drive_frames` also merges their native stack frames and code footprint.
 #[inline(never)]
 fn run_frame_slice<const CHECK_TIMEOUT: bool>(
     frames: &mut Vec<Frame>,
@@ -1464,12 +1461,11 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 stack.pop().expect("verified bytecode keeps an operand")
             }};
         }
+
         macro_rules! pop_value {
             () => {{ into_runtime_value(pop!(), chunks) }};
         }
-        // Most direct builtin calls have at most two arguments, which fit in `Args`' inline
-        // storage. Construct those in evaluation order directly; larger calls retain the compact
-        // generic pop-and-reverse path.
+
         macro_rules! pop_call_args {
             ($argc:expr) => {{
                 match $argc {
@@ -1498,11 +1494,13 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 }
             }};
         }
+
         macro_rules! bail {
             ($e:expr) => {
                 return Err(locate(chunk, ip, $e))
             };
         }
+
         macro_rules! call_upvalue {
         ($label:lifetime, $index:expr, $argc:expr) => {{
             let callee = read_cell(&upvalues[$index as usize]);
@@ -1561,6 +1559,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
             if let Some((pc, before)) = effect_probe.take() {
                 check_stack_effect(&chunk.code[pc], before, stack.len());
             }
+
             if ip >= chunk.code.len() {
                 let value = if stack.len() > frame.stack_base as usize {
                     stack.pop().expect("verified bytecode keeps an operand")
@@ -1569,9 +1568,11 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 };
                 break 'dispatch FrameOutcome::Complete(value);
             }
+
             if CHECK_TIMEOUT {
                 execution.limits.check().map_err(|e| locate(chunk, ip, e))?;
             }
+
             let op = &chunk.code[ip];
             #[cfg(debug_assertions)]
             {
@@ -2116,17 +2117,20 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     stack.push(StackValue::Value(value));
                 }
                 OpCode::CallNative { func, ident, argc } => {
-                    if *argc == 2
-                        && *ident == *GET_IDENT
-                        && get_on_stack(stack).map_err(|e| locate(chunk, ip, VmError::from(e)))?
-                    {
-                        continue 'dispatch;
-                    }
                     let args = pop_call_args!(*argc);
                     let result =
                         builtin::eval_resolved_builtin(func, &borrow_self(locals, chunks), ident, args, execution.env)
                             .map_err(|e| locate(chunk, ip, VmError::from(e)))?;
                     stack.push(StackValue::Value(result));
+                }
+                OpCode::Index => {
+                    if !get_on_stack(stack).map_err(|e| locate(chunk, ip, VmError::from(e)))? {
+                        let key = pop_value!();
+                        let target = pop_value!();
+                        let result = index_slow(target, key, &borrow_self(locals, chunks), execution)
+                            .map_err(|e| locate(chunk, ip, e))?;
+                        stack.push(StackValue::Value(result));
+                    }
                 }
                 OpCode::CallBuiltin(ident, argc) => {
                     let args = pop_call_args!(*argc);
@@ -2459,9 +2463,6 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                             .is_some()
                         && !chunks[closure.chunk_index as usize].is_generator
                     {
-                        // Keep the callee below its arguments until the fixed-call binder has
-                        // popped them. This avoids `Vec::remove(callee_index)`, which shifts
-                        // every argument and is especially costly for large calls.
                         let closure = Shared::clone(closure);
                         let new_frame = call_fixed_closure_from_stack(
                             FixedClosureCall {
@@ -2669,8 +2670,6 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
     }
 }
 
-/// Makes a bare closure returned by the top frame self-contained when the caller uses another
-/// chunk pool, since the caller would index it against its own pool.
 fn rebase_returned_closure(value: StackValue, frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>) -> StackValue {
     let StackValue::Closure(_) = value else {
         return value;
@@ -2706,11 +2705,6 @@ fn enter_frame(
         .map_err(|e| locate_at_top(frames, root_chunks, e))
 }
 
-/// Marks a self call immediately followed by `Return` as a tail call.
-///
-/// Only self calls use the frame-replacement path: other calls can require parameter binding
-/// or preserve observable call-depth behavior. Keeping this check at self-call dispatch avoids
-/// reclassifying every ordinary VM instruction in the hot loop.
 #[inline(always)]
 fn tail_call_outcome(chunk: &Chunk, next_ip: usize, frame: Frame) -> FrameOutcome {
     if matches!(chunk.code.get(next_ip), Some(OpCode::Return)) {
@@ -2720,7 +2714,6 @@ fn tail_call_outcome(chunk: &Chunk, next_ip: usize, frame: Frame) -> FrameOutcom
     }
 }
 
-/// Builds a `try` body's frame from its closures on the operand stack.
 #[inline(never)]
 fn try_catch_from_stack(
     info: &TryCatchInfo,
@@ -2756,6 +2749,7 @@ fn try_catch_from_stack(
             VmError::Corrupt("TryCatch try operand is not a closure"),
         ));
     };
+
     // A corrupted `.mqc` file can pass a catch closure without the error slot.
     if info.has_binder && chunks[catch_closure.chunk_index as usize].local_count <= SELF_SLOT + 1 {
         return Err(locate(
@@ -2764,6 +2758,7 @@ fn try_catch_from_stack(
             VmError::Corrupt("TryCatch catch closure has no slot for its error"),
         ));
     }
+
     let try_chunk = &chunks[try_closure.chunk_index as usize];
     let mut try_locals = execution
         .limits
@@ -3303,7 +3298,6 @@ fn eval_local_number_const_binary_op(
     )
 }
 
-/// `left op right` for an arithmetic `op`, or `None` when it fails or is not arithmetic.
 #[inline(always)]
 pub(super) fn number_arithmetic(op: BinaryOp, left: Number, right: Number) -> Option<Number> {
     match op {
@@ -3316,8 +3310,6 @@ pub(super) fn number_arithmetic(op: BinaryOp, left: Number, right: Number) -> Op
     }
 }
 
-/// Replaces a target and key on top of the stack with `get(target, key)`, skipping the builtin
-/// call's argument packing. Returns `false`, leaving the stack alone, when either is not a plain value.
 #[inline(never)]
 fn get_on_stack(stack: &mut Vec<StackValue>) -> Result<bool, builtin::Error> {
     let [.., StackValue::Value(_), StackValue::Value(_)] = stack.as_slice() else {
@@ -3332,8 +3324,21 @@ fn get_on_stack(stack: &mut Vec<StackValue>) -> Result<bool, builtin::Error> {
     Ok(true)
 }
 
-/// Runs `local op= value` in place when both locals directly hold numbers. Returns `false`, leaving
-/// the locals alone, for every other operand shape and for a division by zero.
+#[cold]
+#[inline(never)]
+fn index_slow(
+    target: RuntimeValue,
+    key: RuntimeValue,
+    self_value: &RuntimeValue,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
+    let mut args = Args::new();
+    args.push(target);
+    args.push(key);
+
+    call_builtin_args(&GET_IDENT, args, self_value, execution.env, execution.host_functions)
+}
+
 #[inline(always)]
 fn update_number_local(locals: &mut Locals, op: BinaryOp, local: u16, value: u16) -> bool {
     let Some(&RuntimeValue::Number(rhs)) = locals.direct_runtime_value(value) else {
@@ -3349,7 +3354,6 @@ fn update_number_local(locals: &mut Locals, op: BinaryOp, local: u16, value: u16
     true
 }
 
-/// General route of `UpdateLocalLocal`: string and array appends, captured locals, errors.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn update_local_local(
@@ -3376,7 +3380,6 @@ fn update_local_local(
     Ok(())
 }
 
-/// `len` of a local, reading a directly stored array without cloning it.
 #[inline(never)]
 fn array_len_local(
     slot: u16,
@@ -3397,7 +3400,6 @@ fn array_len_local(
     )
 }
 
-/// `get(array, index)` of two locals, reading directly stored operands without cloning them.
 #[inline(never)]
 fn array_get_local_at(
     array_slot: u16,
@@ -3426,11 +3428,6 @@ fn array_get_local_at(
     )
 }
 
-/// Replaces the two numbers on top of the stack with the result of `op`, returning `false` and
-/// leaving the stack alone when they are not both numbers or the operation needs the general route
-/// (a division by zero reports its error there).
-///
-/// Numbers own no heap data, so the consumed slots are overwritten without running drop glue.
 #[inline(always)]
 fn number_binop_on_stack(stack: &mut Vec<StackValue>, op: BinaryOp) -> bool {
     let [
@@ -3455,7 +3452,6 @@ fn number_binop_on_stack(stack: &mut Vec<StackValue>, op: BinaryOp) -> bool {
     true
 }
 
-/// `left op right` for a comparison `op`, or `None` for any other `op`.
 #[inline(always)]
 pub(super) fn compare_numbers(op: BinaryOp, left: Number, right: Number) -> Option<bool> {
     match op {
@@ -3516,6 +3512,7 @@ fn binop(
     {
         return Ok(a);
     }
+
     let ident = match op {
         BinaryOp::Add => &ADD_IDENT,
         BinaryOp::Sub => &SUB_IDENT,

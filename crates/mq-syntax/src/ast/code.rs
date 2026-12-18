@@ -81,6 +81,10 @@ impl Node {
                 format_args(args, buf, indent);
                 buf.push(')');
             }
+            Expr::Spread(operand) => {
+                buf.push_str("...");
+                operand.format_to_code(buf, indent);
+            }
             Expr::BinaryOp(op, lhs, rhs) => {
                 format_binary_operand(lhs, *op, buf, indent, false);
                 write!(buf, " {} ", op.as_str()).unwrap();
