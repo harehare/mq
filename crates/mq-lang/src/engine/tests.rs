@@ -1515,6 +1515,94 @@ fn test_eval_debug_expression_vm_paused_frame_binding_shadows_soft_builtin() {
     );
 }
 
+// A paused binding must win over a prelude dependency of an imported helper (`arrays` needs `select`).
+#[cfg(feature = "debugger")]
+#[test]
+fn test_eval_debug_expression_vm_paused_binding_wins_over_prelude_dependency() {
+    use crate::RuntimeValue;
+
+    let temp_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        temp_dir.path().join("checks.mq"),
+        "def keep(x): if (is_array(x)): arrays(x) else: x;",
+    )
+    .unwrap();
+
+    let mut engine = DefaultEngine::default();
+    engine.set_search_paths(vec![temp_dir.path().to_path_buf()]);
+    let bindings = [(crate::Ident::new("select"), RuntimeValue::Number(42.into()))];
+
+    assert_eq!(
+        engine
+            .eval_debug_expression(
+                "import \"checks\" | checks::keep(1) | select",
+                RuntimeValue::NONE,
+                &bindings
+            )
+            .unwrap()[0],
+        RuntimeValue::Number(42.into())
+    );
+}
+
+// Paused bindings that collide with prelude names must win in the expression, for several shapes.
+#[cfg(feature = "debugger")]
+#[rstest]
+#[case::bare_name("select", "select", 42)]
+#[case::inside_def("def f(): select; | f()", "select", 42)]
+#[case::inside_closure("let g = fn(): select; | g()", "select", 42)]
+#[case::dependency_of_used_builtin("arrays([1, \"a\"]) | select", "select", 42)]
+#[case::dependency_in_arithmetic("select + 1", "select", 42)]
+fn test_eval_debug_expression_vm_paused_binding_precedence(
+    #[case] query: &str,
+    #[case] name: &str,
+    #[case] value: i64,
+) {
+    use crate::RuntimeValue;
+
+    let mut engine = DefaultEngine::default();
+    let bindings = [(crate::Ident::new(name), RuntimeValue::Number(value.into()))];
+    let result = engine
+        .eval_debug_expression(query, RuntimeValue::NONE, &bindings)
+        .unwrap()[0]
+        .clone();
+    let expected = if query.ends_with("+ 1") { value + 1 } else { value };
+    assert_eq!(result, RuntimeValue::Number(expected.into()));
+}
+
+// An explicit declaration in the expression still shadows the paused binding.
+#[cfg(feature = "debugger")]
+#[test]
+fn test_eval_debug_expression_vm_explicit_declaration_shadows_paused_binding() {
+    use crate::RuntimeValue;
+
+    let mut engine = DefaultEngine::default();
+    let bindings = [(crate::Ident::new("select"), RuntimeValue::Number(42.into()))];
+
+    assert_eq!(
+        engine
+            .eval_debug_expression("let select = 1 | select", RuntimeValue::NONE, &bindings)
+            .unwrap()[0],
+        RuntimeValue::Number(1.into())
+    );
+}
+
+// Builtins keep using their own prelude dependencies when a paused binding shares the name.
+#[cfg(feature = "debugger")]
+#[test]
+fn test_eval_debug_expression_vm_builtin_still_uses_prelude_dependency() {
+    use crate::RuntimeValue;
+
+    let mut engine = DefaultEngine::default();
+    let bindings = [(crate::Ident::new("select"), RuntimeValue::Number(42.into()))];
+
+    assert_eq!(
+        engine
+            .eval_debug_expression("arrays([1, \"a\", 2]) | len()", RuntimeValue::NONE, &bindings)
+            .unwrap()[0],
+        RuntimeValue::Number(3.into())
+    );
+}
+
 #[test]
 fn test_eval_compiled_vm_error_is_a_real_miette_diagnostic() {
     use crate::RuntimeValue;

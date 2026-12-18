@@ -2124,6 +2124,94 @@ fn local_array_accesses_use_compact_bytecode() {
     );
 }
 
+#[cfg(feature = "debugger")]
+fn instrumented_ops(code: &str) -> Vec<super::bytecode::OpCode> {
+    let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
+    let program = crate::parse(code, Shared::clone(&token_arena)).unwrap();
+    let compiled = compiler::compile_program_for_engine_with_bindings(
+        &program,
+        token_arena,
+        ModuleLoader::new(StdModuleResolver),
+        &[],
+        &[],
+        &[],
+        &compiler::ResolvedModuleVars::default(),
+    )
+    .unwrap();
+    compiled.chunks[0].code.to_vec()
+}
+
+#[cfg(feature = "debugger")]
+fn boundary_count(ops: &[super::bytecode::OpCode]) -> usize {
+    ops.iter()
+        .filter(|op| matches!(op, super::bytecode::OpCode::StmtBoundary(_)))
+        .count()
+}
+
+// Instrumented `get(a, b)` compiles both arguments so each gets a debugger boundary.
+#[cfg(feature = "debugger")]
+#[rstest]
+#[case::named_get_locals("let items = [1, 2] | let i = 0 | get(items, i)")]
+#[case::named_get_local_and_literal("let items = [1, 2] | get(items, 0)")]
+fn instrumented_get_keeps_argument_boundaries(#[case] code: &str) {
+    use super::bytecode::OpCode;
+
+    let get_ops = instrumented_ops(code);
+    assert!(!get_ops.iter().any(|op| matches!(op, OpCode::ArrayGetLocalAt { .. })));
+    assert!(get_ops.iter().any(|op| matches!(op, OpCode::Index)));
+
+    // The argument identifiers add boundaries over the shortcut-based `items[i]` form.
+    let index_ops = instrumented_ops("let items = [1, 2] | let i = 0 | items[i]");
+    assert!(index_ops.iter().any(|op| matches!(op, OpCode::ArrayGetLocalAt { .. })));
+    if code.contains("get(items, i)") {
+        assert!(boundary_count(&get_ops) > boundary_count(&index_ops));
+    }
+}
+
+#[cfg(feature = "debugger")]
+#[rstest]
+#[case::get_locals("let items = [10, 20] | let i = 1 | get(items, i)", 20)]
+#[case::get_literal("let items = [10, 20] | get(items, 0)", 10)]
+#[case::get_shadowed("def get(a, b): 7; | let items = [10, 20] | let i = 1 | get(items, i)", 7)]
+fn instrumented_get_results_match(#[case] code: &str, #[case] expected: i64) {
+    assert_eq!(run(code), RuntimeValue::Number(expected.into()));
+}
+
+// Without instrumentation the two-local `get` still uses the compact opcode.
+#[cfg(not(feature = "debugger"))]
+#[test]
+fn uninstrumented_get_of_two_locals_uses_compact_bytecode() {
+    use super::bytecode::OpCode;
+
+    let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
+    let program = crate::parse(
+        "let items = [1, 2] | let i = 0 | get(items, i)",
+        Shared::clone(&token_arena),
+    )
+    .unwrap();
+    let compiled = compiler::compile_program(&program, token_arena, ModuleLoader::new(StdModuleResolver)).unwrap();
+
+    assert!(
+        compiled.chunks[0]
+            .code
+            .iter()
+            .any(|op| matches!(op, OpCode::ArrayGetLocalAt { .. })),
+        "{:?}",
+        compiled.chunks[0].code
+    );
+}
+
+// A loop whose replacement value reads the target must update in place, not copy per iteration.
+#[rstest]
+#[case::reads_same_index(
+    "var a = [1, 2, 3] | var i = 0 | while (i < 3): a = set(a, i, a[i] + 1) | i += 1; | a == [2, 3, 4]"
+)]
+#[case::reads_other_index("var a = [1, 2, 3] | a = set(a, 0, a[2] + a[1]) | a == [5, 2, 3]")]
+#[case::dict_reads_target("var d = {\"a\": 1} | d = set(d, \"a\", d[\"a\"] + 1) | d == {\"a\": 2}")]
+fn set_assign_with_self_reading_value_keeps_semantics(#[case] code: &str) {
+    assert_eq!(run(code), RuntimeValue::TRUE);
+}
+
 #[test]
 fn foreach_uses_the_specialized_iteration_opcode() {
     use super::bytecode::OpCode;

@@ -3105,6 +3105,12 @@ impl<R: ModuleResolver> Compiler<R> {
     fn visible_local(&self, depth: usize, name: Ident) -> Option<u16> {
         let scope = &self.scopes[depth];
         let Some(barrier) = self.module_barriers.last().filter(|barrier| depth <= barrier.depth) else {
+            // Once the prelude is built, a seeded or user binding wins over a same-named prelude slot.
+            if depth == 0 && self.prelude_slots.end != u16::MAX {
+                return scope
+                    .resolve_local_where(name, |slot| !self.prelude_slots.contains(&slot))
+                    .or_else(|| scope.resolve_local(name));
+            }
             return scope.resolve_local(name);
         };
         if depth == barrier.depth {
@@ -3579,6 +3585,15 @@ impl<R: ModuleResolver> Compiler<R> {
             }
 
             if ident == builtins::GET.into() {
+                #[cfg(feature = "debugger")]
+                if self.instrument {
+                    // The local-index shortcut would skip the argument boundaries.
+                    self.compile_expr(&args[0])?;
+                    self.compile_expr(&args[1])?;
+                    self.set_call_token_id(call_token_id);
+                    self.emit(OpCode::Index);
+                    return Ok(());
+                }
                 return self.compile_index(&args[0], &args[1]);
             }
         }
