@@ -3564,6 +3564,25 @@ impl<R: ModuleResolver> Compiler<R> {
             return Ok(());
         }
 
+        if args.len() == 2 && !shadowed {
+            if let Some(op) = named_binary_op(&ident) {
+                if self.compile_local_binary(op, &args[0], &args[1]) {
+                    return Ok(());
+                }
+
+                self.compile_expr(&args[0])?;
+                self.compile_expr(&args[1])?;
+                self.set_call_token_id(call_token_id);
+                self.emit(binary_op_opcode(op));
+
+                return Ok(());
+            }
+
+            if ident == builtins::GET.into() {
+                return self.compile_index(&args[0], &args[1]);
+            }
+        }
+
         if ident == builtins::LEN.into()
             && args.len() == 1
             && let Some(slot) = self.current_local_slot(&args[0])
@@ -4675,6 +4694,26 @@ pub(super) fn to_vm_binary_op(op: ast::BinaryOp) -> BinaryOp {
         ast::BinaryOp::Gt => BinaryOp::Gt,
         ast::BinaryOp::Ge => BinaryOp::Ge,
     }
+}
+
+/// The operator a builtin of the same name as `name` computes, so `add(a, b)` compiles like `a + b`.
+fn named_binary_op(name: &Ident) -> Option<BinaryOp> {
+    let name = *name;
+    [
+        (builtins::ADD, BinaryOp::Add),
+        (builtins::SUB, BinaryOp::Sub),
+        (builtins::MUL, BinaryOp::Mul),
+        (builtins::DIV, BinaryOp::Div),
+        (builtins::MOD, BinaryOp::Mod),
+        (builtins::EQ, BinaryOp::Eq),
+        (builtins::NE, BinaryOp::Ne),
+        (builtins::LT, BinaryOp::Lt),
+        (builtins::LTE, BinaryOp::Le),
+        (builtins::GT, BinaryOp::Gt),
+        (builtins::GTE, BinaryOp::Ge),
+    ]
+    .into_iter()
+    .find_map(|(builtin, op)| (name == builtin.into()).then_some(op))
 }
 
 fn binary_op_opcode(op: BinaryOp) -> OpCode {
