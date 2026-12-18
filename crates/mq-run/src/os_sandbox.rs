@@ -31,7 +31,9 @@ fn resolve(path: &Path) -> PathBuf {
     if let Ok(real) = path.canonicalize() {
         return real;
     }
+
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+
     match (abs.parent().and_then(|p| p.canonicalize().ok()), abs.file_name()) {
         (Some(parent), Some(name)) => parent.join(name),
         _ => abs,
@@ -44,13 +46,19 @@ pub(crate) fn apply(policy: &Policy) -> Option<String> {
     if policy.is_unrestricted() {
         return None;
     }
+
     let mut policy = policy.clone();
+
     policy.write_paths = policy.write_paths.iter().map(|p| resolve(p)).collect();
-    imp::apply(&policy).err()
+    #[cfg(target_os = "linux")]
+    let result = linux::apply(&policy);
+    #[cfg(not(target_os = "linux"))]
+    let result = unsupported::apply(&policy);
+    result.err()
 }
 
 #[cfg(target_os = "linux")]
-mod imp {
+mod linux {
     use super::Policy;
     use landlock::{
         ABI, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, RestrictionStatus, Ruleset,
@@ -60,23 +68,26 @@ mod imp {
     pub(super) fn apply(policy: &Policy) -> Result<(), String> {
         let err = |e: &dyn std::fmt::Display| e.to_string();
         let write = AccessFs::from_write(ABI::V3);
-
         let mut handled = AccessFs::from_write(ABI::V3);
+
         if !policy.run {
             handled |= AccessFs::Execute;
         }
+
         let mut ruleset = Ruleset::default()
             .set_compatibility(CompatLevel::BestEffort)
             .handle_access(handled)
             .map_err(|e| err(&e))?;
+
         if !policy.net {
             ruleset = ruleset
                 .handle_access(AccessNet::BindTcp | AccessNet::ConnectTcp)
                 .map_err(|e| err(&e))?;
         }
-        let mut created = ruleset.create().map_err(|e| err(&e))?;
 
+        let mut created = ruleset.create().map_err(|e| err(&e))?;
         let mut grant: Vec<&std::path::Path> = vec![];
+
         if policy.write_all {
             grant.push(std::path::Path::new("/"));
         } else {
@@ -84,6 +95,7 @@ mod imp {
             grant.push(std::path::Path::new("/dev/tty"));
             grant.extend(policy.write_paths.iter().map(|p| p.as_path()));
         }
+
         for path in grant {
             // A target that does not exist yet (such as a new output file) is covered through its directory.
             let target = if path.exists() { Some(path) } else { path.parent() };
@@ -95,7 +107,9 @@ mod imp {
                 .add_rule(PathBeneath::new(fd, write))
                 .map_err(|e| err(&e))?;
         }
+
         let status: RestrictionStatus = created.restrict_self().map_err(|e| err(&e))?;
+
         match status.ruleset {
             RulesetStatus::NotEnforced => Err("this kernel does not support Landlock".to_string()),
             RulesetStatus::PartiallyEnforced => {
@@ -107,7 +121,7 @@ mod imp {
 }
 
 #[cfg(not(target_os = "linux"))]
-mod imp {
+mod unsupported {
     use super::Policy;
 
     pub(super) fn apply(_: &Policy) -> Result<(), String> {
