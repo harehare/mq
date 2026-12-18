@@ -155,7 +155,7 @@ impl<'a> LeafState<'a> {
             }
         }
         // A paragraph that this line is in the container of, which markers have to interrupt.
-        let in_paragraph = self.paragraph && !line.lazy;
+        let mut in_paragraph = self.paragraph && !line.lazy;
 
         loop {
             let line_indent = line.indent();
@@ -269,12 +269,14 @@ impl<'a> LeafState<'a> {
                     line = after_blockquote_marker(line, line_indent);
                     self.open.push(Open::Quote);
                     self.paragraph = false;
+                    in_paragraph = false;
                     continue;
                 }
                 Some(LineStart::Footnote(marker)) if can_open => {
                     line = line.skip(marker.content);
                     self.open.push(Open::Footnote);
                     self.paragraph = false;
+                    in_paragraph = false;
                     continue;
                 }
                 // A marker in the container of the open paragraph has to be able to interrupt it.
@@ -285,6 +287,7 @@ impl<'a> LeafState<'a> {
                     line = marker.content(line);
                     // The rest of the line starts a new item.
                     self.paragraph = false;
+                    in_paragraph = false;
                     continue;
                 }
                 _ => {}

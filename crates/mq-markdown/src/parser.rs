@@ -20,6 +20,8 @@ mod mdx;
 mod mdx_flow;
 mod render_html;
 mod resolve;
+#[cfg(feature = "mdast")]
+mod resolve_mdast;
 mod scan;
 mod split;
 mod table;
@@ -45,6 +47,16 @@ pub(crate) fn parse_with(content: &str, frontmatter: bool) -> miette::Result<Vec
     let content = content.as_ref();
     let blocks = block::parse(content, Flavor::Markdown, frontmatter, 1);
     resolve::resolve(blocks, Flavor::Markdown, None)
+        .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
+}
+
+/// Parses `content` into an mdast tree.
+#[cfg(feature = "mdast")]
+pub(crate) fn parse_mdast(content: &str, frontmatter: bool, mdx: bool) -> miette::Result<crate::mdast::Node> {
+    let content = replace_nul(content);
+    let content = content.as_ref();
+    let flavor = if mdx { Flavor::Mdx } else { Flavor::Markdown };
+    resolve_mdast::resolve(content, block::parse(content, flavor, frontmatter, 1), flavor)
         .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 
@@ -644,11 +656,12 @@ mod tests {
     ///   elements where 0.29 merged them (388, 416, 424, 425, 426, 463, 464, 465, 467)
     /// - links with a protocol other than http, https, irc, ircs, mailto and xmpp have no `href`, as
     ///   as mdast to HTML does by default (594, 595, 597)
-    /// - GFM autolink literals, which the spec does not have (598, 604, 607, 608)
+    /// - GFM autolink literals, which the spec does not have (598, 602, 604, 607, 608)
     /// - the GFM tag filter, which writes the tags `script`, `style` and `textarea` as text (140, 141,
     ///   142, 145, 147)
     const KNOWN_DIFFERENCES: &[usize] = &[
-        66, 68, 140, 141, 142, 145, 147, 388, 416, 424, 425, 426, 463, 464, 465, 467, 594, 595, 597, 598, 604, 607, 608,
+        66, 68, 140, 141, 142, 145, 147, 388, 416, 424, 425, 426, 463, 464, 465, 467, 594, 595, 597, 598, 602, 604,
+        607, 608,
     ];
 
     /// Examples of the GFM spec with `[[...]]` in them that the `wikilink` feature reads as a wikilink
@@ -679,11 +692,12 @@ mod tests {
     /// - a document that starts with `---` has frontmatter (96, 98)
     /// - links with a protocol other than http, https, irc, ircs, mailto and xmpp have no `href` (598,
     ///   599, 601)
-    /// - GFM autolink literals (602, 608, 611, 612)
+    /// - GFM autolink literals (602, 606, 608, 611, 612)
     /// - the GFM tag filter, which writes the tags `script`, `style` and `textarea` as text (170, 171, 172,
     ///   173, 176, 178)
-    const COMMONMARK_KNOWN_DIFFERENCES: &[usize] =
-        &[96, 98, 170, 171, 172, 173, 176, 178, 598, 599, 601, 602, 608, 611, 612];
+    const COMMONMARK_KNOWN_DIFFERENCES: &[usize] = &[
+        96, 98, 170, 171, 172, 173, 176, 178, 598, 599, 601, 602, 606, 608, 611, 612,
+    ];
 
     /// Examples of the GFM extensions spec that are not rendered as in the spec, by number:
     ///

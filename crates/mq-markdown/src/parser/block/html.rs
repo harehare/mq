@@ -1,5 +1,7 @@
 //! HTML blocks.
 
+use std::borrow::Cow;
+
 use super::{Block, Html, HtmlKind, Line, Node, Point, Position, html_flow, join_lines};
 
 /// Collects an HTML block of `kind` starting at `lines[start]`, which is indented less than four columns.
@@ -39,9 +41,18 @@ pub(super) fn html_block(lines: &[Line<'_>], start: usize, kind: HtmlKind, block
         }
     }
 
-    let parts = lines[start..=last]
+    // What is left of a tab that a container consumed in part is content, as spaces.
+    let padded = lines[start..=last]
         .iter()
-        .map(|line| (line.text, line.eol()))
+        .map(|line| match line.pad() {
+            0 => Cow::Borrowed(line.text),
+            pad => Cow::Owned(format!("{:pad$}{}", "", line.text)),
+        })
+        .collect::<Vec<_>>();
+    let parts = padded
+        .iter()
+        .zip(&lines[start..=last])
+        .map(|(text, line)| (text.as_ref(), line.eol()))
         .collect::<Vec<_>>();
     let mut value = join_lines(&parts);
     let end = if unterminated {

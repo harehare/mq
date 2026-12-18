@@ -2811,6 +2811,11 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
     r#""<p>Hello world</p>" | from_html() | first() | to_text()"#,
     vec![RuntimeValue::None],
     Ok(vec![RuntimeValue::String(Shared::new("Hello world".to_string()))].into()))]
+#[cfg_attr(feature = "mdast", case::to_mdast_types(
+    r##"let root = to_mdast("# a") | [root["type"], root["children"][0]["type"], root["children"][0]["depth"]]"##,
+    vec![RuntimeValue::NONE],
+    Ok(vec![RuntimeValue::Array(Shared::new(vec!["root".into(), "heading".into(), RuntimeValue::Number(1.into())]))].into()),
+))]
 #[case::from_html_empty(
     r#""" | from_html()"#,
     vec![RuntimeValue::None],

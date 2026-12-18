@@ -177,14 +177,14 @@ fn email_domain(bytes: &[u8], start: usize, xmpp: bool) -> Option<usize> {
     (index > start && dot && matches!(bytes[index - 1], b'.' | b'A'..=b'Z' | b'a'..=b'z')).then_some(index)
 }
 
-/// Appends the plain text `start..end` to `out`, turning email addresses in it into links.
-fn split_emails(src: &str, start: usize, end: usize, out: &mut Vec<Item>) {
-    let bytes = src.as_bytes();
-    let mut emitted = start;
-    let mut min = start;
-    let mut index = start;
+/// The email addresses in `text`: where each starts and ends, and whether `mailto:` is to be added.
+fn find_emails(text: &str) -> Vec<(usize, usize, bool)> {
+    let bytes = text.as_bytes();
+    let mut emails = Vec::new();
+    let mut min = 0;
+    let mut index = 0;
 
-    while index < end {
+    while index < bytes.len() {
         if bytes[index] == b'@'
             && let Some(mut from) = local_start(bytes, min, index)
         {
@@ -195,25 +195,13 @@ fn split_emails(src: &str, start: usize, end: usize, out: &mut Vec<Item>) {
                 while word > min && bytes[word - 1].is_ascii_alphanumeric() {
                     word -= 1;
                 }
-                let name = src[word..from - 1].to_ascii_lowercase();
+                let name = text[word..from - 1].to_ascii_lowercase();
                 if name == "xmpp" || name == "mailto" {
                     (from, prefixed, xmpp) = (word, false, name == "xmpp");
                 }
             }
-            if let Some(to) = email_domain(&bytes[..end], index + 1, xmpp).filter(|&to| bytes.get(to) != Some(&b'@')) {
-                if emitted < from {
-                    out.push(Item::Text {
-                        start: emitted,
-                        end: from,
-                        value: Value::Slice(Span::new(emitted, from)),
-                    });
-                }
-                out.push(Item::Email {
-                    start: from,
-                    end: to,
-                    prefixed,
-                });
-                emitted = to;
+            if let Some(to) = email_domain(bytes, index + 1, xmpp).filter(|&to| bytes.get(to) != Some(&b'@')) {
+                emails.push((from, to, prefixed));
                 min = to;
                 index = to;
                 continue;
@@ -221,28 +209,102 @@ fn split_emails(src: &str, start: usize, end: usize, out: &mut Vec<Item>) {
         }
         index += 1;
     }
-
-    if emitted < end {
-        out.push(Item::Text {
-            start: emitted,
-            end,
-            value: Value::Slice(Span::new(emitted, end)),
-        });
-    }
+    emails
 }
 
-/// The source range of an item that is plain data: text that is not decoded, and delimiters and
-/// brackets that were not used.
-fn data_range(item: &Item) -> Option<Span> {
-    match item {
-        Item::Text {
-            start,
-            end,
-            value: Value::Slice(span),
-        } if span.start == *start && span.end == *end => Some(*span),
-        Item::Delim(delim) => Some(Span::new(delim.start, delim.start + delim.count)),
-        Item::Open(opener) => Some(Span::new(opener.start, opener.start + if opener.image { 2 } else { 1 })),
-        _ => None,
+/// The source range and the decoded text of an item that is plain data: text, escapes and character
+/// references included, and delimiters and brackets that were not used.
+fn data<'a>(src: &'a str, item: &'a Item) -> Option<(Span, &'a str)> {
+    let (range, text) = match item {
+        Item::Text { start, end, value } => (
+            Span::new(*start, *end),
+            match value {
+                Value::Slice(span) => span.of(src),
+                Value::Owned(value) => value,
+            },
+        ),
+        Item::Delim(delim) => {
+            let range = Span::new(delim.start, delim.start + delim.count);
+            (range, range.of(src))
+        }
+        Item::Open(opener) => {
+            let range = Span::new(opener.start, opener.start + if opener.image { 2 } else { 1 });
+            (range, range.of(src))
+        }
+        _ => return None,
+    };
+    (!matches!(src.as_bytes()[range.start], b'\n' | b'\r')).then_some((range, text))
+}
+
+/// Moves `group`, a run of plain data, to `out`, turning the email addresses in it into links.
+fn split_emails(src: &str, group: &mut Vec<Item>, out: &mut Vec<Item>) {
+    let mut text = String::new();
+    // The source range of each item, and where its text starts in `text`.
+    let pieces: Vec<(Span, usize)> = group
+        .iter()
+        .filter_map(|item| data(src, item))
+        .map(|(range, part)| {
+            let offset = text.len();
+            text.push_str(part);
+            (range, offset)
+        })
+        .collect();
+
+    // The offset in the source of an offset in `text`. Inside an item, the two differ by a constant:
+    // only items of one character are decoded.
+    let in_source = |offset: usize, end: bool| {
+        let index = pieces.partition_point(|&(_, start)| if end { start < offset } else { start <= offset }) - 1;
+        let (range, start) = pieces[index];
+        let next = pieces.get(index + 1).map_or(text.len(), |&(_, next)| next);
+        if offset == next {
+            range.end
+        } else if offset == start {
+            range.start
+        } else {
+            range.start + (offset - start)
+        }
+    };
+    let emails: Vec<(Span, bool, &str)> = find_emails(&text)
+        .into_iter()
+        .map(|(from, to, prefixed)| {
+            (
+                Span::new(in_source(from, false), in_source(to, true)),
+                prefixed,
+                &text[from..to],
+            )
+        })
+        .collect();
+
+    let slice = |start: usize, end: usize| Item::Text {
+        start,
+        end,
+        value: Value::Slice(Span::new(start, end)),
+    };
+    let mut emails = emails.into_iter().peekable();
+    // Where the last address ends, which may be in a later item than the one it starts in.
+    let mut linked = 0;
+    for (item, &(range, _)) in group.drain(..).zip(&pieces) {
+        if linked <= range.start && emails.peek().is_none_or(|(email, ..)| email.start >= range.end) {
+            out.push(item);
+            continue;
+        }
+        let mut at = range.start.max(linked);
+        while let Some((email, prefixed, address)) = emails.next_if(|(email, ..)| email.start < range.end) {
+            if email.start > at {
+                out.push(slice(at, email.start));
+            }
+            out.push(Item::Email {
+                start: email.start,
+                end: email.end,
+                prefixed,
+                address: address.into(),
+            });
+            linked = email.end;
+            at = linked;
+        }
+        if at < range.end {
+            out.push(slice(at, range.end));
+        }
     }
 }
 
@@ -250,37 +312,29 @@ fn data_range(item: &Item) -> Option<Span> {
 pub(super) fn link_emails(src: &str, items: Vec<Item>) -> Vec<Item> {
     let mut out = Vec::with_capacity(items.len());
     let mut group: Vec<Item> = Vec::new();
-    let mut range = Span::new(0, 0);
+    let mut at_sign = false;
 
-    let finish = |group: &mut Vec<Item>, range: Span, out: &mut Vec<Item>| {
-        if group.is_empty() {
-            return;
-        }
-        if range.of(src).contains('@') {
-            group.clear();
-            split_emails(src, range.start, range.end, out);
+    let finish = |group: &mut Vec<Item>, at_sign: &mut bool, out: &mut Vec<Item>| {
+        if std::mem::take(at_sign) {
+            split_emails(src, group, out);
         } else {
             out.append(group);
         }
     };
 
     for item in items {
-        let data = data_range(&item).filter(|span| !matches!(src.as_bytes()[span.start], b'\n' | b'\r'));
-        match data {
-            Some(span) => {
-                if group.is_empty() {
-                    range.start = span.start;
-                }
-                range.end = span.end;
+        match data(src, &item) {
+            Some((_, text)) => {
+                at_sign |= text.contains('@');
                 group.push(item);
             }
             None => {
-                finish(&mut group, range, &mut out);
+                finish(&mut group, &mut at_sign, &mut out);
                 out.push(item);
             }
         }
     }
-    finish(&mut group, range, &mut out);
+    finish(&mut group, &mut at_sign, &mut out);
 
     out
 }

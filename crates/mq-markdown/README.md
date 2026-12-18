@@ -12,8 +12,8 @@ Every example of each spec is rendered to HTML with `to_html` and compared with 
 
 | Spec                                | Passed / Total | Rate  |
 | ----------------------------------- | -------------- | ----- |
-| GFM spec (based on CommonMark 0.29) | 625 / 648      | 96.5% |
-| CommonMark 0.31.2                   | 637 / 652      | 97.7% |
+| GFM spec (based on CommonMark 0.29) | 624 / 648      | 96.3% |
+| CommonMark 0.31.2                   | 636 / 652      | 97.5% |
 | GFM extensions (`extensions.txt`)   | 26 / 30        | 86.7% |
 
 The examples that do not match are intentional differences, not parse failures:
@@ -98,6 +98,21 @@ let doc = Markdown::from_markdown_str_with(src, ParseOptions::default().with_fro
 assert_eq!(doc.nodes[0].name(), "Horizontal_rule");
 ```
 
+### mdast
+
+With the `mdast` feature, `mdast::parse` and `mdast::parse_mdx` read a document as an [mdast](https://github.com/syntax-tree/mdast) tree, for tools of the unist ecosystem. It is a separate tree from `Markdown::nodes`: it has a `root`, paragraphs, nested lists and table rows.
+
+```rust,ignore
+use mq_markdown::{ParseOptions, mdast};
+
+let root = mdast::parse("- a\n- b", &ParseOptions::default())?;
+println!("{}", serde_json::to_string(&root)?);
+```
+
+Node types and field names are those of mdast with GFM, frontmatter, math and MDX. Positions have no `offset`, MDX nodes have no `estree`, and JSX attributes have no position. The `wikilink`, `embed` and `callout` features add `wikiLink`, `embed` and `callout` nodes. In mq queries, `to_mdast(string)` returns the same tree as a dictionary.
+
+The tree follows `mdast-util-from-markdown`. In unusual inputs, a `position` or the shape of the tree can differ.
+
 ### Rendering options
 
 A line break inside a table cell is written as `<br>` so the row stays on one line. Newlines in inline code become spaces.
@@ -133,6 +148,7 @@ When writing an MDX document back, text that MDX would read as an expression or 
 | Feature            | Description                                                       |
 | ------------------ | ----------------------------------------------------------------- |
 | `json`             | `Markdown::to_json()` and `serde` support for the tree            |
+| `mdast`            | `mdast::parse` and `mdast::parse_mdx`, serializable with `serde`  |
 | `html-to-markdown` | `convert_html_to_markdown` and `Markdown::from_html_str`          |
 | `color`            | `to_colored_string()` renders with ANSI colors and a `ColorTheme` |
 | `wikilink`         | `[[Page]]` and `[[Page\|alias]]` as `WikiLink` nodes              |

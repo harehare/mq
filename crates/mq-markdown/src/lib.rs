@@ -86,6 +86,8 @@
 #![forbid(unsafe_code)]
 mod html_to_markdown;
 mod markdown;
+#[cfg(feature = "mdast")]
+pub mod mdast;
 mod node;
 mod node_kind;
 mod parser;

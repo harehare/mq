@@ -78,6 +78,8 @@ pub(super) enum Item {
         start: usize,
         end: usize,
         prefixed: bool,
+        /// The address, with escapes and character references decoded.
+        address: Box<str>,
     },
     /// A JSX tag in MDX. Tags are paired when the items become nodes.
     Jsx(TextTag),
@@ -117,8 +119,8 @@ pub(super) struct Context<'a> {
     pub(super) source: &'a InlineSource,
     pub(super) references: References<'a>,
     pub(super) flavor: Flavor,
-    /// Whether email addresses in plain text are linked: not inside link text, and not when there is no `@`
-    /// in the text, which is looked for once.
+    /// Whether email addresses in plain text are linked: not inside link text, and not when the text has
+    /// neither `@` nor `&`, which may start a reference to one. That is looked for once.
     pub(super) emails: bool,
     /// The first error in the content, which only MDX has.
     error: &'a RefCell<Option<MdxError>>,
@@ -155,7 +157,7 @@ pub(super) fn parse(source: &InlineSource, doc: Document<'_>) -> Result<Vec<Node
         source,
         references: doc.references,
         flavor: doc.flavor,
-        emails: doc.flavor.has_gfm() && source.text.contains('@'),
+        emails: doc.flavor.has_gfm() && memchr::memchr2(b'@', b'&', source.text.as_bytes()).is_some(),
         error: &error,
     };
     let mut scanner = Scanner {
@@ -262,9 +264,14 @@ pub(super) fn to_nodes(items: Vec<Item>, context: &Context<'_>) -> Vec<Node> {
                 }
                 continue;
             }
-            Item::Email { start, end, prefixed } => {
+            Item::Email {
+                start,
+                end,
+                prefixed,
+                address,
+            } => {
                 finish(&mut current, &mut nodes);
-                let text = &src[start..end];
+                let text: &str = &address;
                 let position = Some(context.position(start, end));
                 nodes.push(Node::from(crate::node::Link {
                     url: crate::node::Url(if prefixed {
@@ -846,10 +853,19 @@ impl Scanner<'_> {
 /// The value of a code or math span: the content as it is, except that one space or line ending is
 /// removed from both ends when both have one and the content is not only spaces and line endings.
 fn span_value(content: &str) -> SmolStr {
-    let is_space = |b: &u8| matches!(b, b' ' | b'\n');
-    let bytes = content.as_bytes();
-    if bytes.len() > 2 && is_space(&bytes[0]) && is_space(&bytes[bytes.len() - 1]) && !bytes.iter().all(is_space) {
-        SmolStr::new(&content[1..content.len() - 1])
+    // A `\r\n` is one line ending.
+    let start = if content.starts_with("\r\n") {
+        2
+    } else {
+        usize::from(content.starts_with([' ', '\n', '\r']))
+    };
+    let end = if content.ends_with("\r\n") {
+        2
+    } else {
+        usize::from(content.ends_with([' ', '\n', '\r']))
+    };
+    if start > 0 && end > 0 && !content.bytes().all(|b| matches!(b, b' ' | b'\n' | b'\r')) {
+        SmolStr::new(&content[start..content.len() - end])
     } else {
         SmolStr::new(content)
     }
