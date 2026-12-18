@@ -1524,7 +1524,7 @@ Shared::new(Node {
         Ok(thin_vec![Shared::new(Node {
             token_id: 3.into(),
             expr: Expr::SelectorCall(
-                Box::new(Selector::Table(None, None)),
+                Box::new(Selector::TableIndex),
                 smallvec![Shared::new(Node {
                     token_id: 2.into(),
                     expr: Expr::Literal(Literal::Number(1.into())),
@@ -1565,7 +1565,7 @@ Shared::new(Node {
         Ok(thin_vec![Shared::new(Node {
             token_id: 5.into(),
             expr: Expr::SelectorCall(
-                Box::new(Selector::Table(None, None)),
+                Box::new(Selector::TableIndex),
                 smallvec![
                     Shared::new(Node {
                         token_id: 4.into(),
@@ -1594,7 +1594,7 @@ Shared::new(Node {
         Ok(thin_vec![Shared::new(Node {
             token_id: 4.into(),
             expr: Expr::SelectorCall(
-                Box::new(Selector::Table(None, None)),
+                Box::new(Selector::TableIndex),
                 smallvec![Shared::new(Node {
                     token_id: 1.into(),
                     expr: Expr::Ident(IdentWithToken::new_with_token(
@@ -1621,7 +1621,7 @@ Shared::new(Node {
         Ok(thin_vec![Shared::new(Node {
             token_id: 4.into(),
             expr: Expr::SelectorCall(
-                Box::new(Selector::Table(None, None)),
+                Box::new(Selector::TableIndex),
                 smallvec![
                     Shared::new(Node {
                         token_id: 2.into(),

@@ -169,6 +169,9 @@ pub enum Selector {
     ///
     /// The first `Option<u32>` specifies row index, the second specifies column index.
     Table(Option<u32>, Option<u32>),
+    /// Bracket pair with computed indexes (e.g., `.[a][b]`). Matches table cells in Markdown and
+    /// reads `value[a][b]` in plain arrays and dicts. Takes row and column as arguments.
+    TableIndex,
     /// Matches table alignment elements.
     TableAlign,
     /// Matches text nodes.
@@ -446,6 +449,7 @@ impl Display for Selector {
             Selector::Table(Some(row), None) => write!(f, ".[{}][]", row),
             Selector::Table(Some(row), Some(col)) => write!(f, ".[{}][{}]", row, col),
             Selector::Table(None, Some(col)) => write!(f, ".[][{}]", col),
+            Selector::TableIndex => write!(f, ".[][]"),
             Selector::TableAlign => write!(f, ".table_align"),
             Selector::Text => write!(f, ".text"),
             Selector::HorizontalRule => write!(f, ".horizontal_rule"),

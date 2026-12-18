@@ -141,7 +141,7 @@ pub(crate) fn selector_kinds(selector: &mq_syntax::Selector) -> Option<KindSet> 
             5 => NodeKind::H5,
             _ => NodeKind::H6,
         }),
-        Selector::Table(None, None) => one(NodeKind::TableCell).union(one(NodeKind::TableAlign)),
+        Selector::Table(None, None) | Selector::TableIndex => one(NodeKind::TableCell).union(one(NodeKind::TableAlign)),
         Selector::Table(..) => one(NodeKind::TableCell),
         Selector::TableAlign => one(NodeKind::TableAlign),
         Selector::Text => one(NodeKind::Text),

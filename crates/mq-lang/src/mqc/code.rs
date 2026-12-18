@@ -445,6 +445,7 @@ fn encode_selector(writer: &mut Writer, tables: &mut Tables, selector: &Selector
             encode_optional_index(writer, *row);
             encode_optional_index(writer, *column);
         }
+        Selector::TableIndex => writer.u8(tags::selector::TABLE_INDEX),
         Selector::TableAlign => writer.u8(tags::selector::TABLE_ALIGN),
         Selector::Text => writer.u8(tags::selector::TEXT),
         Selector::HorizontalRule => writer.u8(tags::selector::HORIZONTAL_RULE),
@@ -1206,6 +1207,7 @@ impl Decoder<'_> {
                 let column = self.optional_index()?;
                 Selector::Table(row, column)
             }
+            tags::selector::TABLE_INDEX => Selector::TableIndex,
             tags::selector::TABLE_ALIGN => Selector::TableAlign,
             tags::selector::TEXT => Selector::Text,
             tags::selector::HORIZONTAL_RULE => Selector::HorizontalRule,

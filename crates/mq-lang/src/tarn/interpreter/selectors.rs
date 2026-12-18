@@ -55,11 +55,29 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
     if let (Selector::Property(property_name), None) = (selector, args) {
         return eval_property_selector_expr(value, property_name);
     }
+
     if let (Selector::List(None, None), Some([index])) = (selector, args)
         && let Some(result) = eval_index_expr(value, index)
     {
         return result;
     }
+
+    if let (Selector::TableIndex, Some([first, second])) = (selector, args)
+        && let Some(result) = eval_chained_index_expr(value, first, second)
+    {
+        return result;
+    }
+
+    if let (Selector::Table(Some(row), Some(col)), None) = (selector, args)
+        && let Some(result) = eval_chained_index_expr(
+            value,
+            &RuntimeValue::Number(Number::from(*row as i64)),
+            &RuntimeValue::Number(Number::from(*col as i64)),
+        )
+    {
+        return result;
+    }
+
     match value {
         RuntimeValue::Markdown(node, _) => eval_markdown_selector(node, selector, args),
         RuntimeValue::String(s) => match selector {
@@ -70,10 +88,9 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
             if let Selector::List(Some(idx), None) = selector {
                 return values.get(*idx as usize).cloned().unwrap_or(RuntimeValue::None);
             }
-            // The previous `flat_map` implementation created a one-element `Vec` for every
-            // non-array result. Large input arrays therefore performed one allocation per
-            // element. Append each mapped result directly to the final buffer instead.
+
             let mut mapped = Vec::with_capacity(values.len());
+
             for value in values.iter() {
                 match value {
                     RuntimeValue::Markdown(node, _) => match eval_markdown_selector(node, selector, args) {
@@ -98,12 +115,15 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
             if args.is_none() && matches!(selector, Selector::List(None, None)) {
                 return RuntimeValue::Array(Shared::new(map.values().cloned().collect()));
             }
+
             if args.is_none() && matches!(selector, Selector::Recursive) {
                 return RuntimeValue::Array(Shared::new(collect_recursive(value)));
             }
+
             if args.is_none() && matches!(selector, Selector::List(Some(_), None)) {
                 return RuntimeValue::None;
             }
+
             let new_map: DictMap = map
                 .iter()
                 .map(|(k, v)| {
@@ -115,6 +135,7 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
                     (*k, new_v)
                 })
                 .collect();
+
             if new_map.values().all(is_blank) {
                 RuntimeValue::None
             } else {
@@ -125,8 +146,6 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
     }
 }
 
-/// `.[expr]` on a non-Markdown value reads like `value[expr]`. Returns `None` when `index` is not
-/// a usable key for `value`, leaving the caller to apply the selector instead.
 fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<RuntimeValue> {
     match (value, index) {
         (RuntimeValue::Array(values), RuntimeValue::Number(n)) => Some(
@@ -144,6 +163,33 @@ fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<Runtime
         }
         _ => None,
     }
+}
+
+fn contains_markdown(value: &RuntimeValue) -> bool {
+    match value {
+        RuntimeValue::Markdown(..) => true,
+        RuntimeValue::Array(values) => values.iter().any(contains_markdown),
+        RuntimeValue::Dict(map) => map.values().any(contains_markdown),
+        _ => false,
+    }
+}
+
+/// `.[a][b]` on a plain array or dict reads like `value[a][b]`. Containers holding Markdown keep
+/// the table-cell meaning, so `None` is returned for them and for a missing first key.
+fn eval_chained_index_expr(value: &RuntimeValue, first: &RuntimeValue, second: &RuntimeValue) -> Option<RuntimeValue> {
+    if !matches!(value, RuntimeValue::Array(_) | RuntimeValue::Dict(_)) || contains_markdown(value) {
+        return None;
+    }
+
+    let inner = eval_index_expr(value, first)?;
+    let result = match (&inner, second) {
+        (RuntimeValue::Bytes(bytes), RuntimeValue::Number(n)) => builtin::resolve_index(*n, bytes.len())
+            .and_then(|i| bytes.get(i))
+            .map(|b| RuntimeValue::Number(Number::from(i64::from(*b)))),
+        _ => eval_index_expr(&inner, second),
+    };
+
+    Some(result.unwrap_or(RuntimeValue::None))
 }
 
 fn string_char_at(s: &Shared<String>, index: Number) -> RuntimeValue {
@@ -201,12 +247,6 @@ fn collect_recursive(value: &RuntimeValue) -> Vec<RuntimeValue> {
     result
 }
 
-/// Appends a pre-order recursive walk without allocating an intermediate vector per child.
-///
-/// Recursive selectors are often used on nested data converted from frontmatter. Building a
-/// separate `Vec` for every child made the traversal allocation-heavy and repeatedly copied
-/// partial results into its parent. A single output buffer preserves the selector's order while
-/// making allocation scale with the complete result instead.
 fn collect_recursive_into(value: &RuntimeValue, result: &mut Vec<RuntimeValue>) {
     result.push(value.clone());
     match value {
@@ -260,6 +300,45 @@ mod tests {
                 RuntimeValue::None
             ])),
             "recursive dict results must remain flattened when selected through an array"
+        );
+    }
+
+    #[test]
+    fn chained_string_keys_read_nested_dict_values() {
+        let inner = RuntimeValue::Dict(Shared::new(DictMap::from_iter([(
+            Ident::new("b"),
+            RuntimeValue::Number(1.into()),
+        )])));
+        let dict = RuntimeValue::Dict(Shared::new(DictMap::from_iter([(Ident::new("a"), inner)])));
+        let key = |k: &str| RuntimeValue::String(Shared::new(k.to_string()));
+
+        assert_eq!(
+            eval_selector_expr_with_args(&dict, &Selector::TableIndex, &[key("a"), key("b")]),
+            RuntimeValue::Number(1.into())
+        );
+        assert_eq!(
+            eval_selector_expr_with_args(&dict, &Selector::TableIndex, &[key("a"), key("missing")]),
+            RuntimeValue::None
+        );
+    }
+
+    #[test]
+    fn chained_numeric_indexes_read_nested_array_values() {
+        let row = |a: i64, b: i64| {
+            RuntimeValue::Array(Shared::new(vec![
+                RuntimeValue::Number(a.into()),
+                RuntimeValue::Number(b.into()),
+            ]))
+        };
+        let input = RuntimeValue::Array(Shared::new(vec![row(1, 2), row(3, 4)]));
+
+        assert_eq!(
+            eval_selector_expr(&input, &Selector::Table(Some(1), Some(0))),
+            RuntimeValue::Number(3.into())
+        );
+        assert_eq!(
+            eval_selector_expr(&input, &Selector::Table(Some(5), Some(0))),
+            RuntimeValue::None
         );
     }
 

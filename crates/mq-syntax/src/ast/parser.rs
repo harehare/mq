@@ -3053,7 +3053,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
         if has_dynamic || has_explicit_args {
             let is_table = second.is_some();
             let selector = if is_table {
-                Selector::Table(None, None)
+                Selector::TableIndex
             } else {
                 Selector::List(None, None)
             };
