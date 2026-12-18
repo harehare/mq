@@ -673,12 +673,6 @@ struct ProgramArgs {
         conflicts_with_all = SANDBOX_CONFLICTS
     )]
     sandbox: Option<SandboxProfile>,
-
-    /// Also confine the process with the OS (Landlock on Linux, Seatbelt on macOS) so a bug in
-    /// the in-process checks cannot reach more than the granted write, network and run access.
-    /// Fails if the OS cannot enforce it. Reads are not restricted at the OS level.
-    #[arg(long = "os-sandbox", default_value_t = false)]
-    os_sandbox: bool,
 }
 
 #[cfg(feature = "http-import")]
@@ -808,7 +802,7 @@ impl ProgramArgs {
         }
     }
 
-    /// Builds the OS-level policy for `--os-sandbox` from the same grants as the in-process sandbox.
+    /// Builds the OS-level policy for `--sandbox` from the same grants as the in-process sandbox.
     /// `extra_write` lists paths the CLI itself writes (`-o`, `--in-place`).
     fn os_sandbox_policy(&self, extra_write: Vec<PathBuf>) -> crate::os_sandbox::Policy {
         let unsafe_all = self.allow_all || matches!(self.sandbox, Some(SandboxProfile::Unsafe));
@@ -2218,12 +2212,6 @@ impl Cli {
         self.validate_frontmatter_option()?;
         self.validate_args_position()?;
 
-        if self.input.program.os_sandbox
-            && (matches!(self.commands, Some(Commands::Repl { .. })) || self.is_implicit_repl())
-        {
-            return Err(miette!("--os-sandbox is not supported in the REPL"));
-        }
-
         match &self.commands {
             Some(Commands::Repl { files }) => return self.run_repl(files.as_deref()),
             None if self.query.is_none() && io::stdin().is_terminal() => return self.run_repl(None),
@@ -2231,18 +2219,15 @@ impl Cli {
         }
 
         self.validate_output_options()?;
-        self.apply_os_sandbox()?;
+        self.apply_os_sandbox();
         self.run_query()
     }
 
-    fn is_implicit_repl(&self) -> bool {
-        self.commands.is_none() && self.query.is_none() && io::stdin().is_terminal()
-    }
-
-    /// Applies `--os-sandbox` before any input is processed. Output targets stay writable.
-    fn apply_os_sandbox(&self) -> miette::Result<()> {
-        if !self.input.program.os_sandbox {
-            return Ok(());
+    /// Applies OS-level confinement under `--sandbox` before any input is processed.
+    /// Output targets stay writable. Warns and continues when the OS cannot enforce it.
+    fn apply_os_sandbox(&self) {
+        if self.input.program.sandbox.is_none() {
+            return;
         }
         let mut extra = Vec::new();
         // The parent directory also covers the temporary file of an atomic write.
@@ -2260,7 +2245,14 @@ impl Cli {
                 extra.push(if f.is_dir() { f.clone() } else { parent_of(f) });
             }
         }
-        crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra))
+        if let Some(reason) = crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra)) {
+            let label = if self.use_color_stderr() {
+                "\x1b[1;33mwarning:\x1b[0m"
+            } else {
+                "warning:"
+            };
+            eprintln!("{label} OS-level sandbox not fully enforced ({reason}); only the in-process checks apply");
+        }
     }
 
     /// Runs the subcommands that take no query or input document, so none of the query
@@ -3756,6 +3748,16 @@ impl Cli {
     }
 
     /// Whether stdout output should be colorized. `NO_COLOR` wins over `--color=always`.
+    /// Like `use_color`, but decided by whether stderr is a terminal.
+    fn use_color_stderr(&self) -> bool {
+        match self.output.color {
+            ColorChoice::Never => false,
+            _ if Self::is_no_color() => false,
+            ColorChoice::Always => true,
+            ColorChoice::Auto => io::stderr().is_terminal() && std::env::var("TERM").map_or(true, |t| t != "dumb"),
+        }
+    }
+
     fn use_color(&self) -> bool {
         match self.output.color {
             ColorChoice::Never => false,

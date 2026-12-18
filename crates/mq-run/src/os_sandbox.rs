@@ -1,9 +1,9 @@
-//! OS-level confinement (`--os-sandbox`), applied on top of the in-process permission checks.
+//! OS-level confinement (Landlock on Linux), applied under `--sandbox` on top of the in-process checks.
 //!
-//! It enforces only what the kernel can express reliably: filesystem writes, outbound network
+//! It enforces only what the kernel can express reliably: filesystem writes, TCP network
 //! and process execution. Reads stay open so the dynamic loader, locale data and input files keep working.
+//! Network is all or nothing, since Landlock cannot filter by host.
 
-use miette::miette;
 use std::path::{Path, PathBuf};
 
 /// What the process may still do after confinement.
@@ -39,69 +39,14 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 /// Confines the current process and every thread and child it creates from now on.
-/// Fails closed: an unsupported platform or kernel is an error, never a silent no-op.
-pub(crate) fn apply(policy: &Policy) -> miette::Result<()> {
+/// Returns a warning when the OS cannot fully enforce the policy. The in-process checks still apply.
+pub(crate) fn apply(policy: &Policy) -> Option<String> {
     if policy.is_unrestricted() {
-        return Ok(());
+        return None;
     }
     let mut policy = policy.clone();
     policy.write_paths = policy.write_paths.iter().map(|p| resolve(p)).collect();
-    imp::apply(&policy).map_err(|e| miette!("--os-sandbox could not be enabled: {e}"))
-}
-
-#[cfg(target_os = "macos")]
-mod imp {
-    use super::Policy;
-    use std::ffi::{CStr, CString, c_char, c_int};
-
-    unsafe extern "C" {
-        fn sandbox_init(profile: *const c_char, flags: u64, errorbuf: *mut *mut c_char) -> c_int;
-        fn sandbox_free_error(errorbuf: *mut c_char);
-    }
-
-    fn quote(path: &std::path::Path) -> String {
-        let s = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-        format!("\"{s}\"")
-    }
-
-    /// Renders a Seatbelt profile. The last matching rule wins, so allows follow the denies.
-    pub(super) fn profile(policy: &Policy) -> String {
-        let mut out = String::from("(version 1)\n(allow default)\n");
-        if !policy.net {
-            out.push_str("(deny network*)\n");
-        }
-        if !policy.run {
-            out.push_str("(deny process-exec*)\n");
-        }
-        if !policy.write_all {
-            out.push_str("(deny file-write*)\n");
-            out.push_str("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))\n");
-            for p in &policy.write_paths {
-                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(p)));
-            }
-        }
-        out
-    }
-
-    pub(super) fn apply(policy: &Policy) -> Result<(), String> {
-        let profile = CString::new(profile(policy)).map_err(|e| e.to_string())?;
-        let mut err: *mut c_char = std::ptr::null_mut();
-        // SAFETY: `profile` is a valid NUL-terminated string and `err` is a valid out-pointer.
-        // flags = 0 means `profile` is the profile text itself.
-        let rc = unsafe { sandbox_init(profile.as_ptr(), 0, &mut err) };
-        if rc == 0 {
-            return Ok(());
-        }
-        let msg = if err.is_null() {
-            "sandbox_init failed".to_string()
-        } else {
-            // SAFETY: on failure `err` points to a NUL-terminated message owned by libsandbox.
-            let m = unsafe { CStr::from_ptr(err) }.to_string_lossy().into_owned();
-            unsafe { sandbox_free_error(err) };
-            m
-        };
-        Err(msg)
-    }
+    imp::apply(&policy).err()
 }
 
 #[cfg(target_os = "linux")]
@@ -120,14 +65,12 @@ mod imp {
         if !policy.run {
             handled |= AccessFs::Execute;
         }
-        // Filesystem rights degrade gracefully on older kernels. Network rights are required.
         let mut ruleset = Ruleset::default()
             .set_compatibility(CompatLevel::BestEffort)
             .handle_access(handled)
             .map_err(|e| err(&e))?;
         if !policy.net {
             ruleset = ruleset
-                .set_compatibility(CompatLevel::HardRequirement)
                 .handle_access(AccessNet::BindTcp | AccessNet::ConnectTcp)
                 .map_err(|e| err(&e))?;
         }
@@ -153,19 +96,22 @@ mod imp {
                 .map_err(|e| err(&e))?;
         }
         let status: RestrictionStatus = created.restrict_self().map_err(|e| err(&e))?;
-        if status.ruleset == RulesetStatus::NotEnforced {
-            return Err("this kernel does not support Landlock".to_string());
+        match status.ruleset {
+            RulesetStatus::NotEnforced => Err("this kernel does not support Landlock".to_string()),
+            RulesetStatus::PartiallyEnforced => {
+                Err("this kernel only supports part of the Landlock restrictions".to_string())
+            }
+            RulesetStatus::FullyEnforced => Ok(()),
         }
-        Ok(())
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 mod imp {
     use super::Policy;
 
     pub(super) fn apply(_: &Policy) -> Result<(), String> {
-        Err("only supported on Linux and macOS".to_string())
+        Err("OS-level sandbox is only supported on Linux".to_string())
     }
 }
 
@@ -181,31 +127,11 @@ mod tests {
             run: true,
             ..Default::default()
         };
-        assert!(apply(&p).is_ok());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn profile_denies_what_is_not_granted() {
-        let p = Policy {
-            write_paths: vec![PathBuf::from("/tmp/a\"b")],
-            ..Default::default()
-        };
-        let s = imp::profile(&p);
-        assert!(s.contains("(deny network*)"));
-        assert!(s.contains("(deny process-exec*)"));
-        assert!(s.contains("(allow file-write* (subpath \"/tmp/a\\\"b\"))"));
-        let all = imp::profile(&Policy {
-            write_all: true,
-            net: true,
-            run: true,
-            ..Default::default()
-        });
-        assert!(!all.contains("deny"));
+        assert!(apply(&p).is_none());
     }
 
     /// Re-runs this test binary as a confined child, because confinement is irreversible.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn kernel_blocks_write_net_and_exec() {
         const CHILD: &str = "MQ_OS_SANDBOX_TEST_CHILD";
@@ -215,7 +141,7 @@ mod tests {
                 write_paths: vec![dir.join("allowed")],
                 ..Default::default()
             };
-            if let Err(e) = apply(&policy) {
+            if let Some(e) = apply(&policy) {
                 println!("UNSUPPORTED {e}");
                 return;
             }
