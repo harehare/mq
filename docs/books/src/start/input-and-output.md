@@ -42,9 +42,15 @@ mq -I raw '.' data.json  # the query receives the file as a string
 
 ## Text encoding
 
-Text input (files and stdin) is read as UTF-8. A UTF-8 BOM is removed, and UTF-16 (LE or BE) is decoded when the input starts with a BOM, such as a file written by Windows PowerShell's `>`. Output is always UTF-8.
+Text input (files and stdin) is read as UTF-8. A UTF-8 BOM is removed, and UTF-16 (LE or BE) is decoded when the input starts with a BOM, such as a file written by Windows PowerShell's `>`. Text output is UTF-8.
 
 Any other encoding, including UTF-32, is an error that asks you to re-save the input as UTF-8.
+
+To write UTF-16 bytes, use `encode` with [`-F raw`](#raw). The labels `utf-16le` and `utf-16be` select the byte order without adding a BOM.
+
+```sh
+mq -I null -F raw 'encode("abc", "utf-16le")' > message.bin
+```
 
 ## Output formats
 

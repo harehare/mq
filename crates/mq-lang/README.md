@@ -31,6 +31,7 @@ mq -I null '[1, 2, 3] | map(fn(x): x * 2;) | join(",")'   # 2,4,6
 mq -I null 's"1+1=${1 + 1}"'                               # 1+1=2
 mq -I null 'match (5): | 5: "five" | _: "other" end'      # five
 mq -I null 'try: error("boom") catch: "caught"'           # caught
+mq -I null 'encode("é", "utf-16be")'                      # 00e9
 ```
 
 See the [language reference](https://mqlang.org/book/reference/) for the full syntax and the [builtin list](https://mqlang.org/book/builtins.html).
