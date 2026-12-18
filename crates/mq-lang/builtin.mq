@@ -519,7 +519,13 @@ end
 
 # Executes a provided function once for each element in an array, each key-value
 # pair in a dictionary, or each value yielded by a coroutine (consumed to
-# completion).
+# completion). Returns the original value.
+#
+# Example:
+# ```
+# each([1, 2], fn(x): print(x);)
+# #=> [1, 2]
+# ```
 #
 # Returns: dynamic
 def each(v, f):
@@ -1517,6 +1523,12 @@ end
 def tap(value, expr): expr | value;
 
 # Extracts values from an array of objects based on a specified selector.
+#
+# Example:
+# ```
+# pluck([{"a": 1}, {"a": 2}], "a")
+# #=> [1, 2]
+# ```
 #
 # Returns: dynamic
 def pluck(pluck_obj, selector):
