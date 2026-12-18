@@ -3,7 +3,7 @@ use crate::Shared;
 use crate::number::Number;
 use crate::runtime::builtin::Error;
 use base64::prelude::*;
-use encoding_rs::Encoding;
+use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
 use html_escape::decode_html_entities;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode, utf8_percent_encode};
 use sha2::Digest;
@@ -920,6 +920,16 @@ pub(super) fn decode(input: &[u8], label: &str) -> Result<RuntimeValue, Error> {
 pub(super) fn encode(input: &str, label: &str) -> Result<RuntimeValue, Error> {
     let encoding = Encoding::for_label(label.as_bytes())
         .ok_or_else(|| Error::Runtime(format!("encode: unrecognized encoding label \"{}\"", label)))?;
+    // encoding_rs uses UTF-8 as the output encoding for both UTF-16 labels.
+    if encoding == UTF_16LE || encoding == UTF_16BE {
+        let to_bytes = if encoding == UTF_16LE {
+            u16::to_le_bytes
+        } else {
+            u16::to_be_bytes
+        };
+        let bytes = input.encode_utf16().flat_map(to_bytes).collect();
+        return Ok(RuntimeValue::Bytes(Shared::new(bytes)));
+    }
     let (encoded, _, had_unmappable) = encoding.encode(input);
     if had_unmappable {
         return Err(Error::Runtime(format!(

@@ -3113,6 +3113,20 @@ fn test_encode_shift_jis() {
     assert_eq!(result, Ok(RuntimeValue::Bytes(Shared::new(vec![0x82, 0xa0]))));
 }
 
+#[rstest]
+#[case("utf-16le", vec![0xe9, 0x00, 0x3d, 0xd8, 0x00, 0xde])]
+#[case("utf-16be", vec![0x00, 0xe9, 0xd8, 0x3d, 0xde, 0x00])]
+fn test_encode_utf16(#[case] label: &str, #[case] expected: Vec<u8>) {
+    let args = vec![RuntimeValue::from("é😀"), RuntimeValue::from(label)];
+    let result = eval_builtin(
+        &RuntimeValue::None,
+        &Ident::new("encode"),
+        args.into(),
+        &VmEnv::default(),
+    );
+    assert_eq!(result, Ok(RuntimeValue::from(expected)));
+}
+
 #[test]
 fn test_encode_decode_roundtrip() {
     let env = VmEnv::default();
