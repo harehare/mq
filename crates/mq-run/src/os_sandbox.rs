@@ -180,4 +180,61 @@ mod tests {
             "unexpected child output: {stdout}"
         );
     }
+
+    /// The in-process checks are fully open here, so only the kernel can stop these calls.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kernel_blocks_builtins_when_in_process_checks_are_bypassed() {
+        const CHILD: &str = "MQ_OS_SANDBOX_BYPASS_CHILD";
+        if let Ok(dir) = std::env::var(CHILD) {
+            let dir = PathBuf::from(dir);
+            let policy = Policy {
+                write_paths: vec![dir.join("allowed")],
+                ..Default::default()
+            };
+            if let Some(e) = apply(&policy) {
+                println!("UNSUPPORTED {e}");
+                return;
+            }
+            let mut engine = mq_lang::DefaultEngine::default();
+            engine.set_io(mq_syntax::Shared::new(
+                mq_lang::SandboxedIo::new(mq_lang::NativeIo::default()).allow_all(),
+            ));
+            engine.load_builtin_module();
+            let mut run = |code: String| engine.eval(&code, std::iter::once(mq_lang::RuntimeValue::NONE)).is_ok();
+            let allowed = run(format!(
+                r#"write_file("{}", "x")"#,
+                dir.join("allowed/ok.txt").display()
+            ));
+            let denied = !run(format!(r#"write_file("{}", "x")"#, dir.join("denied.txt").display()));
+            let exec = !run(r#"system("/bin/echo x")"#.to_string());
+            println!("RESULT {allowed} {denied} {exec}");
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!("mq-os-sandbox-bypass-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("allowed")).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "os_sandbox::tests::kernel_blocks_builtins_when_in_process_checks_are_bypassed",
+                "--nocapture",
+            ])
+            .env(CHILD, &dir)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let _ = std::fs::remove_dir_all(&dir);
+        if stdout.contains("UNSUPPORTED") {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "OS sandbox unsupported on this CI runner: {stdout}"
+            );
+            return;
+        }
+        assert!(
+            stdout.contains("RESULT true true true"),
+            "unexpected child output: {stdout}"
+        );
+    }
 }
