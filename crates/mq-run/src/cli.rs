@@ -77,14 +77,17 @@ fn parse_timeout(value: &str) -> Result<Duration, String> {
     let secs = value
         .parse::<f64>()
         .map_err(|_| "expected a number of seconds".to_string())?;
+
     if !secs.is_finite() || secs <= 0.0 {
         return Err("must be a finite number greater than 0".to_string());
     }
+
     let timeout = Duration::try_from_secs_f64(secs).map_err(|_| "timeout is too large".to_string())?;
-    // `Instant` ranges differ per OS (i64 secs on Unix, u64 on Windows), so cap at the smaller one.
+
     if timeout.as_secs() > i64::MAX as u64 || std::time::Instant::now().checked_add(timeout).is_none() {
         return Err("timeout is too large".to_string());
     }
+
     Ok(timeout)
 }
 
@@ -783,6 +786,7 @@ impl ProgramArgs {
     /// Builds sandboxed IO permissions from `--sandbox` or the individual `--allow-*` flags.
     fn build_sandboxed_io(&self) -> mq_lang::SandboxedIo {
         let sandboxed_io = mq_lang::SandboxedIo::new(mq_lang::NativeIo::default());
+
         match &self.sandbox {
             Some(SandboxProfile::Strict) => sandboxed_io.allow_write(self.allow_write.clone()),
             Some(SandboxProfile::ReadOnly) => sandboxed_io.allow_read(true).allow_write(self.allow_write.clone()),
@@ -820,6 +824,7 @@ impl ProgramArgs {
             net,
             run: unsafe_all || self.allow_run.is_some(),
         };
+
         policy.write_paths.extend(extra_write);
         policy
     }
@@ -1290,6 +1295,7 @@ impl Cli {
     fn find_in_path(command_bin: &str) -> Option<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         let path = std::env::var_os("PATH")?;
+
         std::env::split_paths(&path)
             .filter(|dir| !dir.as_os_str().is_empty())
             .map(|dir| dir.join(command_bin))
@@ -1321,6 +1327,7 @@ impl Cli {
         }
 
         let mut commands: Vec<String> = seen.into_iter().collect();
+
         commands.sort();
         commands
     }
@@ -2095,9 +2102,11 @@ impl Cli {
         if let Some(code) = Self::halt_exit_code(err) {
             return code;
         }
+
         if err.downcast_ref::<ReadFailure>().is_some() {
             return ExitReason::IoError.code();
         }
+
         if err
             .downcast_ref::<mq_lang::Error>()
             .is_some_and(mq_lang::Error::is_compile_error)
