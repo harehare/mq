@@ -335,6 +335,12 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
         process_stdin_line()
     }
 
+    /// Backs `sleep`. Blocks for `duration`. The default refuses, for hosts that cannot block
+    /// (e.g. wasm).
+    fn sleep(&self, _duration: std::time::Duration) -> Result<(), IoError> {
+        Err(IoError::Other(Cow::Borrowed("sleep is not supported")))
+    }
+
     /// Backs `is_tty`. Defaults to the process streams.
     fn is_terminal(&self, stream: StdStream) -> bool {
         process_is_terminal(stream)

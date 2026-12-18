@@ -116,6 +116,12 @@ fn response_has_no_body(method: &str, status: ureq::http::StatusCode) -> bool {
 }
 
 impl Io for NativeIo {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sleep(&self, duration: std::time::Duration) -> Result<(), IoError> {
+        std::thread::sleep(duration);
+        Ok(())
+    }
+
     fn read_to_string(&self, path: &Path) -> Result<String, IoError> {
         std::fs::read_to_string(path).map_err(|e| io_err(e, path))
     }

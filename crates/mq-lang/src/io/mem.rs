@@ -310,6 +310,10 @@ impl Io for MemIo {
         }
     }
 
+    fn sleep(&self, _duration: std::time::Duration) -> Result<(), IoError> {
+        Ok(())
+    }
+
     fn write_stderr(&self, text: &str) -> Result<(), IoError> {
         match &self.console {
             Some(console) => {
