@@ -824,6 +824,20 @@ impl ProgramArgs {
         policy
     }
 
+    /// Paths the HTTP module resolver writes, to keep them writable under the OS sandbox.
+    #[cfg(feature = "http-import")]
+    fn http_import_write_paths(&self) -> Vec<PathBuf> {
+        let mut fetcher = mq_lang::UreqFetcher::default();
+        if self.no_lockfile {
+            fetcher.set_lockfile_enabled(false);
+        }
+        fetcher.set_lockfile_frozen(self.frozen);
+        if let Some(path) = &self.lockfile_path {
+            fetcher.set_lockfile_path(path.clone());
+        }
+        fetcher.sandbox_write_paths()
+    }
+
     #[cfg(feature = "http-import")]
     fn http_import_requested(&self) -> bool {
         self.http_import_enabled()
@@ -2227,6 +2241,25 @@ impl Cli {
         self.run_query()
     }
 
+    /// Directories an atomic write to `path` creates its temporary file in: beside the
+    /// path, and beside its target when `path` is a symlink.
+    fn atomic_write_dirs(path: &Path) -> Vec<PathBuf> {
+        let parent_of = |p: &Path| {
+            p.parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .to_path_buf()
+        };
+        let mut dirs = vec![parent_of(path)];
+        if let Ok(real) = fs::canonicalize(path) {
+            let dir = parent_of(&real);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        dirs
+    }
+
     /// Applies OS-level confinement under `--sandbox` before any input is processed.
     /// Output targets stay writable. Warns and continues when the OS cannot enforce it.
     fn apply_os_sandbox(&self) {
@@ -2234,20 +2267,23 @@ impl Cli {
             return;
         }
         let mut extra = Vec::new();
-        // The parent directory also covers the temporary file of an atomic write.
-        let parent_of = |p: &Path| {
-            p.parent()
-                .filter(|d| !d.as_os_str().is_empty())
-                .unwrap_or(Path::new("."))
-                .to_path_buf()
-        };
         if let Some(out) = &self.output.output_file {
-            extra.push(parent_of(out));
+            extra.extend(Self::atomic_write_dirs(out));
         }
         if self.output.in_place {
-            for f in self.files.iter().flatten() {
-                extra.push(if f.is_dir() { f.clone() } else { parent_of(f) });
+            // Expanded globs match the original paths, so backups beside them are covered too.
+            let files = self.resolved_files().ok().flatten().or_else(|| self.files.clone());
+            for f in files.iter().flatten() {
+                if f.is_dir() {
+                    extra.push(f.clone());
+                } else {
+                    extra.extend(Self::atomic_write_dirs(f));
+                }
             }
+        }
+        #[cfg(feature = "http-import")]
+        if self.input.program.http_import_enabled() {
+            extra.extend(self.input.program.http_import_write_paths());
         }
         if let Some(reason) = crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra)) {
             let label = if self.use_color_stderr() {

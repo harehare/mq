@@ -291,6 +291,40 @@ impl UreqFetcher {
         self.lockfile_frozen
     }
 
+    /// Paths a fetch needs to write, for confining the process to exactly these.
+    ///
+    /// Creates the module cache directory and the advisory lock file first, so a
+    /// sandbox can grant them by name. The lockfile's directory is included only when
+    /// the lockfile can gain entries, because it is replaced through a sibling temp file.
+    pub fn sandbox_write_paths(&self) -> Vec<std::path::PathBuf> {
+        let mut paths = Vec::new();
+        if std::fs::create_dir_all(&self.cache_dir).is_ok() {
+            paths.push(self.cache_dir.clone());
+        }
+        if !self.lockfile_enabled {
+            return paths;
+        }
+        let flock = self.lockfile_flock_path();
+        let created = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&flock)
+            .is_ok();
+        if created {
+            paths.push(flock);
+        }
+        if !self.lockfile_frozen {
+            let dir = self
+                .lockfile_path
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."));
+            paths.push(dir.to_path_buf());
+        }
+        paths
+    }
+
     /// Removes mutable-ref cached modules and their `mq.lock` entries, regardless of
     /// whether the lock check is currently enabled.
     pub fn clear_cache(&self) -> Result<(), ModuleError> {
@@ -1395,5 +1429,34 @@ mod tests {
             lock.check("https://example.invalid/a.mq", "hash-b"),
             super::super::lockfile::LockCheck::Match
         );
+    }
+
+    #[cfg(feature = "http-import-ureq")]
+    #[rstest]
+    #[case::lock_updatable(true, false, true, true)]
+    #[case::frozen(true, true, true, false)]
+    #[case::lock_disabled(false, false, false, false)]
+    fn test_sandbox_write_paths(
+        #[case] lock_enabled: bool,
+        #[case] frozen: bool,
+        #[case] has_flock: bool,
+        #[case] has_lock_dir: bool,
+    ) {
+        let dir = TempDir::new().unwrap();
+        let cache = dir.path().join("cache");
+        let lock_dir = dir.path().join("project");
+        let mut fetcher = UreqFetcher::default();
+        fetcher.set_cache_dir(cache.clone());
+        fetcher.set_lockfile_path(lock_dir.join("mq.lock"));
+        fetcher.set_lockfile_enabled(lock_enabled);
+        fetcher.set_lockfile_frozen(frozen);
+
+        let paths = fetcher.sandbox_write_paths();
+
+        assert!(cache.is_dir());
+        assert!(paths.contains(&cache));
+        assert_eq!(paths.contains(&fetcher.lockfile_flock_path()), has_flock);
+        assert_eq!(fetcher.lockfile_flock_path().exists(), has_flock);
+        assert_eq!(paths.contains(&lock_dir), has_lock_dir);
     }
 }

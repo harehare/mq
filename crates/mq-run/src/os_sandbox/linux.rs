@@ -3,8 +3,9 @@
 use super::Policy;
 use landlock::{
     ABI, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, RestrictionStatus, Ruleset, RulesetAttr,
-    RulesetCreatedAttr, RulesetStatus,
+    RulesetCreated, RulesetCreatedAttr, RulesetStatus,
 };
+use std::path::Path;
 
 pub(super) fn apply(policy: &Policy) -> Result<(), String> {
     let err = |e: &dyn std::fmt::Display| e.to_string();
@@ -27,29 +28,42 @@ pub(super) fn apply(policy: &Policy) -> Result<(), String> {
     }
 
     let mut created = ruleset.create().map_err(|e| err(&e))?;
-    let mut grant: Vec<&std::path::Path> = vec![];
-
-    if policy.write_all {
-        grant.push(std::path::Path::new("/"));
-    } else {
-        grant.push(std::path::Path::new("/dev/null"));
-        grant.push(std::path::Path::new("/dev/tty"));
-        grant.extend(policy.write_paths.iter().map(|p| p.as_path()));
-    }
-
-    for path in grant {
+    let mut skipped: Vec<String> = vec![];
+    let mut grant = |created: RulesetCreated, path: &Path, required: bool| -> Result<RulesetCreated, String> {
         // A target that does not exist yet (such as a new output file) is covered through its directory.
         let target = if path.exists() { Some(path) } else { path.parent() };
         let Some(Ok(fd)) = target.map(PathFd::new) else {
-            continue;
+            if required {
+                skipped.push(format!(
+                    "cannot grant write access to `{}`: `{}` does not exist",
+                    path.display(),
+                    target.unwrap_or(path).display()
+                ));
+            }
+            return Ok(created);
         };
-        created = created
+        created
             .set_compatibility(CompatLevel::BestEffort)
             .add_rule(PathBeneath::new(fd, write))
-            .map_err(|e| err(&e))?;
+            .map_err(|e| e.to_string())
+    };
+
+    if policy.write_all {
+        created = grant(created, Path::new("/"), true)?;
+    } else {
+        for device in ["/dev/null", "/dev/tty"] {
+            created = grant(created, Path::new(device), false)?;
+        }
+        for path in &policy.write_paths {
+            created = grant(created, path, true)?;
+        }
     }
 
     let status: RestrictionStatus = created.restrict_self().map_err(|e| err(&e))?;
+
+    if !skipped.is_empty() {
+        return Err(skipped.join("; "));
+    }
 
     match status.ruleset {
         RulesetStatus::NotEnforced => Err("this kernel does not support Landlock".to_string()),
