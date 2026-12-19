@@ -2104,14 +2104,10 @@ impl Cli {
         }
         let broad = |flag: &str, scoped: &str| {
             Some(format!(
-                "the sandbox blocked this. Pass `{flag}` (or `{scoped}` to limit it), or `--allow-all`."
+                "the sandbox blocked this. Pass `{scoped}` to allow only what is needed, or `{flag}`."
             ))
         };
-        let scoped = |flag: &str, value: &str| {
-            Some(format!(
-                "the sandbox blocked this. Add it with `{flag}={value}`, or pass `--allow-all`."
-            ))
-        };
+        let scoped = |flag: &str, value: &str| Some(format!("the sandbox blocked this. Add it with `{flag}={value}`."));
 
         if message.contains("network access is disabled") {
             return broad("--allow-net", "--allow-net=DOMAIN");

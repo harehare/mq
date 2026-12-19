@@ -28,7 +28,7 @@ fn test_capability_hint(#[case] message: &str, #[case] expected: Option<&str>) {
         Some(flag) => {
             let hint = hint.expect("a hint");
             assert!(hint.contains(flag), "{hint} should contain {flag}");
-            assert!(hint.contains("--allow-all"));
+            assert!(!hint.contains("--allow-all"), "{hint} should not suggest --allow-all");
         }
         None => assert!(hint.is_none()),
     }
