@@ -3575,10 +3575,10 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::glob_match_star_no_cross_separator(r#"glob_match("*.md", "dir/file.md")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Boolean(false)].into()))]
 #[case::glob_match_recursive(r#"glob_match("docs/**/*.md", "docs/sub/a.md")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Boolean(true)].into()))]
 // add: various type combinations
-#[case::add_string_number(r#"add("hello", 42)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("hello42".to_string()))].into()))]
-#[case::add_number_string(r#"add(42, "!")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("42!".to_string()))].into()))]
-#[case::add_array_value("add([1, 2], 3)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(2.into()), RuntimeValue::Number(3.into())]))].into()))]
-#[case::add_value_array("add(0, [1, 2])", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into()), RuntimeValue::Number(1.into()), RuntimeValue::Number(2.into())]))].into()))]
+#[case::add_string_string(r#"add("hello", "42")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("hello42".to_string()))].into()))]
+#[case::add_string_string_suffix(r#"add("42", "!")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("42!".to_string()))].into()))]
+#[case::add_array_array("add([1, 2], [3])", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.into()), RuntimeValue::Number(2.into()), RuntimeValue::Number(3.into())]))].into()))]
+#[case::add_array_array_prefix("add([0], [1, 2])", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(0.into()), RuntimeValue::Number(1.into()), RuntimeValue::Number(2.into())]))].into()))]
 #[case::add_none_number("add(None, 5)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(5.into())].into()))]
 #[case::add_number_none("add(5, None)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(5.into())].into()))]
 #[case::add_bytes(r#"add(b"\x01", b"\x02") | len"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.into())].into()))]
@@ -3748,9 +3748,9 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 // add: array + array concatenation
 #[case::add_array_array("add(array(1, 2), array(3, 4)) | len", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(4.into())].into()))]
 // add: array + non-array appends element
-#[case::add_array_element("add(array(1, 2), 3) | len", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.into())].into()))]
+#[case::add_array_element("add(array(1, 2), array(3)) | len", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.into())].into()))]
 // add: non-array + array prepends element
-#[case::add_element_array("add(1, array(2, 3)) | len", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.into())].into()))]
+#[case::add_element_array("add(array(1), array(2, 3)) | len", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.into())].into()))]
 // add: dict + dict merges
 #[case::add_dict_dict("add(dict(), dict()) | type", vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("dict".to_string()))].into()))]
 // md5/sha256/sha512: None input → None output

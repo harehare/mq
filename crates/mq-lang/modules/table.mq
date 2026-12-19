@@ -102,7 +102,7 @@ def tables(md_nodes):
                         | current_row = [node]
                       end
                     else:
-                      current_row += node
+                      current_row += [node]
                 end
               elif (is_table_align(node)): current_align = node
               else: do
@@ -716,10 +716,10 @@ def transform_tables(md_nodes, f, only = None):
         do
           if (is_table_cell(node) && node.row == 0 && node.column == 0 && seen_align): flush()
           | if (is_table_align(node)): seen_align = true
-          | run += node
+          | run += [node]
         end
       else:
-        do flush() | out += node end
+        do flush() | out += [node] end
     end
   | flush()
   | out
@@ -736,7 +736,8 @@ end
 # Returns: array
 def to_markdown(table)
   _expect_table("to_markdown", "table", table)
-  | table[:header] + table[:align] + flatten(table[:rows])
+  | let align = table[:align]
+  | table[:header] + (if (is_array(align)): align else: [align]) + flatten(table[:rows])
 end
 
 # Convert a table structure into a CSV string with the specified delimiter.
