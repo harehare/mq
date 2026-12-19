@@ -2281,6 +2281,7 @@ impl Cli {
                 }
             }
         }
+        #[cfg_attr(not(feature = "http-import"), allow(unused_mut))]
         let mut policy = self.input.program.os_sandbox_policy(extra);
         // With every write allowed, the resolver creates what it needs itself on import.
         #[cfg(feature = "http-import")]
