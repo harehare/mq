@@ -324,19 +324,18 @@ impl UreqFetcher {
     /// Removes mutable-ref cached modules and their `mq.lock` entries, regardless of
     /// whether the lock check is currently enabled.
     ///
-    /// Takes the advisory lock and updates `mq.lock` before deleting anything, so a
-    /// failure leaves the cache intact.
+    /// Deletes the cache before touching `mq.lock`, so a failure keeps the pins.
     pub fn clear_cache(&self) -> Result<(), ModuleError> {
         self.with_lockfile_guard(|| {
+            let mutable_dir = self.cache_dir.join("mutable");
+            if mutable_dir.exists() {
+                std::fs::remove_dir_all(&mutable_dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
+            }
             if self.lockfile_path.exists() {
                 let mut lock = Self::load_lock(&self.lockfile_path)?;
                 lock.retain_versioned_only();
                 Self::save_lock(&self.lockfile_path, &lock)?;
                 *self.lockfile_cache.lock().unwrap() = Some(lock);
-            }
-            let mutable_dir = self.cache_dir.join("mutable");
-            if mutable_dir.exists() {
-                std::fs::remove_dir_all(&mutable_dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
             }
             Ok(())
         })
@@ -345,10 +344,15 @@ impl UreqFetcher {
     /// Removes all cached modules including versioned (tagged) ones, and resets `mq.lock`,
     /// regardless of whether the lock check is currently enabled.
     ///
-    /// Takes the advisory lock and resets `mq.lock` before deleting anything, so a
-    /// failure leaves the cache intact.
+    /// Deletes the cache before resetting `mq.lock`, so a failure keeps the pins.
     pub fn clear_all_cache(&self) -> Result<(), ModuleError> {
         self.with_lockfile_guard(|| {
+            for subdir in &["mutable", "versioned"] {
+                let dir = self.cache_dir.join(subdir);
+                if dir.exists() {
+                    std::fs::remove_dir_all(&dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
+                }
+            }
             if self.lockfile_path.exists() {
                 match std::fs::remove_file(&self.lockfile_path) {
                     Ok(()) => {}
@@ -360,12 +364,6 @@ impl UreqFetcher {
                 }
             }
             *self.lockfile_cache.lock().unwrap() = None;
-            for subdir in &["mutable", "versioned"] {
-                let dir = self.cache_dir.join(subdir);
-                if dir.exists() {
-                    std::fs::remove_dir_all(&dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
-                }
-            }
             let _ = std::fs::remove_file(self.lockfile_flock_path());
             Ok(())
         })
