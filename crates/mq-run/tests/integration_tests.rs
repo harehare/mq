@@ -3975,3 +3975,109 @@ fn test_section_flag_on_update_diff_renders_other_formats_whole() {
         .collect();
     assert_eq!(added, String::from_utf8(json).unwrap().lines().collect::<Vec<_>>());
 }
+
+/// Runs `mq` under `--sandbox=strict` with only the given grants and asserts the in-place update lands.
+#[cfg(target_os = "linux")]
+fn assert_sandboxed_in_place(grant: &Path, input: &Path, written: &Path) {
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--sandbox=strict", "-U", "-i"])
+        .arg(format!("--allow-write={}", grant.display()))
+        .arg(".h | upcase()")
+        .arg(input)
+        .assert()
+        .success();
+    assert_eq!(std::fs::read_to_string(written).unwrap(), "# TITLE\n");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_os_sandbox_in_place_through_symlink_with_file_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    std::fs::write(root.join("shared/intro.md"), "# title\n").unwrap();
+    std::os::unix::fs::symlink("../shared/intro.md", root.join("docs/intro.md")).unwrap();
+
+    let link = root.join("docs/intro.md");
+    assert_sandboxed_in_place(&link, &link, &root.join("shared/intro.md"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_os_sandbox_in_place_through_glob_with_file_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("docs/en")).unwrap();
+    std::fs::write(root.join("docs/en/intro.md"), "# title\n").unwrap();
+
+    assert_sandboxed_in_place(
+        &root.join("docs/en/intro.md"),
+        &root.join("docs/*/intro.md"),
+        &root.join("docs/en/intro.md"),
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_os_sandbox_output_through_symlink_with_file_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    std::fs::write(root.join("shared/intro.md"), "").unwrap();
+    std::os::unix::fs::symlink("../shared/intro.md", root.join("docs/intro.md")).unwrap();
+    let link = root.join("docs/intro.md");
+
+    cargo::cargo_bin_cmd!("mq")
+        .args(["--sandbox=strict", "-I", "null", "-o"])
+        .arg(&link)
+        .arg(format!("--allow-write={}", link.display()))
+        .arg(r##""# title""##)
+        .assert()
+        .success();
+    assert_eq!(
+        std::fs::read_to_string(root.join("shared/intro.md")).unwrap(),
+        "# title\n"
+    );
+}
+
+/// A grant whose parent is missing cannot be expressed, and the CLI must say so instead of claiming enforcement.
+#[cfg(target_os = "linux")]
+#[test]
+fn test_os_sandbox_reports_grant_with_missing_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let grant = root.join("build/docs");
+
+    let assert = cargo::cargo_bin_cmd!("mq")
+        .args(["--sandbox=strict", "-I", "null"])
+        .arg(format!("--allow-write={}", grant.display()))
+        .arg(format!(r#"mkdir("{}")"#, mq_str_path(&grant)))
+        .assert();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+
+    assert!(stderr.contains("not fully enforced"), "stderr: {stderr}");
+}
+
+/// A cold HTTP import under `--sandbox=networked` must get as far as the network, not fail writing its cache or lock files.
+#[cfg(all(target_os = "linux", feature = "http-import"))]
+#[test]
+fn test_os_sandbox_networked_http_import_can_write_cache_and_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let cache_home = root.join("cache");
+    std::fs::create_dir_all(&cache_home).unwrap();
+
+    let assert = cargo::cargo_bin_cmd!("mq")
+        .current_dir(&root)
+        .env("XDG_CACHE_HOME", &cache_home)
+        .args(["--sandbox=networked", "--allowed-domain=example.invalid", "-I", "null"])
+        .arg(r#"import "https://example.invalid/m.mq" | 1"#)
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+
+    assert!(!stderr.contains("Permission denied"), "stderr: {stderr}");
+    assert!(!stderr.contains("os error 13"), "stderr: {stderr}");
+}

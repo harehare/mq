@@ -802,6 +802,52 @@ impl ProgramArgs {
         }
     }
 
+    /// Builds the OS-level policy for `--sandbox` from the same grants as the in-process sandbox.
+    /// `extra_write` lists paths the CLI itself writes (`-o`, `--in-place`).
+    fn os_sandbox_policy(&self, extra_write: Vec<PathBuf>) -> crate::os_sandbox::Policy {
+        let unsafe_all = self.allow_all || matches!(self.sandbox, Some(SandboxProfile::Unsafe));
+        #[cfg(feature = "http-import")]
+        let allow_net_given = self.allow_net.is_some();
+        #[cfg(not(feature = "http-import"))]
+        let allow_net_given = false;
+        let net = unsafe_all
+            || allow_net_given
+            || matches!(self.sandbox, Some(SandboxProfile::Networked))
+            || self.http_import_requested();
+        let mut policy = crate::os_sandbox::Policy {
+            write_all: unsafe_all || self.allow_write.as_ref().is_some_and(|v| v.is_empty()),
+            write_paths: self.allow_write.clone().unwrap_or_default(),
+            net,
+            run: unsafe_all || self.allow_run.is_some(),
+        };
+        policy.write_paths.extend(extra_write);
+        policy
+    }
+
+    /// Paths the HTTP module resolver writes, to keep them writable under the OS sandbox.
+    #[cfg(feature = "http-import")]
+    fn http_import_write_paths(&self) -> Vec<PathBuf> {
+        let mut fetcher = mq_lang::UreqFetcher::default();
+        if self.no_lockfile {
+            fetcher.set_lockfile_enabled(false);
+        }
+        fetcher.set_lockfile_frozen(self.frozen);
+        if let Some(path) = &self.lockfile_path {
+            fetcher.set_lockfile_path(path.clone());
+        }
+        fetcher.sandbox_write_paths()
+    }
+
+    #[cfg(feature = "http-import")]
+    fn http_import_requested(&self) -> bool {
+        self.http_import_enabled()
+    }
+
+    #[cfg(not(feature = "http-import"))]
+    fn http_import_requested(&self) -> bool {
+        false
+    }
+
     /// Whether `--sandbox` enables HTTP module imports.
     #[cfg(feature = "http-import")]
     fn sandbox_enables_http_import(&self) -> bool {
@@ -2191,7 +2237,62 @@ impl Cli {
         }
 
         self.validate_output_options()?;
+        self.apply_os_sandbox();
         self.run_query()
+    }
+
+    /// Directories an atomic write to `path` creates its temporary file in: beside the
+    /// path, and beside its target when `path` is a symlink.
+    fn atomic_write_dirs(path: &Path) -> Vec<PathBuf> {
+        let parent_of = |p: &Path| {
+            p.parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .to_path_buf()
+        };
+        let mut dirs = vec![parent_of(path)];
+        if let Ok(real) = fs::canonicalize(path) {
+            let dir = parent_of(&real);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        dirs
+    }
+
+    /// Applies OS-level confinement under `--sandbox` before any input is processed.
+    /// Output targets stay writable. Warns and continues when the OS cannot enforce it.
+    fn apply_os_sandbox(&self) {
+        if self.input.program.sandbox.is_none() {
+            return;
+        }
+        let mut extra = Vec::new();
+        if let Some(out) = &self.output.output_file {
+            extra.extend(Self::atomic_write_dirs(out));
+        }
+        if self.output.in_place {
+            // Expanded globs match the original paths, so backups beside them are covered too.
+            let files = self.resolved_files().ok().flatten().or_else(|| self.files.clone());
+            for f in files.iter().flatten() {
+                if f.is_dir() {
+                    extra.push(f.clone());
+                } else {
+                    extra.extend(Self::atomic_write_dirs(f));
+                }
+            }
+        }
+        #[cfg(feature = "http-import")]
+        if self.input.program.http_import_enabled() {
+            extra.extend(self.input.program.http_import_write_paths());
+        }
+        if let Some(reason) = crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra)) {
+            let label = if self.use_color_stderr() {
+                "\x1b[1;33mwarning:\x1b[0m"
+            } else {
+                "warning:"
+            };
+            eprintln!("{label} OS-level sandbox not fully enforced ({reason}); only the in-process checks apply");
+        }
     }
 
     /// Runs the subcommands that take no query or input document, so none of the query
@@ -3687,6 +3788,16 @@ impl Cli {
     }
 
     /// Whether stdout output should be colorized. `NO_COLOR` wins over `--color=always`.
+    /// Like `use_color`, but decided by whether stderr is a terminal.
+    fn use_color_stderr(&self) -> bool {
+        match self.output.color {
+            ColorChoice::Never => false,
+            _ if Self::is_no_color() => false,
+            ColorChoice::Always => true,
+            ColorChoice::Auto => io::stderr().is_terminal() && std::env::var("TERM").map_or(true, |t| t != "dumb"),
+        }
+    }
+
     fn use_color(&self) -> bool {
         match self.output.color {
             ColorChoice::Never => false,

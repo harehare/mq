@@ -488,6 +488,48 @@ fn test_output_file_restricted_to_allow_write_paths(#[case] output: &str, #[case
     assert_eq!(cli.check_output_permitted().is_ok(), expected_ok);
 }
 
+fn os_policy(
+    sandbox: SandboxProfile,
+    allow_write: Option<Vec<PathBuf>>,
+    extra: Vec<PathBuf>,
+) -> crate::os_sandbox::Policy {
+    ProgramArgs {
+        sandbox: Some(sandbox),
+        allow_write,
+        ..Default::default()
+    }
+    .os_sandbox_policy(extra)
+}
+
+#[rstest]
+#[case::strict(SandboxProfile::Strict, false, false)]
+#[case::read_only(SandboxProfile::ReadOnly, false, false)]
+#[case::networked(SandboxProfile::Networked, true, false)]
+#[case::unsafe_all(SandboxProfile::Unsafe, true, true)]
+fn test_os_sandbox_policy_follows_profile(#[case] profile: SandboxProfile, #[case] net: bool, #[case] run: bool) {
+    let policy = os_policy(profile.clone(), None, vec![]);
+    assert_eq!(policy.net, net);
+    assert_eq!(policy.run, run);
+    assert_eq!(policy.write_all, profile == SandboxProfile::Unsafe);
+    assert!(policy.write_paths.is_empty());
+}
+
+#[test]
+fn test_os_sandbox_policy_write_grants() {
+    let dir = PathBuf::from("/tmp/mq-allowed");
+    let policy = os_policy(SandboxProfile::Strict, Some(vec![dir.clone()]), vec![]);
+    assert!(!policy.write_all);
+    assert_eq!(policy.write_paths, vec![dir.clone()]);
+
+    // `--allow-write` with no value means anywhere.
+    assert!(os_policy(SandboxProfile::Strict, Some(vec![]), vec![]).write_all);
+
+    // Output targets are added to the granted paths.
+    let out = PathBuf::from("/tmp/out");
+    let policy = os_policy(SandboxProfile::Strict, Some(vec![dir.clone()]), vec![out.clone()]);
+    assert_eq!(policy.write_paths, vec![dir, out]);
+}
+
 #[test]
 fn test_sandbox_strict_denies_everything() {
     let io = ProgramArgs {

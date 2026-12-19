@@ -134,6 +134,15 @@ $ mq -R -I null 'read_file("README.md") | len()'
 
 Pass a value (`--allow-read=./docs`) to restrict a permission to those paths, domains or commands. The `=` is required.
 
+Under `--sandbox` (and `MQ_SANDBOX`), Linux also confines the process with Landlock as a second layer. The kernel denies filesystem writes outside the granted paths (plus the `-o` and `--in-place` targets), TCP network access without `--allow-net`, and process execution without `--allow-run`, even if the in-process checks have a bug.
+
+Limits of the OS layer:
+
+- Reads are not restricted, so a script can still read files such as `~/.ssh` or the environment. Use `--allow-read` only as an in-process check, not as a secrecy guarantee.
+- Network is all or nothing. Host filtering by `--allow-net=DOMAIN` is enforced in-process only.
+- On macOS, Windows and kernels without Landlock (or without its network support), mq prints a warning and continues with the in-process checks only. Run untrusted input inside a container or VM there.
+- It is not applied in the REPL.
+
 `MQ_SANDBOX=strict|read-only` sets the default preset (for example in CI). It is ignored when `--sandbox` or any `--allow-*` flag is given, and other presets are rejected.
 
 ## Modules
