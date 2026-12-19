@@ -3599,6 +3599,20 @@ x
         kind: DocKind::Function,
     },
     BuiltinDoc {
+        name: "sleep",
+        aliases: &[],
+        description: "Pauses execution for the given number of seconds (supports fractional seconds).",
+        params: &["seconds"],
+        param_types: &["number"],
+        returns: "none",
+        examples: &[BuiltinExample {
+            code: r#"sleep(0)"#,
+            expected: r#"None"#,
+        }],
+        capability: None,
+        kind: DocKind::Function,
+    },
+    BuiltinDoc {
         name: "sort",
         aliases: &[],
         description: "Sorts the elements of the given array. Mixed types are ordered by type: none, bool, number, string, symbol, markdown, bytes, array, dict.",
