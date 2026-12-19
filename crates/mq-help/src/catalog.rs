@@ -849,8 +849,35 @@ mod tests {
     }
 
     /// Stub for the `test_now_ms` host function that the `test` module expects from the test runner.
-    fn register_test_clock(engine: &mut mq_lang::DefaultEngine) {
+    fn register_test_clock<IO: mq_lang::Io>(engine: &mq_lang::Engine<mq_lang::DefaultModuleResolver, IO>) {
         engine.register_fn("test_now_ms", || -> Result<i64, mq_lang::HostFunctionError> { Ok(0) });
+    }
+
+    /// Engine for `file-io` examples: the default engine denies all filesystem access, so
+    /// these run against an in-memory filesystem seeded with the files the examples name
+    /// (`hello.txt`, and a `docs/` tree for `walk_files`), with read and write granted the
+    /// way `--allow-read`/`--allow-write` grant them on the CLI.
+    fn file_example_engine() -> mq_lang::Engine<mq_lang::DefaultModuleResolver, mq_lang::SandboxedIo<mq_lang::MemIo>> {
+        let mem = mq_lang::MemIo::default()
+            .with_file("hello.txt", "hello")
+            .with_file("docs/a.md", "# A")
+            .with_file("docs/b.txt", "b")
+            .with_file("docs/sub/c.md", "# C");
+        // `read_dir` only surfaces directories made through `create_dir_all`, so register
+        // the subdirectory the seeded files live in.
+        mq_lang::Io::create_dir_all(&mem, std::path::Path::new("docs/sub")).expect("seed docs/sub");
+        let io = mq_lang::Shared::new(mq_lang::SandboxedIo::new(mem).allow_read(true).allow_write(true));
+        let mut engine = mq_lang::Engine::with_default_io(io);
+        register_test_clock(&engine);
+        engine.load_builtin_module();
+        engine
+    }
+
+    /// Whether `name` is a native function whose examples need the seeded filesystem above.
+    fn needs_file_example_engine(name: &str) -> bool {
+        BUILTIN_DOC
+            .function(name)
+            .is_some_and(|doc| doc.capability == Some("file-io"))
     }
 
     /// Every example shown by `mq help` is a real, runnable snippet; this evaluates each
@@ -862,11 +889,28 @@ mod tests {
 
         for entry in all_entries() {
             for example in &entry.examples {
-                let mut engine = mq_lang::DefaultEngine::default();
-                register_test_clock(&mut engine);
-                engine.load_builtin_module();
-                let input = vec![mq_lang::RuntimeValue::NONE].into_iter();
-                match engine.eval(&example.code, input) {
+                // A capability-gated function is absent from builds without its feature;
+                // its examples are still type-checked by `mq-check`, so skip evaluating
+                // them here instead of failing on an unregistered name.
+                if BUILTIN_DOC
+                    .function(&entry.name)
+                    .is_some_and(|doc| doc.capability.is_some())
+                    && !mq_lang::is_builtin_function(&entry.name)
+                {
+                    continue;
+                }
+                let result = if needs_file_example_engine(&entry.name) {
+                    let mut engine = file_example_engine();
+                    let input = vec![mq_lang::RuntimeValue::NONE].into_iter();
+                    engine.eval(&example.code, input)
+                } else {
+                    let mut engine = mq_lang::DefaultEngine::default();
+                    register_test_clock(&engine);
+                    engine.load_builtin_module();
+                    let input = vec![mq_lang::RuntimeValue::NONE].into_iter();
+                    engine.eval(&example.code, input)
+                };
+                match result {
                     Ok(values) => {
                         let mut rendered = values.into_iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ");
                         if cfg!(windows) && entry.name == "path_join" {
@@ -897,7 +941,7 @@ mod tests {
         for module in all_modules() {
             for example in &module.examples {
                 let mut engine = mq_lang::DefaultEngine::default();
-                register_test_clock(&mut engine);
+                register_test_clock(&engine);
                 engine.load_builtin_module();
                 let input = vec![mq_lang::RuntimeValue::NONE].into_iter();
                 match engine.eval(&example.code, input) {
