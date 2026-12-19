@@ -104,11 +104,8 @@ fn test_unary_math_functions(#[case] code: &str, #[case] should_succeed: bool) {
 
 #[rstest]
 #[case::add_numbers("1 + 2")]
-#[case::add_number_string("1 + \"string\"")]
 #[case::add_strings("\"hello\" + \"world\"")]
-#[case::add_string_number("\"value: \" + 42")] // String + number coercion
 #[case::add_arrays("[1, 2] + [3, 4]")] // Array concatenation
-#[case::add_mixed("1 + \"world\"")] // Number + string coercion
 #[case::sub("10 - 5")]
 #[case::mul("3 * 4")]
 #[case::mul_array_repeat("[1, 2] * 3")] // Array repetition
@@ -118,6 +115,15 @@ fn test_unary_math_functions(#[case] code: &str, #[case] should_succeed: bool) {
 fn test_arithmetic_operators(#[case] code: &str) {
     let result = check_types(code);
     assert!(result.is_empty(), "Code: {}\nResult: {:?}", code, result);
+}
+
+#[rstest]
+#[case::number_string("1 + \"string\"")]
+#[case::string_number("\"value: \" + 42")]
+#[case::array_scalar("[1, 2] + 3")]
+#[case::scalar_array("3 + [1, 2]")]
+fn test_add_rejects_mixed_operands(#[case] code: &str) {
+    assert!(!check_types(code).is_empty(), "Code: {}", code);
 }
 
 #[rstest]

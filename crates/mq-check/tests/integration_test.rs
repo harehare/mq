@@ -597,8 +597,8 @@ fn test_try_catch_error_binder_undefined_field() {
 #[rstest]
 #[case::add_strings(r#"def add(x, y): x + y; | add("hello", "world")"#, true)]
 #[case::add_numbers("def add(x, y): x + y; | add(1, 2)", true)]
-#[case::add_mixed_types(r#"def add(x, y): x + y; | add(1, "hello")"#, true)]
-#[case::add_mixed_types_reversed(r#"def add(x, y): x + y; | add("hello", 1)"#, true)] // string+any->string overload matches
+#[case::add_mixed_types(r#"def add(x, y): x + y; | add(1, "hello")"#, false)]
+#[case::add_mixed_types_reversed(r#"def add(x, y): x + y; | add("hello", 1)"#, false)]
 #[case::string_concat_in_fn(r#"def greet(name): "hello " + name; | greet("world")"#, true)]
 #[case::unary_negation("-42", true)]
 #[case::nested_polymorphic_ops("def calc(a, b): (a + b) * (a - b); | calc(3, 2)", true)]
@@ -695,10 +695,10 @@ fn test_unless_expression() {
 // User-Defined Function Type Checking
 
 #[rstest]
-#[case::arg_type_mismatch(r#"def add(x, y): x + y; | add(1, "hello")"#, true)]
-#[case::return_type_propagation(r#"def get_num(): 42; | get_num() + "hello""#, true)]
+#[case::arg_type_mismatch(r#"def add(x, y): x + y; | add(1, "hello")"#, false)]
+#[case::return_type_propagation(r#"def get_num(): 42; | get_num() + "hello""#, false)]
 #[case::chained_calls(r#"def double(x): x + x; | def negate(x): 0 - x; | double(negate(1))"#, true)]
-#[case::string_plus_number(r#"def greet(): "hello"; | greet() + 1"#, true)]
+#[case::string_plus_number(r#"def greet(): "hello"; | greet() + 1"#, false)]
 #[case::string_minus_number(r#"def greet(): "hello"; | greet() - 1"#, false)]
 #[case::recursive_factorial("def factorial(n): if (n == 0): 1 else: n * factorial(n - 1);;", true)]
 #[case::single_param_type_mismatch(r#"def a(v): v + 1; | a(true)"#, false)]
@@ -727,7 +727,7 @@ fn test_user_function_type_checking(#[case] code: &str, #[case] should_succeed: 
 #[case::number_mul_string(r#"3 * "x""#, true, "number * string repeats the string")]
 #[case::string_minus_number(r#""abc" - 1"#, false, "string - number")]
 #[case::string_div_number(r#""abc" / 2"#, false, "string / number")]
-#[case::number_add_string(r#"1 + "world""#, true, "number + string")]
+#[case::number_add_string(r#"1 + "world""#, false, "number + string")]
 #[case::string_mul_string(r#""a" * "b""#, false, "string * string")]
 #[case::string_div_string(r#""a" / "b""#, false, "string / string")]
 #[case::string_minus_string(r#""a" - "b""#, false, "string - string")]
@@ -738,7 +738,7 @@ fn test_user_function_type_checking(#[case] code: &str, #[case] should_succeed: 
 #[case::number_div_number("10 / 2", true, "number / number is valid")]
 #[case::number_mul_number("3 * 4", true, "number * number is valid")]
 #[case::string_add_string(r#""hello" + "world""#, true, "string + string is valid")]
-#[case::string_add_number(r#""hello" + 42"#, true, "string + number coercion is valid")]
+#[case::string_add_number(r#""hello" + 42"#, false, "string + number is rejected")]
 fn test_binary_op_type_errors(#[case] code: &str, #[case] should_succeed: bool, #[case] description: &str) {
     let result = check_types(code);
     assert_eq!(
@@ -827,18 +827,14 @@ fn test_equality_op_type_errors(#[case] code: &str, #[case] should_succeed: bool
 #[case::let_num_minus_string(r#"let x = 1 | x - "str""#, false, "let number binding minus string")]
 #[case::let_num_mul_string(r#"let x = 1 | x * "str""#, true, "let number binding times string repeats it")]
 #[case::let_num_div_string(r#"let x = 1 | x / "str""#, false, "let number binding div string")]
-#[case::let_num_plus_string(r#"let x = 1 | x + "str""#, true, "let number binding plus string")]
+#[case::let_num_plus_string(r#"let x = 1 | x + "str""#, false, "let number binding plus string")]
 #[case::let_string_minus_num(r#"let x = "hello" | x - 1"#, false, "let string binding minus number")]
 #[case::let_string_div_num(r#"let x = "hello" | x / 2"#, false, "let string binding div number")]
 #[case::let_string_mul_string(r#"let x = "hello" | x * "world""#, false, "let string binding times string")]
 #[case::let_num_minus_num("let x = 10 | x - 3", true, "let number binding minus number is valid")]
 #[case::let_num_mul_num("let x = 3 | x * 4", true, "let number binding times number is valid")]
 #[case::let_string_add_string(r#"let x = "hello" | x + " world""#, true, "let string binding concat is valid")]
-#[case::let_string_add_num(
-    r#"let x = "count: " | x + 42"#,
-    true,
-    "let string binding plus number coercion is valid"
-)]
+#[case::let_string_add_num(r#"let x = "count: " | x + 42"#, false, "let string binding plus number is rejected")]
 fn test_let_binding_type_errors(#[case] code: &str, #[case] should_succeed: bool, #[case] description: &str) {
     let result = check_types(code);
     assert_eq!(
@@ -1397,10 +1393,10 @@ fn test_union_consistent_return_type_ok(#[case] code: &str, #[case] description:
 
 #[test]
 fn test_match_union_type_propagation() {
-    let result = check_types(r#"let x = match (42): | 0: "zero" | 1: 100 | _: 200 end | x + 1"#);
+    let result = check_types(r#"let x = match (42): | 0: "zero" | 1: 100 | _: 200 end | x * 2"#);
     assert!(
         result.is_empty(),
-        "match with union type (string|number) is valid with +: {:?}",
+        "match with union type (string|number) is valid with *: {:?}",
         result
     );
 }
@@ -2562,13 +2558,11 @@ fn test_field_guards(#[case] code: &str, #[case] should_succeed: bool, #[case] d
 // A union operand is checked member by member: when every member is valid the result is the union
 // of what each member returns, and only a member without an overload is an error.
 #[rstest]
-#[case::try_add(r#"let x = try: 42 catch: "string"; | x + 1"#)]
 #[case::try_multiply(r#"let x = try: 100 catch: "error"; | x * 2"#)]
-#[case::if_add(r#"let x = if (true): 42 else: "string"; | x + 1"#)]
 #[case::if_multiply(r#"let x = if (false): 100 else: "fail"; | x * 2"#)]
-#[case::elif_add(r#"let x = if (true): 1 elif (false): "text" else: 2; | x + 1"#)]
-#[case::loop_add(r#"let x = loop: if (true): 1 else: "str";; | x + 1"#)]
-#[case::loop_break_add(r#"let x = loop: if (true): break: 42 else: break: "str";; | x + 1"#)]
+#[case::elif_multiply(r#"let x = if (true): 1 elif (false): "text" else: 2; | x * 2"#)]
+#[case::loop_multiply(r#"let x = loop: if (true): 1 else: "str";; | x * 2"#)]
+#[case::loop_break_multiply(r#"let x = loop: if (true): break: 42 else: break: "str";; | x * 2"#)]
 fn test_union_operand_with_valid_members_is_accepted(#[case] code: &str) {
     let result = check_types(code);
     assert!(result.is_empty(), "every member is valid: {:?}", result);

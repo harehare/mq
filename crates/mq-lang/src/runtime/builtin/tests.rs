@@ -146,6 +146,16 @@ fn test_eval_builtin(#[case] func_name: &str, #[case] args: Args, #[case] expect
         Error::Runtime("word_wrap: width must be a positive integer, got 0".to_string()))]
 #[case("add", vec![RuntimeValue::Boolean(true), RuntimeValue::Number(1.0.into())].into(),
         Error::InvalidTypes("add".to_string(), vec![RuntimeValue::Boolean(true), RuntimeValue::Number(1.0.into())]))]
+#[case("add", vec![RuntimeValue::String(Shared::new("a".into())), RuntimeValue::Number(1.0.into())].into(),
+        Error::InvalidTypes("add".to_string(), vec![RuntimeValue::String(Shared::new("a".into())), RuntimeValue::Number(1.0.into())]))]
+#[case("add", vec![RuntimeValue::Number(1.0.into()), RuntimeValue::String(Shared::new("a".into()))].into(),
+        Error::InvalidTypes("add".to_string(), vec![RuntimeValue::Number(1.0.into()), RuntimeValue::String(Shared::new("a".into()))]))]
+#[case("add", vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.0.into())])), RuntimeValue::Number(1.0.into())].into(),
+        Error::InvalidTypes("add".to_string(), vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.0.into())])), RuntimeValue::Number(1.0.into())]))]
+#[case("add", vec![RuntimeValue::Number(1.0.into()), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.0.into())]))].into(),
+        Error::InvalidTypes("add".to_string(), vec![RuntimeValue::Number(1.0.into()), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.0.into())]))]))]
+#[case("add", vec![RuntimeValue::String(Shared::new("a".into())), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.0.into())]))].into(),
+        Error::InvalidTypes("add".to_string(), vec![RuntimeValue::String(Shared::new("a".into())), RuntimeValue::Array(Shared::new(vec![RuntimeValue::Number(1.0.into())]))]))]
 #[case("unicode_normalize", vec![RuntimeValue::String(Shared::new("abc".into())), RuntimeValue::String(Shared::new("bogus".into()))].into(),
         Error::Runtime("unicode_normalize: invalid normalization form `bogus`, expected one of \"nfc\", \"nfd\", \"nfkc\", \"nfkd\"".to_string()))]
 fn test_eval_builtin_errors(#[case] func_name: &str, #[case] args: Args, #[case] expected_error: Error) {

@@ -1259,7 +1259,7 @@ fn test_builtin_cache_runtime_error_preserves_source(#[case] query: &str, #[case
 #[rstest]
 #[case("undefined_fn()", "undefined_fn")]
 #[case("1 | undefined_fn()", "undefined_fn")]
-#[case("add(1) | unknown_fn()", "unknown_fn")]
+#[case("add(\"a\") | unknown_fn()", "unknown_fn")]
 fn test_builtin_cache_runtime_error_token_location_correct(#[case] query: &str, #[case] expected_ident: &str) {
     let mut engine1 = DefaultEngine::default();
     engine1.load_builtin_module();

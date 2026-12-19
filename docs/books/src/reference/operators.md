@@ -23,6 +23,31 @@ Binary operators, from tightest to loosest. All are left-associative.
 a * b @ :h1       # => a * (b @ :h1)
 ```
 
+## Addition (`+`)
+
+`+` maps to the `add(a, b)` builtin. Both operands must be of the same kind. Any other mix is a runtime error, and `mq check` reports it before the query runs.
+
+| Operands | Result |
+| :--- | :--- |
+| Number + Number | Sum |
+| String + String | Concatenation |
+| Array + Array | Concatenation |
+| Dict + Dict | Merge, the right side wins on a shared key |
+| Bytes + Bytes | Concatenation |
+| Markdown + Markdown, Markdown + String | Concatenates the node text |
+| `None` + any value | The value (`None` is the identity, on either side) |
+
+```mq
+"a" + "b"            # => "ab"
+[1, 2] + [3]         # => [1, 2, 3]
+None + 1             # => 1
+"n=" + to_string(1)  # => "n=1"
+s"n=${1}"            # => "n=1"
+[1, 2] << 3          # => [1, 2, 3]
+```
+
+Mixing a string with a number, or an array with a scalar, is an error. Convert with `to_string`, use string interpolation, wrap the element in an array (`[1, 2] + [3]`), or use `<<` and `>>` to append and prepend.
+
 ## Pipe Operator
 
 A functional operator that allows chaining multiple filter operations together.

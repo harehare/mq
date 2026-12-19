@@ -3117,12 +3117,8 @@ pub(crate) fn can_add_in_place(value: &RuntimeValue) -> bool {
 pub(crate) fn add_in_place(target: &mut RuntimeValue, rhs: &RuntimeValue) -> Result<bool, Error> {
     match (target, rhs) {
         (RuntimeValue::String(s), RuntimeValue::String(suffix)) => runtime_value::string_mut(s).push_str(suffix),
-        (RuntimeValue::String(s), RuntimeValue::Number(n)) => runtime_value::string_mut(s).push_str(&n.to_string()),
         (RuntimeValue::Array(array), RuntimeValue::Array(other)) => {
             runtime_value::array_mut(array).extend_from_slice(other);
-        }
-        (RuntimeValue::Array(array), elem) => {
-            runtime_value::array_mut(array).push(elem.clone());
         }
         (RuntimeValue::Dict(dict), RuntimeValue::Dict(other)) => {
             runtime_value::dict_mut(dict).extend(other.iter().map(|(key, value)| (*key, value.clone())));
@@ -3142,11 +3138,6 @@ fn add_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
             runtime_value::string_mut(s1).push_str(s2);
             Ok(std::mem::take(s1).into())
         }
-        [RuntimeValue::String(s), RuntimeValue::Number(n)] => {
-            runtime_value::string_mut(s).push_str(n.to_string().as_str());
-            Ok(std::mem::take(s).into())
-        }
-        [RuntimeValue::Number(n), RuntimeValue::String(s)] => Ok(format!("{}{}", n, s).into()),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
             .markdown_node()
             .map(|md| Ok(node.update_markdown_value(format!("{}{}", md.value(), s).as_str())))
@@ -3178,20 +3169,6 @@ fn add_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
             a_mut.reserve(a2.len());
             a_mut.extend_from_slice(a2);
             Ok(RuntimeValue::Array(a))
-        }
-        [RuntimeValue::Array(a1), a2] => {
-            let mut a = std::mem::take(a1);
-            let a_mut = runtime_value::array_mut(&mut a);
-            a_mut.reserve(1);
-            a_mut.push(std::mem::take(a2));
-            Ok(RuntimeValue::Array(a))
-        }
-        [v, RuntimeValue::Array(a)] => {
-            let mut arr = Vec::with_capacity(a.len().saturating_add(1));
-            arr.push(std::mem::take(v));
-            arr.extend(Shared::unwrap_or_clone(std::mem::take(a)));
-
-            Ok(RuntimeValue::Array(Shared::new(arr)))
         }
         [RuntimeValue::Dict(d1), RuntimeValue::Dict(d2)] => {
             let mut result = std::mem::take(d1);
