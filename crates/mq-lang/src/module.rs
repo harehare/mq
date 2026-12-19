@@ -206,7 +206,8 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         loaded_modules.insert(Module::TOP_LEVEL_MODULE_ID);
         let mut module_names = Arena::new(10);
         module_names.alloc(Module::TOP_LEVEL_MODULE.into());
-        module_names.alloc(Module::BUILTIN_MODULE.into());
+        let builtin_id = module_names.alloc(Module::BUILTIN_MODULE.into());
+        debug_assert_eq!(builtin_id, Module::BUILTIN_MODULE_ID);
 
         Self {
             loaded_modules,

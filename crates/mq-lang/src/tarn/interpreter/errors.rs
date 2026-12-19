@@ -34,8 +34,11 @@ pub(crate) enum VmError {
     ZeroDivision,
     /// Carries the type name of the value that was called.
     NotCallable(Box<str>),
+    /// A builtin was given a non-function where it calls one.
     NotCallableArgument {
+        /// The builtin the user called.
         function: Ident,
+        /// Type name of the value that was passed.
         actual: Box<str>,
     },
     /// `next`/`send` was given a value that is not a coroutine.
