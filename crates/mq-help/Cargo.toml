@@ -26,4 +26,4 @@ mq-syntax = {workspace = true, features = ["cst"], optional = true}
 serde = {workspace = true, features = ["derive"], optional = true}
 
 [dev-dependencies]
-mq-lang = {workspace = true, features = ["html-parse"]}
+mq-lang = {workspace = true, features = ["html-parse", "mock-io", "file-io"]}
