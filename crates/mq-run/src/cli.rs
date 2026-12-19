@@ -835,7 +835,7 @@ impl ProgramArgs {
         if let Some(path) = &self.lockfile_path {
             fetcher.set_lockfile_path(path.clone());
         }
-        fetcher.sandbox_write_paths()
+        fetcher.sandbox_write_paths(self.clear_cache || self.refresh_modules)
     }
 
     #[cfg(feature = "http-import")]
@@ -2281,11 +2281,13 @@ impl Cli {
                 }
             }
         }
+        let mut policy = self.input.program.os_sandbox_policy(extra);
+        // With every write allowed, the resolver creates what it needs itself on import.
         #[cfg(feature = "http-import")]
-        if self.input.program.http_import_enabled() {
-            extra.extend(self.input.program.http_import_write_paths());
+        if !policy.write_all && self.input.program.http_import_enabled() {
+            policy.write_paths.extend(self.input.program.http_import_write_paths());
         }
-        if let Some(reason) = crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra)) {
+        if let Some(reason) = crate::os_sandbox::apply(&policy) {
             let label = if self.use_color_stderr() {
                 "\x1b[1;33mwarning:\x1b[0m"
             } else {

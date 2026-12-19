@@ -294,14 +294,15 @@ impl UreqFetcher {
     /// Paths a fetch needs to write, for confining the process to exactly these.
     ///
     /// Creates the module cache directory and the advisory lock file first, so a
-    /// sandbox can grant them by name. The lockfile's directory is included only when
-    /// the lockfile can gain entries, because it is replaced through a sibling temp file.
-    pub fn sandbox_write_paths(&self) -> Vec<std::path::PathBuf> {
+    /// sandbox can grant them by name. Only an existing `mq.lock` is granted, never its
+    /// directory, so the project stays read-only. `maintenance` adds the lock paths that
+    /// `--refresh-modules` and `--clear-cache` need even when the lock check is off.
+    pub fn sandbox_write_paths(&self, maintenance: bool) -> Vec<std::path::PathBuf> {
         let mut paths = Vec::new();
         if std::fs::create_dir_all(&self.cache_dir).is_ok() {
             paths.push(self.cache_dir.clone());
         }
-        if !self.lockfile_enabled {
+        if !self.lockfile_enabled && !maintenance {
             return paths;
         }
         let flock = self.lockfile_flock_path();
@@ -314,51 +315,58 @@ impl UreqFetcher {
         if created {
             paths.push(flock);
         }
-        if !self.lockfile_frozen {
-            let dir = self
-                .lockfile_path
-                .parent()
-                .filter(|d| !d.as_os_str().is_empty())
-                .unwrap_or(std::path::Path::new("."));
-            paths.push(dir.to_path_buf());
+        if (maintenance || !self.lockfile_frozen) && self.lockfile_path.exists() {
+            paths.push(self.lockfile_path.clone());
         }
         paths
     }
 
     /// Removes mutable-ref cached modules and their `mq.lock` entries, regardless of
     /// whether the lock check is currently enabled.
+    ///
+    /// Takes the advisory lock and updates `mq.lock` before deleting anything, so a
+    /// failure leaves the cache intact.
     pub fn clear_cache(&self) -> Result<(), ModuleError> {
-        let mutable_dir = self.cache_dir.join("mutable");
-        if mutable_dir.exists() {
-            std::fs::remove_dir_all(&mutable_dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
-        }
         self.with_lockfile_guard(|| {
-            if !self.lockfile_path.exists() {
-                return Ok(());
+            if self.lockfile_path.exists() {
+                let mut lock = Self::load_lock(&self.lockfile_path)?;
+                lock.retain_versioned_only();
+                Self::save_lock(&self.lockfile_path, &lock)?;
+                *self.lockfile_cache.lock().unwrap() = Some(lock);
             }
-            let mut lock = Self::load_lock(&self.lockfile_path)?;
-            lock.retain_versioned_only();
-            Self::save_lock(&self.lockfile_path, &lock)?;
-            *self.lockfile_cache.lock().unwrap() = Some(lock);
+            let mutable_dir = self.cache_dir.join("mutable");
+            if mutable_dir.exists() {
+                std::fs::remove_dir_all(&mutable_dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
+            }
             Ok(())
         })
     }
 
-    /// Removes all cached modules including versioned (tagged) ones, and deletes `mq.lock`,
+    /// Removes all cached modules including versioned (tagged) ones, and resets `mq.lock`,
     /// regardless of whether the lock check is currently enabled.
+    ///
+    /// Takes the advisory lock and resets `mq.lock` before deleting anything, so a
+    /// failure leaves the cache intact.
     pub fn clear_all_cache(&self) -> Result<(), ModuleError> {
-        for subdir in &["mutable", "versioned"] {
-            let dir = self.cache_dir.join(subdir);
-            if dir.exists() {
-                std::fs::remove_dir_all(&dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
-            }
-        }
         self.with_lockfile_guard(|| {
             if self.lockfile_path.exists() {
-                std::fs::remove_file(&self.lockfile_path).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
+                match std::fs::remove_file(&self.lockfile_path) {
+                    Ok(()) => {}
+                    // Deleting needs write access to the directory; emptying the file does not.
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                        Self::save_lock(&self.lockfile_path, &super::lockfile::ModuleLock::default())?;
+                    }
+                    Err(e) => return Err(ModuleError::IOError(e.to_string().into())),
+                }
+            }
+            *self.lockfile_cache.lock().unwrap() = None;
+            for subdir in &["mutable", "versioned"] {
+                let dir = self.cache_dir.join(subdir);
+                if dir.exists() {
+                    std::fs::remove_dir_all(&dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
+                }
             }
             let _ = std::fs::remove_file(self.lockfile_flock_path());
-            *self.lockfile_cache.lock().unwrap() = None;
             Ok(())
         })
     }
@@ -419,8 +427,16 @@ impl UreqFetcher {
             std::fs::create_dir_all(parent).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
         }
         let tmp_path = path.with_extension("lock.tmp");
-        std::fs::write(&tmp_path, lock.to_json()).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
-        std::fs::rename(&tmp_path, path).map_err(|e| ModuleError::IOError(e.to_string().into()))
+        let written = std::fs::write(&tmp_path, lock.to_json()).and_then(|()| std::fs::rename(&tmp_path, path));
+        match written {
+            Ok(()) => Ok(()),
+            // A sandbox that grants only `mq.lock` forbids the sibling temp file, so write in place.
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && path.exists() => {
+                let _ = std::fs::remove_file(&tmp_path);
+                std::fs::write(path, lock.to_json()).map_err(|e| ModuleError::IOError(e.to_string().into()))
+            }
+            Err(e) => Err(ModuleError::IOError(e.to_string().into())),
+        }
     }
 
     /// System temp dir, not next to `mq.lock`, so no stray sidecar file is left in the
@@ -1433,30 +1449,36 @@ mod tests {
 
     #[cfg(feature = "http-import-ureq")]
     #[rstest]
-    #[case::lock_updatable(true, false, true, true)]
-    #[case::frozen(true, true, true, false)]
-    #[case::lock_disabled(false, false, false, false)]
+    #[case::lock_updatable(true, false, false, true, true)]
+    #[case::frozen(true, true, false, true, false)]
+    #[case::lock_disabled(false, false, false, false, false)]
+    #[case::maintenance_lock_disabled(false, false, true, true, true)]
+    #[case::maintenance_frozen(true, true, true, true, true)]
     fn test_sandbox_write_paths(
         #[case] lock_enabled: bool,
         #[case] frozen: bool,
+        #[case] maintenance: bool,
         #[case] has_flock: bool,
-        #[case] has_lock_dir: bool,
+        #[case] has_lockfile: bool,
     ) {
         let dir = TempDir::new().unwrap();
         let cache = dir.path().join("cache");
         let lock_dir = dir.path().join("project");
+        std::fs::create_dir_all(&lock_dir).unwrap();
+        std::fs::write(lock_dir.join("mq.lock"), "{}").unwrap();
         let mut fetcher = UreqFetcher::default();
         fetcher.set_cache_dir(cache.clone());
         fetcher.set_lockfile_path(lock_dir.join("mq.lock"));
         fetcher.set_lockfile_enabled(lock_enabled);
         fetcher.set_lockfile_frozen(frozen);
 
-        let paths = fetcher.sandbox_write_paths();
+        let paths = fetcher.sandbox_write_paths(maintenance);
 
         assert!(cache.is_dir());
         assert!(paths.contains(&cache));
         assert_eq!(paths.contains(&fetcher.lockfile_flock_path()), has_flock);
         assert_eq!(fetcher.lockfile_flock_path().exists(), has_flock);
-        assert_eq!(paths.contains(&lock_dir), has_lock_dir);
+        assert_eq!(paths.contains(&lock_dir.join("mq.lock")), has_lockfile);
+        assert!(!paths.contains(&lock_dir));
     }
 }
