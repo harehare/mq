@@ -265,6 +265,11 @@ def test_regex_replace_named_captures():
   | assert_eq(result, "06/2024")
 end
 
+def test_regex_replace_non_function():
+  let result = try: regex_replace("hello", "[0-9]", "b") catch(e): e["message"]
+  | assert(starts_with(result, "regex_replace: third argument must be a function"))
+end
+
 # Selector tests
 # @parametrize([[42, true, 42], [42, false, None]])
 def test_select(value, cond, expected):
