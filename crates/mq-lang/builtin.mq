@@ -794,15 +794,33 @@ def is_em(md): to_md_name(md) == "emphasis";
 
 # Checks if markdown is html
 #
+# Example:
+# ```
+# to_markdown("<div>x</div>") | first() | is_html()
+# #=> true
+# ```
+#
 # Returns: bool
 def is_html(md): to_md_name(md) == "html";
 
 # Checks if markdown is yaml
 #
+# Example:
+# ```
+# to_markdown("---\na: 1\n---\n") | first() | is_yaml()
+# #=> true
+# ```
+#
 # Returns: bool
 def is_yaml(md): to_md_name(md) == "yaml";
 
 # Checks if markdown is toml
+#
+# Example:
+# ```
+# to_markdown("+++\nb = 1\n+++\n") | first() | is_toml()
+# #=> true
+# ```
 #
 # Returns: bool
 def is_toml(md): to_md_name(md) == "toml";
@@ -842,30 +860,66 @@ def is_list(list): to_md_name(list) == "list";
 
 # Checks if markdown is MDX Flow Expression
 #
+# Example:
+# ```
+# to_mdx("{1 + 1}")[0] | is_mdx_flow_expression()
+# #=> true
+# ```
+#
 # Returns: bool
 def is_mdx_flow_expression(mdx): to_md_name(mdx) == "mdx_flow_expression";
 
 # Checks if markdown is MDX Jsx Flow Element
+#
+# Example:
+# ```
+# to_mdx("<Foo />")[0] | is_mdx_jsx_flow_element()
+# #=> true
+# ```
 #
 # Returns: bool
 def is_mdx_jsx_flow_element(mdx): to_md_name(mdx) == "mdx_jsx_flow_element";
 
 # Checks if markdown is MDX Jsx Text Element
 #
+# Example:
+# ```
+# to_mdx("Hello <b>world</b>.")[1] | is_mdx_jsx_text_element()
+# #=> true
+# ```
+#
 # Returns: bool
 def is_mdx_jsx_text_element(mdx): to_md_name(mdx) == "mdx_jsx_text_element";
 
 # Checks if markdown is MDX Text Expression
+#
+# Example:
+# ```
+# to_mdx("Value is {1 + 1}.")[1] | is_mdx_text_expression()
+# #=> true
+# ```
 #
 # Returns: bool
 def is_mdx_text_expression(mdx): to_md_name(mdx) == "mdx_text_expression";
 
 # Checks if markdown is MDX Js Esm
 #
+# Example:
+# ```
+# to_mdx("export const a = 1")[0] | is_mdx_js_esm()
+# #=> true
+# ```
+#
 # Returns: bool
 def is_mdx_js_esm(mdx): to_md_name(mdx) == "mdx_js_esm";
 
 # Checks if markdown is MDX
+#
+# Example:
+# ```
+# to_mdx("<Foo />")[0] | is_mdx()
+# #=> true
+# ```
 #
 # Returns: bool
 def is_mdx(mdx):
@@ -3344,6 +3398,12 @@ end
 
 # Returns true if the number is an integer.
 #
+# Example:
+# ```
+# is_integer(3)
+# #=> true
+# ```
+#
 # Returns: bool
 def is_integer(n): is_number(n) && !is_nan(n) && n == floor(n);
 
@@ -3558,35 +3618,77 @@ end
 
 # Returns true if the string is non-empty and consists only of letters.
 #
+# Example:
+# ```
+# is_alpha("abc")
+# #=> true
+# ```
+#
 # Returns: bool
 def is_alpha(s): is_string(s) && test(s, "^[^\\W\\d_]+$");
 
 # Returns true if the string is non-empty and consists only of ASCII digits.
+#
+# Example:
+# ```
+# is_digit("123")
+# #=> true
+# ```
 #
 # Returns: bool
 def is_digit(s): is_string(s) && test(s, "^[0-9]+$");
 
 # Returns true if the string is non-empty and consists only of letters and digits.
 #
+# Example:
+# ```
+# is_alnum("a1")
+# #=> true
+# ```
+#
 # Returns: bool
 def is_alnum(s): is_string(s) && test(s, "^[^\\W_]+$");
 
 # Returns true if the string is non-empty and consists only of whitespace.
+#
+# Example:
+# ```
+# is_space(" ")
+# #=> true
+# ```
 #
 # Returns: bool
 def is_space(s): is_string(s) && test(s, "^\\s+$");
 
 # Returns true if the string contains only ASCII characters.
 #
+# Example:
+# ```
+# is_ascii("abc")
+# #=> true
+# ```
+#
 # Returns: bool
 def is_ascii(s): is_string(s) && test(s, "^[\\x00-\\x7F]*$");
 
 # Returns true if the string has cased letters and all of them are uppercase.
 #
+# Example:
+# ```
+# is_upper("ABC")
+# #=> true
+# ```
+#
 # Returns: bool
 def is_upper(s): is_string(s) && s == upcase(s) && s != downcase(s);
 
 # Returns true if the string has cased letters and all of them are lowercase.
+#
+# Example:
+# ```
+# is_lower("abc")
+# #=> true
+# ```
 #
 # Returns: bool
 def is_lower(s): is_string(s) && s == downcase(s) && s != upcase(s);
