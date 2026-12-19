@@ -1,5 +1,5 @@
 use clap::{CommandFactory, Parser, Subcommand};
-use colored::Colorize;
+use colored::{Color, Colorize};
 use miette::IntoDiagnostic;
 use miette::WrapErr;
 use miette::miette;
@@ -350,6 +350,16 @@ pub enum ErrorFormat {
     Human,
     /// Single-line JSON object via `miette::JSONReportHandler`, for CI/tooling.
     Json,
+}
+
+fn paint(text: &str, color: Color, bold: bool, enabled: bool) -> String {
+    if !enabled {
+        return text.to_string();
+    }
+
+    let bold = if bold { "\x1b[1m" } else { "" };
+
+    format!("{bold}\x1b[{}m{text}\x1b[0m", color.to_fg_str())
 }
 
 /// When to colorize output, set via `--color`.
@@ -2206,6 +2216,8 @@ impl Cli {
 
     /// Runs the command or query.
     pub fn run(&self) -> miette::Result<()> {
+        colored::control::set_override(self.use_color());
+
         if let Some(result) = self.run_standalone_command() {
             return result;
         }
@@ -2250,11 +2262,7 @@ impl Cli {
             }
         }
         if let Some(reason) = crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra)) {
-            let label = if self.use_color_stderr() {
-                "\x1b[1;33mwarning:\x1b[0m"
-            } else {
-                "warning:"
-            };
+            let label = paint("warning:", Color::Yellow, true, self.use_color_stderr());
             eprintln!("{label} OS-level sandbox not fully enforced ({reason}); only the in-process checks apply");
         }
     }
@@ -2263,30 +2271,23 @@ impl Cli {
     /// input/output flag validation applies to them.
     fn run_standalone_command(&self) -> Option<miette::Result<()>> {
         match self.commands.as_ref()? {
-            Commands::Subcommands { json } => {
-                // `colored` decides on its own; apply `--color` before formatting. Safe here: no parallel work yet.
-                colored::control::set_override(self.use_color());
-                Some(Self::run_commands(*json))
-            }
+            Commands::Subcommands { json } => Some(Self::run_commands(*json)),
             Commands::Completion { shell } => Some(Self::generate_completion(shell)),
             Commands::Help {
                 name,
                 search,
                 json,
                 markdown,
-            } => {
-                colored::control::set_override(self.use_color());
-                Some(match search {
-                    Some(word) => Self::run_help_list(
-                        help::search(word),
-                        word,
-                        format!("no entry matches `{word}`"),
-                        *json,
-                        *markdown,
-                    ),
-                    None => Self::run_help(name.as_deref(), *json, *markdown),
-                })
-            }
+            } => Some(match search {
+                Some(word) => Self::run_help_list(
+                    help::search(word),
+                    word,
+                    format!("no entry matches `{word}`"),
+                    *json,
+                    *markdown,
+                ),
+                None => Self::run_help(name.as_deref(), *json, *markdown),
+            }),
             Commands::Compile {
                 query,
                 from_file,
@@ -2325,10 +2326,7 @@ impl Cli {
                     category,
                     json,
                     refresh,
-                } => {
-                    colored::control::set_override(self.use_color());
-                    Self::module_search(terms, category.as_deref(), *json, *refresh)
-                }
+                } => Self::module_search(terms, category.as_deref(), *json, *refresh),
             }),
             #[cfg(feature = "debugger")]
             Commands::Dap => Some(mq_dap::start().map_err(|e| miette!(e.to_string()))),
@@ -4209,25 +4207,25 @@ impl Cli {
 
         let diff_text = mq_lang::text_diff::unified(original, rendered, &label);
 
-        // Raw ANSI, not `colored::Colorize`; it auto-disables on non-tty stdout, but -C should force color.
         let colorize = self.use_color();
         let mut out = String::with_capacity(diff_text.len());
+
         for line in diff_text.lines() {
-            if colorize && line.starts_with('+') && !line.starts_with("+++") {
-                out.push_str("\x1b[32m");
-                out.push_str(line);
-                out.push_str("\x1b[0m");
-            } else if colorize && line.starts_with('-') && !line.starts_with("---") {
-                out.push_str("\x1b[31m");
-                out.push_str(line);
-                out.push_str("\x1b[0m");
-            } else if colorize && line.starts_with("@@") {
-                out.push_str("\x1b[36m");
-                out.push_str(line);
-                out.push_str("\x1b[0m");
+            let color = if line.starts_with('+') && !line.starts_with("+++") {
+                Some(Color::Green)
+            } else if line.starts_with('-') && !line.starts_with("---") {
+                Some(Color::Red)
+            } else if line.starts_with("@@") {
+                Some(Color::Cyan)
             } else {
-                out.push_str(line);
+                None
+            };
+
+            match color {
+                Some(color) => out.push_str(&paint(line, color, false, colorize)),
+                None => out.push_str(line),
             }
+
             out.push('\n');
         }
 
@@ -4315,21 +4313,16 @@ impl Cli {
                 .map(|p| format!(" [{p}]"))
                 .unwrap_or_default();
             let (symbol, color, body) = match (kind.as_str(), field("old"), field("new")) {
-                ("insert", _, Some(new)) => ('+', "\x1b[32m", new),
-                ("delete", Some(old), _) => ('-', "\x1b[31m", old),
-                ("update", Some(old), Some(new)) => ('~', "\x1b[33m", format!("{old} -> {new}")),
-                ("move", _, Some(new)) => ('>', "\x1b[36m", new),
+                ("insert", _, Some(new)) => ('+', Color::Green, new),
+                ("delete", Some(old), _) => ('-', Color::Red, old),
+                ("update", Some(old), Some(new)) => ('~', Color::Yellow, format!("{old} -> {new}")),
+                ("move", _, Some(new)) => ('>', Color::Cyan, new),
                 _ => continue,
             };
             let origin = field("from").map(|p| format!(" (from [{p}])")).unwrap_or_default();
             let line = format!("{symbol} {node}{location}: {body}{origin}");
-            if colorize {
-                out.push_str(color);
-                out.push_str(&line);
-                out.push_str("\x1b[0m");
-            } else {
-                out.push_str(&line);
-            }
+
+            out.push_str(&paint(&line, color, false, colorize));
             out.push('\n');
         }
 
