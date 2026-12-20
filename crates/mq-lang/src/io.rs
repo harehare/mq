@@ -459,12 +459,12 @@ pub(crate) fn process_is_terminal(stream: StdStream) -> bool {
 }
 
 pub(crate) fn process_sleep(duration: std::time::Duration) -> Result<(), IoError> {
-    #[cfg(feature = "wasm")]
+    #[cfg(target_arch = "wasm32")]
     {
         let _ = duration;
         Err(IoError::Other(Cow::Borrowed("sleep is not supported on this platform")))
     }
-    #[cfg(not(feature = "wasm"))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         std::thread::sleep(duration);
         Ok(())
