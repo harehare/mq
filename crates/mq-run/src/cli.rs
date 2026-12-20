@@ -2234,26 +2234,34 @@ impl Cli {
 
     /// Applies OS-level confinement under `--sandbox` before any input is processed.
     /// Output targets stay writable. Warns and continues when the OS cannot enforce it.
-    fn apply_os_sandbox(&self) {
-        if self.input.program.sandbox.is_none() {
-            return;
-        }
-        let mut extra = Vec::new();
-        // The parent directory also covers the temporary file of an atomic write.
+    /// Directories the atomic write of `-o` or `--in-place` needs for its temporary file.
+    fn os_sandbox_write_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        // The temporary file sits beside the symlink-resolved destination.
         let parent_of = |p: &Path| {
-            p.parent()
+            let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            resolved
+                .parent()
                 .filter(|d| !d.as_os_str().is_empty())
                 .unwrap_or(Path::new("."))
                 .to_path_buf()
         };
         if let Some(out) = &self.output.output_file {
-            extra.push(parent_of(out));
+            dirs.push(parent_of(out));
         }
         if self.output.in_place {
             for f in self.files.iter().flatten() {
-                extra.push(if f.is_dir() { f.clone() } else { parent_of(f) });
+                dirs.push(if f.is_dir() { f.clone() } else { parent_of(f) });
             }
         }
+        dirs
+    }
+
+    fn apply_os_sandbox(&self) {
+        if self.input.program.sandbox.is_none() {
+            return;
+        }
+        let extra = self.os_sandbox_write_dirs();
         if let Some(reason) = crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra)) {
             let label = if self.use_color_stderr() {
                 "\x1b[1;33mwarning:\x1b[0m"

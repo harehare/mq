@@ -530,6 +530,29 @@ fn test_os_sandbox_policy_write_grants() {
     assert_eq!(policy.write_paths, vec![dir, out]);
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case::output_file(false)]
+#[case::in_place(true)]
+fn test_os_sandbox_write_dirs_follow_symlink(#[case] in_place: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(base.join("docs")).unwrap();
+    std::fs::create_dir_all(base.join("shared")).unwrap();
+    std::fs::write(base.join("shared/intro.md"), "x").unwrap();
+    let link = base.join("docs/intro.md");
+    std::os::unix::fs::symlink(base.join("shared/intro.md"), &link).unwrap();
+
+    let mut cli = Cli::default();
+    if in_place {
+        cli.output.in_place = true;
+        cli.files = Some(vec![link]);
+    } else {
+        cli.output.output_file = Some(link);
+    }
+    assert_eq!(cli.os_sandbox_write_dirs(), vec![base.join("shared")]);
+}
+
 #[test]
 fn test_sandbox_strict_denies_everything() {
     let io = ProgramArgs {
