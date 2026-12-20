@@ -210,7 +210,7 @@ fn partial_impl(
 
     match fn_value {
         RuntimeValue::Closure(vc) => {
-            let total_params = vc.chunks[vc.chunk_index as usize].param_shape.bindings.len();
+            let total_params = vc.chunks[vc.chunk_index.index()].param_shape.bindings.len();
             let already_bound = vc.bound_args.len();
             if already_bound + provided.len() >= total_params {
                 return Err(Error::InvalidNumberOfArguments(

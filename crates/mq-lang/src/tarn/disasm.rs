@@ -1,4 +1,5 @@
 //! Builds a structured listing of compiled Tarn bytecode for `mq --dump-bytecode` and tests.
+use super::index::{Slot, UpvalueIdx};
 use super::nodes_split::{program_after_nodes, split_at_nodes};
 #[cfg(feature = "mqc")]
 use super::split_program::SplitProgram;
@@ -198,8 +199,8 @@ fn jump_ref(pc: usize, offset: i32) -> String {
 }
 
 fn format_opcode(opcode: &bytecode::OpCode, chunk: &bytecode::Chunk, pc: usize) -> String {
-    let local = |slot: u16| slot_ref(&chunk.local_names, slot);
-    let upvalue = |slot: u16| slot_ref(&chunk.upvalue_names, slot);
+    let local = |slot: Slot| slot_ref(&chunk.local_names, slot.raw());
+    let upvalue = |index: UpvalueIdx| slot_ref(&chunk.upvalue_names, index.raw());
     match opcode {
         #[cfg(feature = "debugger")]
         bytecode::OpCode::StmtBoundary(_) => "StmtBoundary".to_string(),

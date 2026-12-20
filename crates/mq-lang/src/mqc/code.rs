@@ -11,6 +11,7 @@ use crate::tarn::bytecode::{
     UpvalueSource, verify_chunks,
 };
 use crate::tarn::compiler::CompiledProgram;
+use crate::tarn::index::Slot;
 use crate::tarn::split_program::SplitProgram;
 use crate::{DictMap, Ident, Shared, TokenArena};
 use rustc_hash::FxHashMap;
@@ -160,7 +161,7 @@ fn encode_chunk(writer: &mut Writer, tables: &mut Tables, chunk: &Chunk) -> Resu
     }
     writer.len(chunk.static_closures.len())?;
     for closure in &chunk.static_closures {
-        writer.var_u16(closure.chunk_index);
+        writer.var_index(closure.chunk_index);
     }
 
     writer.len(chunk.code.len())?;
@@ -183,17 +184,17 @@ fn encode_param_shape(writer: &mut Writer, shape: &ParamShape) -> Result<(), Mqc
         match binding {
             ParamBinding::Required(slot) => {
                 writer.u8(tags::parameter::REQUIRED);
-                writer.var_u16(*slot);
+                writer.var_index(*slot);
             }
             ParamBinding::Optional(slot, default_chunk, sources) => {
                 writer.u8(tags::parameter::OPTIONAL);
-                writer.var_u16(*slot);
-                writer.var_u16(*default_chunk);
+                writer.var_index(*slot);
+                writer.var_index(*default_chunk);
                 encode_upvalue_sources(writer, sources)?;
             }
             ParamBinding::Variadic(slot) => {
                 writer.u8(tags::parameter::VARIADIC);
-                writer.var_u16(*slot);
+                writer.var_index(*slot);
             }
         }
     }
@@ -206,11 +207,11 @@ fn encode_upvalue_sources(writer: &mut Writer, sources: &[UpvalueSource]) -> Res
         match source {
             UpvalueSource::Local(slot) => {
                 writer.u8(tags::capture::LOCAL);
-                writer.var_u16(*slot);
+                writer.var_index(*slot);
             }
             UpvalueSource::Upvalue(index) => {
                 writer.u8(tags::capture::UPVALUE);
-                writer.var_u16(*index);
+                writer.var_index(*index);
             }
             UpvalueSource::SelfClosure => writer.u8(tags::capture::SELF_CLOSURE),
         }
@@ -480,40 +481,40 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         }
         OpCode::Const(index) => {
             writer.u8(tags::opcode::CONST);
-            writer.var_u16(*index);
+            writer.var_index(*index);
         }
         OpCode::PushNone => writer.u8(tags::opcode::PUSH_NONE),
         OpCode::GetLocal(slot) => {
             writer.u8(tags::opcode::GET_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::TakeLocal(slot) => {
             writer.u8(tags::opcode::TAKE_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::SetLocal(slot) => {
             writer.u8(tags::opcode::SET_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::SetIndexLocal(slot) => {
             writer.u8(tags::opcode::SET_INDEX_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::AddAssignLocal(slot) => {
             writer.u8(tags::opcode::ADD_ASSIGN_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::AddAssignUpvalue(index) => {
             writer.u8(tags::opcode::ADD_ASSIGN_UPVALUE);
-            writer.var_u16(*index);
+            writer.var_index(*index);
         }
         OpCode::SetIndexUpvalue(index) => {
             writer.u8(tags::opcode::SET_INDEX_UPVALUE);
-            writer.var_u16(*index);
+            writer.var_index(*index);
         }
         OpCode::PathUpvalue { index, depth, op } => {
             writer.u8(tags::opcode::PATH_UPVALUE);
-            writer.var_u16(*index);
+            writer.var_index(*index);
             writer.u8(*depth);
             writer.u8(match op {
                 PathOp::Check => 0,
@@ -523,29 +524,29 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         }
         OpCode::GetLocalBelow { slot, below, take } => {
             writer.u8(tags::opcode::GET_LOCAL_BELOW);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
             writer.u8(*below);
             writer.u8(u8::from(*take));
         }
         OpCode::CheckPathLocal { slot, depth } => {
             writer.u8(tags::opcode::CHECK_PATH_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
             writer.u8(*depth);
         }
         OpCode::SetPathLocal { slot, depth } => {
             writer.u8(tags::opcode::SET_PATH_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
             writer.u8(*depth);
         }
         OpCode::AddAssignPathLocal { slot, depth } => {
             writer.u8(tags::opcode::ADD_ASSIGN_PATH_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
             writer.u8(*depth);
         }
         OpCode::SetLocalAndCopy { source, destination } => {
             writer.u8(tags::opcode::SET_LOCAL_AND_COPY);
-            writer.var_u16(*source);
-            writer.var_u16(*destination);
+            writer.var_index(*source);
+            writer.var_index(*destination);
         }
         OpCode::SetLocalAndCopyAndJump {
             source,
@@ -553,45 +554,45 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
             offset,
         } => {
             writer.u8(tags::opcode::SET_LOCAL_AND_COPY_AND_JUMP);
-            writer.var_u16(*source);
-            writer.var_u16(*destination);
+            writer.var_index(*source);
+            writer.var_index(*destination);
             writer.var_i32(*offset);
         }
         OpCode::SetLocalConst { local, constant } => {
             writer.u8(tags::opcode::SET_LOCAL_CONST);
-            writer.var_u16(*local);
-            writer.var_u16(*constant);
+            writer.var_index(*local);
+            writer.var_index(*constant);
         }
         OpCode::TeeLocal(slot) => {
             writer.u8(tags::opcode::TEE_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::CopyLocal { source, destination } => {
             writer.u8(tags::opcode::COPY_LOCAL);
-            writer.var_u16(*source);
-            writer.var_u16(*destination);
+            writer.var_index(*source);
+            writer.var_index(*destination);
         }
         OpCode::MoveLocal { source, destination } => {
             writer.u8(tags::opcode::MOVE_LOCAL);
-            writer.var_u16(*source);
-            writer.var_u16(*destination);
+            writer.var_index(*source);
+            writer.var_index(*destination);
         }
         OpCode::GetUpvalue(index) => {
             writer.u8(tags::opcode::GET_UPVALUE);
-            writer.var_u16(*index);
+            writer.var_index(*index);
         }
         OpCode::SetUpvalue(index) => {
             writer.u8(tags::opcode::SET_UPVALUE);
-            writer.var_u16(*index);
+            writer.var_index(*index);
         }
         OpCode::MakeClosure(payload) => {
             writer.u8(tags::opcode::MAKE_CLOSURE);
-            writer.var_u16(payload.0);
+            writer.var_index(payload.0);
             encode_upvalue_sources(writer, &payload.1)?;
         }
         OpCode::MakeStaticClosure(index) => {
             writer.u8(tags::opcode::MAKE_STATIC_CLOSURE);
-            writer.var_u16(*index);
+            writer.var_index(*index);
         }
         OpCode::Pop => writer.u8(tags::opcode::POP),
         OpCode::Dup => writer.u8(tags::opcode::DUP),
@@ -621,38 +622,38 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         OpCode::BinaryLocalLocal { op, left, right } => {
             writer.u8(tags::opcode::BINARY_LOCAL_LOCAL);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*left);
-            writer.var_u16(*right);
+            writer.var_index(*left);
+            writer.var_index(*right);
         }
         OpCode::BinaryLocalConst { op, local, constant } => {
             writer.u8(tags::opcode::BINARY_LOCAL_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
-            writer.var_u16(*constant);
+            writer.var_index(*local);
+            writer.var_index(*constant);
         }
         OpCode::BinaryLocalNumberConst { op, local, constant } => {
             writer.u8(tags::opcode::BINARY_LOCAL_NUMBER_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
+            writer.var_index(*local);
             writer.var_i32(*constant);
         }
         OpCode::UpdateLocalConst { op, local, constant } => {
             writer.u8(tags::opcode::UPDATE_LOCAL_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
-            writer.var_u16(*constant);
+            writer.var_index(*local);
+            writer.var_index(*constant);
         }
         OpCode::UpdateLocalNumberConst { op, local, constant } => {
             writer.u8(tags::opcode::UPDATE_LOCAL_NUMBER_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
+            writer.var_index(*local);
             writer.var_i32(*constant);
         }
         OpCode::UpdateLocalLocal { op, local, value } => {
             writer.u8(tags::opcode::UPDATE_LOCAL_LOCAL);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
-            writer.var_u16(*value);
+            writer.var_index(*local);
+            writer.var_index(*value);
         }
         OpCode::JumpIfFalseLocalLocal {
             op,
@@ -662,8 +663,8 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         } => {
             writer.u8(tags::opcode::JUMP_IF_FALSE_LOCAL_LOCAL);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*left);
-            writer.var_u16(*right);
+            writer.var_index(*left);
+            writer.var_index(*right);
             writer.var_i32(*offset);
         }
         OpCode::JumpIfFalseLocalConst {
@@ -674,8 +675,8 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         } => {
             writer.u8(tags::opcode::JUMP_IF_FALSE_LOCAL_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
-            writer.var_u16(*constant);
+            writer.var_index(*local);
+            writer.var_index(*constant);
             writer.var_i32(*offset);
         }
         OpCode::JumpIfFalseLocalNumberConst {
@@ -686,7 +687,7 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         } => {
             writer.u8(tags::opcode::JUMP_IF_FALSE_LOCAL_NUMBER_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
+            writer.var_index(*local);
             writer.var_i32(*constant);
             writer.var_i32(*offset);
         }
@@ -696,7 +697,7 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         OpCode::ArrayNew => writer.u8(tags::opcode::ARRAY_NEW),
         OpCode::ArrayNewWithCapacityLocal(slot) => {
             writer.u8(tags::opcode::ARRAY_NEW_WITH_CAPACITY_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::ArrayPush => writer.u8(tags::opcode::ARRAY_PUSH),
         OpCode::ArraySpread => writer.u8(tags::opcode::ARRAY_SPREAD),
@@ -708,12 +709,12 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         OpCode::ArrayGetAt => writer.u8(tags::opcode::ARRAY_GET_AT),
         OpCode::ArrayLenLocal(slot) => {
             writer.u8(tags::opcode::ARRAY_LEN_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::ArrayGetLocalAt { array_slot, index_slot } => {
             writer.u8(tags::opcode::ARRAY_GET_LOCAL_AT);
-            writer.var_u16(*array_slot);
-            writer.var_u16(*index_slot);
+            writer.var_index(*array_slot);
+            writer.var_index(*index_slot);
         }
         OpCode::ForeachNext {
             array_slot,
@@ -722,18 +723,18 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
             exit_offset,
         } => {
             writer.u8(tags::opcode::FOREACH_NEXT);
-            writer.var_u16(*array_slot);
-            writer.var_u16(*index_slot);
-            writer.var_u16(*value_slot);
+            writer.var_index(*array_slot);
+            writer.var_index(*index_slot);
+            writer.var_index(*value_slot);
             writer.var_i32(*exit_offset);
         }
         OpCode::ForeachCollect(slot) => {
             writer.u8(tags::opcode::FOREACH_COLLECT);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::ForeachCollectAndJump { slot, offset } => {
             writer.u8(tags::opcode::FOREACH_COLLECT_AND_JUMP);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
             writer.var_i32(*offset);
         }
         OpCode::ForeachBinaryLocalNumberConstAndJump {
@@ -745,9 +746,9 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         } => {
             writer.u8(tags::opcode::FOREACH_BINARY_LOCAL_NUMBER_CONST_AND_JUMP);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
+            writer.var_index(*local);
             writer.var_i32(*constant);
-            writer.var_u16(*accumulator_slot);
+            writer.var_index(*accumulator_slot);
             writer.var_i32(*offset);
         }
         OpCode::ArraySliceFrom => writer.u8(tags::opcode::ARRAY_SLICE_FROM),
@@ -757,9 +758,9 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
             value_slot,
         } => {
             writer.u8(tags::opcode::DICT_GET_LOCAL_OR_FAIL);
-            writer.var_u16(*subject_slot);
+            writer.var_index(*subject_slot);
             tables.ident(writer, *key);
-            writer.var_u16(*value_slot);
+            writer.var_index(*value_slot);
         }
         OpCode::TypeCheck(ident) => {
             writer.u8(tags::opcode::TYPE_CHECK);
@@ -767,7 +768,7 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         }
         OpCode::GetEnvVar(index) => {
             writer.u8(tags::opcode::GET_ENV_VAR);
-            writer.var_u16(*index);
+            writer.var_index(*index);
         }
         OpCode::GetExternalGlobal(ident) => {
             writer.u8(tags::opcode::GET_EXTERNAL_GLOBAL);
@@ -793,29 +794,29 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         OpCode::SelectorMatchWithArgs(payload) => {
             writer.u8(tags::opcode::SELECTOR_MATCH_WITH_ARGS);
             encode_selector(writer, tables, &payload.0)?;
-            writer.var_u16(payload.1);
+            writer.var_index(payload.1);
         }
         OpCode::CallBuiltinLocal { builtin, local, .. } => {
             writer.u8(tags::opcode::CALL_BUILTIN_LOCAL);
             tables.note_builtin(*builtin);
             tables.ident(writer, *builtin);
-            writer.var_u16(*local);
+            writer.var_index(*local);
         }
         OpCode::CallNative { ident, argc, .. } | OpCode::CallBuiltin(ident, argc) => {
             writer.u8(tags::opcode::CALL_BUILTIN);
             tables.note_builtin(*ident);
             tables.ident(writer, *ident);
-            writer.var_u16(*argc);
+            writer.var_index(*argc);
         }
         OpCode::CallStatic(target, argc) => {
             writer.u8(tags::opcode::CALL_STATIC);
-            writer.var_u16(*target);
-            writer.var_u16(*argc);
+            writer.var_index(*target);
+            writer.var_index(*argc);
         }
         OpCode::CallStaticExact(target, argc) => {
             writer.u8(tags::opcode::CALL_STATIC_EXACT);
-            writer.var_u16(*target);
-            writer.var_u16(*argc);
+            writer.var_index(*target);
+            writer.var_index(*argc);
         }
         OpCode::CallStaticExact0(target) => {
             writer.u8(tags::opcode::CALL_STATIC_EXACT0);
@@ -831,50 +832,50 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         }
         OpCode::CallStaticImplicitSelf(target, argc) => {
             writer.u8(tags::opcode::CALL_STATIC_IMPLICIT_SELF);
-            writer.var_u16(*target);
-            writer.var_u16(*argc);
+            writer.var_index(*target);
+            writer.var_index(*argc);
         }
         OpCode::CallSelf(argc) => {
             writer.u8(tags::opcode::CALL_SELF);
-            writer.var_u16(*argc);
+            writer.var_index(*argc);
         }
         OpCode::CallSelfExact(argc) => {
             writer.u8(tags::opcode::CALL_SELF_EXACT);
-            writer.var_u16(*argc);
+            writer.var_index(*argc);
         }
         OpCode::CallSelfExact0 => writer.u8(tags::opcode::CALL_SELF_EXACT0),
         OpCode::CallSelfExact1 => writer.u8(tags::opcode::CALL_SELF_EXACT1),
         OpCode::CallSelfExact2 => writer.u8(tags::opcode::CALL_SELF_EXACT2),
         OpCode::CallSelfImplicitSelf(argc) => {
             writer.u8(tags::opcode::CALL_SELF_IMPLICIT_SELF);
-            writer.var_u16(*argc);
+            writer.var_index(*argc);
         }
         OpCode::CallLocal(slot, argc) => {
             writer.u8(tags::opcode::CALL_LOCAL);
-            writer.var_u16(*slot);
-            writer.var_u16(*argc);
+            writer.var_index(*slot);
+            writer.var_index(*argc);
         }
         OpCode::CallUpvalue(index, argc) => {
             writer.u8(tags::opcode::CALL_UPVALUE);
-            writer.var_u16(*index);
-            writer.var_u16(*argc);
+            writer.var_index(*index);
+            writer.var_index(*argc);
         }
         OpCode::CallUpvalueLocal { index, local, take } => {
             writer.u8(tags::opcode::CALL_UPVALUE_LOCAL);
-            writer.var_u16(*index);
-            writer.var_u16(*local);
+            writer.var_index(*index);
+            writer.var_index(*local);
             writer.bool(*take);
         }
         OpCode::CallValue(argc) => {
             writer.u8(tags::opcode::CALL_VALUE);
-            writer.var_u16(*argc);
+            writer.var_index(*argc);
         }
         OpCode::MaybeAutoCall => writer.u8(tags::opcode::MAYBE_AUTO_CALL),
         OpCode::TryCatch(info) => {
             writer.u8(tags::opcode::TRY_CATCH);
             writer.bool(info.has_binder);
-            encode_optional_u16(writer, info.break_acc_slot);
-            encode_optional_u16(writer, info.break_completed_iteration_slot);
+            encode_optional_slot(writer, info.break_acc_slot);
+            encode_optional_slot(writer, info.break_completed_iteration_slot);
             encode_optional_i32(writer, info.break_offset);
             encode_optional_i32(writer, info.continue_offset);
         }
@@ -886,24 +887,24 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         OpCode::RaiseDestructuringFailed => writer.u8(tags::opcode::RAISE_DESTRUCTURING_FAILED),
         OpCode::ReturnLocal(slot) => {
             writer.u8(tags::opcode::RETURN_LOCAL);
-            writer.var_u16(*slot);
+            writer.var_index(*slot);
         }
         OpCode::ReturnBinaryLocalLocal { op, left, right } => {
             writer.u8(tags::opcode::RETURN_BINARY_LOCAL_LOCAL);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*left);
-            writer.var_u16(*right);
+            writer.var_index(*left);
+            writer.var_index(*right);
         }
         OpCode::ReturnBinaryLocalConst { op, local, constant } => {
             writer.u8(tags::opcode::RETURN_BINARY_LOCAL_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
-            writer.var_u16(*constant);
+            writer.var_index(*local);
+            writer.var_index(*constant);
         }
         OpCode::ReturnBinaryLocalNumberConst { op, local, constant } => {
             writer.u8(tags::opcode::RETURN_BINARY_LOCAL_NUMBER_CONST);
             writer.u8(binary_op_id(*op));
-            writer.var_u16(*local);
+            writer.var_index(*local);
             writer.var_i32(*constant);
         }
         OpCode::Return => writer.u8(tags::opcode::RETURN),
@@ -917,15 +918,15 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
 }
 
 fn encode_static_target(writer: &mut Writer, target: &StaticExactCallTarget) {
-    writer.var_u16(target.chunk_index);
+    writer.var_index(target.chunk_index);
     writer.var_u16(target.local_count);
 }
 
-fn encode_optional_u16(writer: &mut Writer, value: Option<u16>) {
+fn encode_optional_slot(writer: &mut Writer, value: Option<Slot>) {
     match value {
         Some(value) => {
             writer.bool(true);
-            writer.var_u16(value);
+            writer.var_index(value);
         }
         None => writer.bool(false),
     }
@@ -1024,7 +1025,7 @@ impl Decoder<'_> {
         ensure_vm_indexed_count(static_closure_count, "static closures")?;
         let mut chunk = Chunk::default();
         for _ in 0..static_closure_count {
-            let target = self.reader.var_u16()?;
+            let target = self.reader.var_index()?;
             chunk.push_static_closure(target);
         }
 
@@ -1081,16 +1082,16 @@ impl Decoder<'_> {
                         return Err(invalid("a required parameter follows an optional one".to_string()));
                     }
                     required += 1;
-                    ParamBinding::Required(self.reader.var_u16()?)
+                    ParamBinding::Required(self.reader.var_index()?)
                 }
                 tags::parameter::OPTIONAL => {
-                    let slot = self.reader.var_u16()?;
-                    let default_chunk = self.reader.var_u16()?;
+                    let slot = self.reader.var_index()?;
+                    let default_chunk = self.reader.var_index()?;
                     ParamBinding::Optional(slot, default_chunk, self.upvalue_sources()?)
                 }
                 tags::parameter::VARIADIC => {
                     has_variadic = true;
-                    ParamBinding::Variadic(self.reader.var_u16()?)
+                    ParamBinding::Variadic(self.reader.var_index()?)
                 }
                 other => return Err(invalid(format!("unknown parameter kind {other}"))),
             };
@@ -1107,8 +1108,8 @@ impl Decoder<'_> {
         let count = self.reader.len(2)?;
         (0..count)
             .map(|_| match self.reader.u8()? {
-                tags::capture::LOCAL => Ok(UpvalueSource::Local(self.reader.var_u16()?)),
-                tags::capture::UPVALUE => Ok(UpvalueSource::Upvalue(self.reader.var_u16()?)),
+                tags::capture::LOCAL => Ok(UpvalueSource::Local(self.reader.var_index()?)),
+                tags::capture::UPVALUE => Ok(UpvalueSource::Upvalue(self.reader.var_index()?)),
                 tags::capture::SELF_CLOSURE => Ok(UpvalueSource::SelfClosure),
                 other => Err(invalid(format!("unknown capture kind {other}"))),
             })
@@ -1233,14 +1234,14 @@ impl Decoder<'_> {
 
     fn static_target(&mut self) -> Result<StaticExactCallTarget, MqcError> {
         Ok(StaticExactCallTarget {
-            chunk_index: self.reader.var_u16()?,
+            chunk_index: self.reader.var_index()?,
             local_count: self.reader.var_u16()?,
         })
     }
 
-    fn optional_u16(&mut self) -> Result<Option<u16>, MqcError> {
+    fn optional_slot(&mut self) -> Result<Option<Slot>, MqcError> {
         Ok(if self.reader.bool()? {
-            Some(self.reader.var_u16()?)
+            Some(self.reader.var_index()?)
         } else {
             None
         })
@@ -1257,34 +1258,34 @@ impl Decoder<'_> {
     fn op(&mut self) -> Result<OpCode, MqcError> {
         let r = &mut self.reader;
         Ok(match r.u8()? {
-            tags::opcode::CONST => OpCode::Const(r.var_u16()?),
+            tags::opcode::CONST => OpCode::Const(r.var_index()?),
             tags::opcode::PUSH_NONE => OpCode::PushNone,
-            tags::opcode::GET_LOCAL => OpCode::GetLocal(r.var_u16()?),
-            tags::opcode::TAKE_LOCAL => OpCode::TakeLocal(r.var_u16()?),
-            tags::opcode::SET_LOCAL => OpCode::SetLocal(r.var_u16()?),
-            tags::opcode::SET_INDEX_LOCAL => OpCode::SetIndexLocal(r.var_u16()?),
-            tags::opcode::ADD_ASSIGN_LOCAL => OpCode::AddAssignLocal(r.var_u16()?),
-            tags::opcode::ADD_ASSIGN_UPVALUE => OpCode::AddAssignUpvalue(r.var_u16()?),
-            tags::opcode::SET_INDEX_UPVALUE => OpCode::SetIndexUpvalue(r.var_u16()?),
+            tags::opcode::GET_LOCAL => OpCode::GetLocal(r.var_index()?),
+            tags::opcode::TAKE_LOCAL => OpCode::TakeLocal(r.var_index()?),
+            tags::opcode::SET_LOCAL => OpCode::SetLocal(r.var_index()?),
+            tags::opcode::SET_INDEX_LOCAL => OpCode::SetIndexLocal(r.var_index()?),
+            tags::opcode::ADD_ASSIGN_LOCAL => OpCode::AddAssignLocal(r.var_index()?),
+            tags::opcode::ADD_ASSIGN_UPVALUE => OpCode::AddAssignUpvalue(r.var_index()?),
+            tags::opcode::SET_INDEX_UPVALUE => OpCode::SetIndexUpvalue(r.var_index()?),
             tags::opcode::GET_LOCAL_BELOW => OpCode::GetLocalBelow {
-                slot: r.var_u16()?,
+                slot: r.var_index()?,
                 below: r.u8()?,
                 take: r.u8()? != 0,
             },
             tags::opcode::CHECK_PATH_LOCAL => OpCode::CheckPathLocal {
-                slot: r.var_u16()?,
+                slot: r.var_index()?,
                 depth: r.u8()?,
             },
             tags::opcode::SET_PATH_LOCAL => OpCode::SetPathLocal {
-                slot: r.var_u16()?,
+                slot: r.var_index()?,
                 depth: r.u8()?,
             },
             tags::opcode::ADD_ASSIGN_PATH_LOCAL => OpCode::AddAssignPathLocal {
-                slot: r.var_u16()?,
+                slot: r.var_index()?,
                 depth: r.u8()?,
             },
             tags::opcode::PATH_UPVALUE => OpCode::PathUpvalue {
-                index: r.var_u16()?,
+                index: r.var_index()?,
                 depth: r.u8()?,
                 op: match r.u8()? {
                     0 => PathOp::Check,
@@ -1294,34 +1295,34 @@ impl Decoder<'_> {
                 },
             },
             tags::opcode::SET_LOCAL_AND_COPY => OpCode::SetLocalAndCopy {
-                source: r.var_u16()?,
-                destination: r.var_u16()?,
+                source: r.var_index()?,
+                destination: r.var_index()?,
             },
             tags::opcode::SET_LOCAL_AND_COPY_AND_JUMP => OpCode::SetLocalAndCopyAndJump {
-                source: r.var_u16()?,
-                destination: r.var_u16()?,
+                source: r.var_index()?,
+                destination: r.var_index()?,
                 offset: r.var_i32()?,
             },
             tags::opcode::SET_LOCAL_CONST => OpCode::SetLocalConst {
-                local: r.var_u16()?,
-                constant: r.var_u16()?,
+                local: r.var_index()?,
+                constant: r.var_index()?,
             },
-            tags::opcode::TEE_LOCAL => OpCode::TeeLocal(r.var_u16()?),
+            tags::opcode::TEE_LOCAL => OpCode::TeeLocal(r.var_index()?),
             tags::opcode::COPY_LOCAL => OpCode::CopyLocal {
-                source: r.var_u16()?,
-                destination: r.var_u16()?,
+                source: r.var_index()?,
+                destination: r.var_index()?,
             },
             tags::opcode::MOVE_LOCAL => OpCode::MoveLocal {
-                source: r.var_u16()?,
-                destination: r.var_u16()?,
+                source: r.var_index()?,
+                destination: r.var_index()?,
             },
-            tags::opcode::GET_UPVALUE => OpCode::GetUpvalue(r.var_u16()?),
-            tags::opcode::SET_UPVALUE => OpCode::SetUpvalue(r.var_u16()?),
+            tags::opcode::GET_UPVALUE => OpCode::GetUpvalue(r.var_index()?),
+            tags::opcode::SET_UPVALUE => OpCode::SetUpvalue(r.var_index()?),
             tags::opcode::MAKE_CLOSURE => {
-                let target = r.var_u16()?;
+                let target = r.var_index()?;
                 OpCode::MakeClosure(Box::new((target, self.upvalue_sources()?)))
             }
-            tags::opcode::MAKE_STATIC_CLOSURE => OpCode::MakeStaticClosure(r.var_u16()?),
+            tags::opcode::MAKE_STATIC_CLOSURE => OpCode::MakeStaticClosure(r.var_index()?),
             tags::opcode::POP => OpCode::Pop,
             tags::opcode::DUP => OpCode::Dup,
             tags::opcode::JUMP => OpCode::Jump(r.var_i32()?),
@@ -1340,49 +1341,49 @@ impl Decoder<'_> {
             tags::opcode::GE => OpCode::Ge,
             tags::opcode::BINARY_LOCAL_LOCAL => OpCode::BinaryLocalLocal {
                 op: self.binary_op()?,
-                left: self.reader.var_u16()?,
-                right: self.reader.var_u16()?,
+                left: self.reader.var_index()?,
+                right: self.reader.var_index()?,
             },
             tags::opcode::BINARY_LOCAL_CONST => OpCode::BinaryLocalConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
-                constant: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
+                constant: self.reader.var_index()?,
             },
             tags::opcode::BINARY_LOCAL_NUMBER_CONST => OpCode::BinaryLocalNumberConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
                 constant: self.reader.var_i32()?,
             },
             tags::opcode::UPDATE_LOCAL_CONST => OpCode::UpdateLocalConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
-                constant: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
+                constant: self.reader.var_index()?,
             },
             tags::opcode::UPDATE_LOCAL_NUMBER_CONST => OpCode::UpdateLocalNumberConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
                 constant: self.reader.var_i32()?,
             },
             tags::opcode::UPDATE_LOCAL_LOCAL => OpCode::UpdateLocalLocal {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
-                value: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
+                value: self.reader.var_index()?,
             },
             tags::opcode::JUMP_IF_FALSE_LOCAL_LOCAL => OpCode::JumpIfFalseLocalLocal {
                 op: self.binary_op()?,
-                left: self.reader.var_u16()?,
-                right: self.reader.var_u16()?,
+                left: self.reader.var_index()?,
+                right: self.reader.var_index()?,
                 offset: self.reader.var_i32()?,
             },
             tags::opcode::JUMP_IF_FALSE_LOCAL_CONST => OpCode::JumpIfFalseLocalConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
-                constant: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
+                constant: self.reader.var_index()?,
                 offset: self.reader.var_i32()?,
             },
             tags::opcode::JUMP_IF_FALSE_LOCAL_NUMBER_CONST => OpCode::JumpIfFalseLocalNumberConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
                 constant: self.reader.var_i32()?,
                 offset: self.reader.var_i32()?,
             },
@@ -1390,7 +1391,7 @@ impl Decoder<'_> {
             tags::opcode::NOT => OpCode::Not,
             tags::opcode::INDEX => OpCode::Index,
             tags::opcode::ARRAY_NEW => OpCode::ArrayNew,
-            tags::opcode::ARRAY_NEW_WITH_CAPACITY_LOCAL => OpCode::ArrayNewWithCapacityLocal(r.var_u16()?),
+            tags::opcode::ARRAY_NEW_WITH_CAPACITY_LOCAL => OpCode::ArrayNewWithCapacityLocal(r.var_index()?),
             tags::opcode::ARRAY_PUSH => OpCode::ArrayPush,
             tags::opcode::ARRAY_SPREAD => OpCode::ArraySpread,
             tags::opcode::DICT_NEW => OpCode::DictNew,
@@ -1399,37 +1400,37 @@ impl Decoder<'_> {
             tags::opcode::TO_FOREACH_ITERABLE => OpCode::ToForeachIterable,
             tags::opcode::ARRAY_LEN => OpCode::ArrayLen,
             tags::opcode::ARRAY_GET_AT => OpCode::ArrayGetAt,
-            tags::opcode::ARRAY_LEN_LOCAL => OpCode::ArrayLenLocal(r.var_u16()?),
+            tags::opcode::ARRAY_LEN_LOCAL => OpCode::ArrayLenLocal(r.var_index()?),
             tags::opcode::ARRAY_GET_LOCAL_AT => OpCode::ArrayGetLocalAt {
-                array_slot: r.var_u16()?,
-                index_slot: r.var_u16()?,
+                array_slot: r.var_index()?,
+                index_slot: r.var_index()?,
             },
             tags::opcode::FOREACH_NEXT => OpCode::ForeachNext {
-                array_slot: r.var_u16()?,
-                index_slot: r.var_u16()?,
-                value_slot: r.var_u16()?,
+                array_slot: r.var_index()?,
+                index_slot: r.var_index()?,
+                value_slot: r.var_index()?,
                 exit_offset: r.var_i32()?,
             },
-            tags::opcode::FOREACH_COLLECT => OpCode::ForeachCollect(r.var_u16()?),
+            tags::opcode::FOREACH_COLLECT => OpCode::ForeachCollect(r.var_index()?),
             tags::opcode::FOREACH_COLLECT_AND_JUMP => OpCode::ForeachCollectAndJump {
-                slot: r.var_u16()?,
+                slot: r.var_index()?,
                 offset: r.var_i32()?,
             },
             tags::opcode::FOREACH_BINARY_LOCAL_NUMBER_CONST_AND_JUMP => OpCode::ForeachBinaryLocalNumberConstAndJump {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
                 constant: self.reader.var_i32()?,
-                accumulator_slot: self.reader.var_u16()?,
+                accumulator_slot: self.reader.var_index()?,
                 offset: self.reader.var_i32()?,
             },
             tags::opcode::ARRAY_SLICE_FROM => OpCode::ArraySliceFrom,
             tags::opcode::DICT_GET_LOCAL_OR_FAIL => OpCode::DictGetLocalOrFail {
-                subject_slot: r.var_u16()?,
+                subject_slot: r.var_index()?,
                 key: self.ident()?,
-                value_slot: self.reader.var_u16()?,
+                value_slot: self.reader.var_index()?,
             },
             tags::opcode::TYPE_CHECK => OpCode::TypeCheck(self.ident()?),
-            tags::opcode::GET_ENV_VAR => OpCode::GetEnvVar(r.var_u16()?),
+            tags::opcode::GET_ENV_VAR => OpCode::GetEnvVar(r.var_index()?),
             tags::opcode::GET_EXTERNAL_GLOBAL => OpCode::GetExternalGlobal(self.ident()?),
             tags::opcode::INTERP_STRING => OpCode::InterpString(r.var_u16()?),
             tags::opcode::SELECTOR_MATCH => OpCode::SelectorMatch(Box::new(self.selector()?)),
@@ -1443,7 +1444,7 @@ impl Decoder<'_> {
             tags::opcode::SELECTOR_MATCH_HEADING => OpCode::SelectorMatchHeading(r.u8()?),
             tags::opcode::SELECTOR_MATCH_WITH_ARGS => {
                 let selector = self.selector()?;
-                OpCode::SelectorMatchWithArgs(Box::new((selector, self.reader.var_u16()?)))
+                OpCode::SelectorMatchWithArgs(Box::new((selector, self.reader.var_index()?)))
             }
             tags::opcode::CALL_BUILTIN_LOCAL => {
                 let builtin = self.ident()?;
@@ -1452,44 +1453,44 @@ impl Decoder<'_> {
                 OpCode::CallBuiltinLocal {
                     func,
                     builtin,
-                    local: self.reader.var_u16()?,
+                    local: self.reader.var_index()?,
                 }
             }
             tags::opcode::CALL_BUILTIN => {
                 let ident = self.ident()?;
-                let argc = self.reader.var_u16()?;
+                let argc = self.reader.var_index()?;
                 match builtin::get_builtin_functions(&ident) {
                     Some(func) => OpCode::CallNative { func, ident, argc },
                     None => OpCode::CallBuiltin(ident, argc),
                 }
             }
-            tags::opcode::CALL_STATIC => OpCode::CallStatic(r.var_u16()?, r.var_u16()?),
-            tags::opcode::CALL_STATIC_EXACT => OpCode::CallStaticExact(r.var_u16()?, r.var_u16()?),
+            tags::opcode::CALL_STATIC => OpCode::CallStatic(r.var_index()?, r.var_index()?),
+            tags::opcode::CALL_STATIC_EXACT => OpCode::CallStaticExact(r.var_index()?, r.var_index()?),
             tags::opcode::CALL_STATIC_EXACT0 => OpCode::CallStaticExact0(self.static_target()?),
             tags::opcode::CALL_STATIC_EXACT1 => OpCode::CallStaticExact1(self.static_target()?),
             tags::opcode::CALL_STATIC_EXACT2 => OpCode::CallStaticExact2(self.static_target()?),
-            tags::opcode::CALL_STATIC_IMPLICIT_SELF => OpCode::CallStaticImplicitSelf(r.var_u16()?, r.var_u16()?),
-            tags::opcode::CALL_SELF => OpCode::CallSelf(r.var_u16()?),
-            tags::opcode::CALL_SELF_EXACT => OpCode::CallSelfExact(r.var_u16()?),
+            tags::opcode::CALL_STATIC_IMPLICIT_SELF => OpCode::CallStaticImplicitSelf(r.var_index()?, r.var_index()?),
+            tags::opcode::CALL_SELF => OpCode::CallSelf(r.var_index()?),
+            tags::opcode::CALL_SELF_EXACT => OpCode::CallSelfExact(r.var_index()?),
             tags::opcode::CALL_SELF_EXACT0 => OpCode::CallSelfExact0,
             tags::opcode::CALL_SELF_EXACT1 => OpCode::CallSelfExact1,
             tags::opcode::CALL_SELF_EXACT2 => OpCode::CallSelfExact2,
-            tags::opcode::CALL_SELF_IMPLICIT_SELF => OpCode::CallSelfImplicitSelf(r.var_u16()?),
-            tags::opcode::CALL_LOCAL => OpCode::CallLocal(r.var_u16()?, r.var_u16()?),
-            tags::opcode::CALL_UPVALUE => OpCode::CallUpvalue(r.var_u16()?, r.var_u16()?),
+            tags::opcode::CALL_SELF_IMPLICIT_SELF => OpCode::CallSelfImplicitSelf(r.var_index()?),
+            tags::opcode::CALL_LOCAL => OpCode::CallLocal(r.var_index()?, r.var_index()?),
+            tags::opcode::CALL_UPVALUE => OpCode::CallUpvalue(r.var_index()?, r.var_index()?),
             tags::opcode::CALL_UPVALUE_LOCAL => OpCode::CallUpvalueLocal {
-                index: r.var_u16()?,
-                local: r.var_u16()?,
+                index: r.var_index()?,
+                local: r.var_index()?,
                 take: r.bool()?,
             },
-            tags::opcode::CALL_VALUE => OpCode::CallValue(r.var_u16()?),
+            tags::opcode::CALL_VALUE => OpCode::CallValue(r.var_index()?),
             tags::opcode::MAYBE_AUTO_CALL => OpCode::MaybeAutoCall,
             tags::opcode::TRY_CATCH => {
                 let has_binder = r.bool()?;
                 OpCode::TryCatch(Box::new(TryCatchInfo {
                     has_binder,
-                    break_acc_slot: self.optional_u16()?,
-                    break_completed_iteration_slot: self.optional_u16()?,
+                    break_acc_slot: self.optional_slot()?,
+                    break_completed_iteration_slot: self.optional_slot()?,
                     break_offset: self.optional_i32()?,
                     continue_offset: self.optional_i32()?,
                 }))
@@ -1497,20 +1498,20 @@ impl Decoder<'_> {
             tags::opcode::FLOW_BREAK => OpCode::FlowBreak(r.bool()?),
             tags::opcode::FLOW_CONTINUE => OpCode::FlowContinue,
             tags::opcode::RAISE_DESTRUCTURING_FAILED => OpCode::RaiseDestructuringFailed,
-            tags::opcode::RETURN_LOCAL => OpCode::ReturnLocal(r.var_u16()?),
+            tags::opcode::RETURN_LOCAL => OpCode::ReturnLocal(r.var_index()?),
             tags::opcode::RETURN_BINARY_LOCAL_LOCAL => OpCode::ReturnBinaryLocalLocal {
                 op: self.binary_op()?,
-                left: self.reader.var_u16()?,
-                right: self.reader.var_u16()?,
+                left: self.reader.var_index()?,
+                right: self.reader.var_index()?,
             },
             tags::opcode::RETURN_BINARY_LOCAL_CONST => OpCode::ReturnBinaryLocalConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
-                constant: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
+                constant: self.reader.var_index()?,
             },
             tags::opcode::RETURN_BINARY_LOCAL_NUMBER_CONST => OpCode::ReturnBinaryLocalNumberConst {
                 op: self.binary_op()?,
-                local: self.reader.var_u16()?,
+                local: self.reader.var_index()?,
                 constant: self.reader.var_i32()?,
             },
             tags::opcode::RETURN => OpCode::Return,

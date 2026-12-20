@@ -1,12 +1,13 @@
+use super::index::{Slot, UpvalueIdx};
 use crate::Ident;
 
 /// A statically resolved variable location available while a VM chunk is paused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DebugSlot {
     /// A slot owned by the paused call frame.
-    Local(u16),
+    Local(Slot),
     /// A cell captured from an enclosing call frame.
-    Upvalue(u16),
+    Upvalue(UpvalueIdx),
 }
 
 /// Source-visible names resolved to VM slots for one compiled function.

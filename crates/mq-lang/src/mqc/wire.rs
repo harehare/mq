@@ -71,6 +71,11 @@ impl Writer {
         self.var(u64::from(value));
     }
 
+    /// Writes a typed bytecode index.
+    pub(crate) fn var_index(&mut self, value: impl Into<u16>) {
+        self.var_u16(value.into());
+    }
+
     pub(crate) fn var_u32(&mut self, value: u32) {
         self.var(u64::from(value));
     }
@@ -199,6 +204,11 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn var_u16(&mut self) -> Result<u16, MqcError> {
         u16::try_from(self.var()?).map_err(|_| MqcError::Malformed("value exceeds 16 bits".into()))
+    }
+
+    /// Reads a typed bytecode index.
+    pub(crate) fn var_index<T: From<u16>>(&mut self) -> Result<T, MqcError> {
+        self.var_u16().map(T::from)
     }
 
     pub(crate) fn var_u32(&mut self) -> Result<u32, MqcError> {

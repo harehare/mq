@@ -5,6 +5,7 @@ use crate::Shared;
 use crate::runtime::host::HostFunctions;
 use crate::tarn::VmEnv;
 use crate::tarn::bytecode::Chunk;
+use crate::tarn::index::{ChunkIdx, Slot};
 use crate::tarn::value::{Cell, Closure, Locals, StackValue};
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use crate::ast::node::Node;
 
 /// One call's state, held on the trampoline's frame stack instead of a native Rust call frame.
 pub(super) struct Frame {
-    pub(super) chunk_index: u16,
+    pub(super) chunk_index: ChunkIdx,
     pub(super) chunks: Option<Shared<Vec<Chunk>>>,
     pub(super) locals: Locals,
     pub(super) upvalues: Option<Shared<Vec<Cell>>>,
@@ -47,7 +48,7 @@ pub(super) struct Frame {
 
 impl Frame {
     pub(super) fn new(
-        chunk_index: u16,
+        chunk_index: ChunkIdx,
         chunks: Option<Shared<Vec<Chunk>>>,
         locals: Locals,
         upvalues: Option<Shared<Vec<Cell>>>,
@@ -111,8 +112,8 @@ pub(super) struct TryBody {
 
 #[derive(Clone, Copy)]
 pub(super) struct LoopFlow {
-    pub(super) break_acc_slot: Option<u16>,
-    pub(super) break_completed_iteration_slot: Option<u16>,
+    pub(super) break_acc_slot: Option<Slot>,
+    pub(super) break_completed_iteration_slot: Option<Slot>,
     pub(super) break_offset: Option<i32>,
     pub(super) continue_offset: Option<i32>,
 }
@@ -122,10 +123,10 @@ pub(super) struct PendingCall {
     pub(super) callee_locals: Locals,
     pub(super) callee_locals_reusable: bool,
     pub(super) callee_upvalues: Option<Shared<Vec<Cell>>>,
-    pub(super) callee_chunk_index: u16,
+    pub(super) callee_chunk_index: ChunkIdx,
     pub(super) callee_chunks: Shared<Vec<Chunk>>,
     pub(super) remaining_args: VecDeque<StackValue>,
-    pub(super) target_slot: u16,
+    pub(super) target_slot: Slot,
     pub(super) next_index: usize,
     pub(super) arg_count: usize,
     pub(super) param_count: usize,
@@ -358,7 +359,7 @@ impl ExecutionLimits {
         }
     }
 
-    pub(super) fn take_locals(&mut self, count: u16, captured_slots: &[u16]) -> Locals {
+    pub(super) fn take_locals(&mut self, count: u16, captured_slots: &[Slot]) -> Locals {
         let pooled = if captured_slots.is_empty() {
             self.pools
                 .local_pool
@@ -431,7 +432,7 @@ impl ExecutionPools {
     }
 }
 
-fn fresh_locals(count: usize, captured_slots: &[u16]) -> Locals {
+fn fresh_locals(count: usize, captured_slots: &[Slot]) -> Locals {
     if captured_slots.is_empty() {
         Locals::flat(count)
     } else {
@@ -492,7 +493,7 @@ mod size_tests {
     fn oversized_operand_stack_rejects_frame_and_recycles_locals() {
         let mut limits = ExecutionLimits::new(None, 10, ExecutionPools::default());
         let mut frames = Vec::new();
-        let frame = Frame::new(0, None, Locals::flat(1), None, true, Continuation::Push);
+        let frame = Frame::new(ChunkIdx::ENTRY, None, Locals::flat(1), None, true, Continuation::Push);
 
         assert!(matches!(
             limits.push_frame(&mut frames, frame, u32::MAX as usize + 1),

@@ -455,6 +455,7 @@ pub(crate) fn downgrade_self_references_before_resume(handle: &CoroutineHandle) 
 mod tests {
     use super::*;
     use crate::arena::Arena;
+    use crate::tarn::index::ChunkIdx;
     use crate::tarn::interpreter::frame::Continuation;
     use crate::tarn::value::{Locals, append_to_array_cell, new_cell};
 
@@ -462,7 +463,7 @@ mod tests {
     fn appending_an_unstarted_coroutine_to_its_captured_array_releases_it() {
         let holder = new_cell(StackValue::Value(RuntimeValue::Array(Shared::new(Vec::new()))));
         let frame = Frame::new(
-            0,
+            ChunkIdx::new(0),
             None,
             Locals::flat(0),
             Some(Shared::new(vec![Shared::clone(&holder)])),
