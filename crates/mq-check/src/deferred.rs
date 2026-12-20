@@ -606,6 +606,18 @@ fn check_union_members(
         }
     }
 
+    if matches!(op_name, "+" | "add")
+        && let [types::Type::Union(lhs), types::Type::Union(rhs)] = resolved_operands
+    {
+        for l in lhs {
+            for r in rhs {
+                if ctx.resolve_overload(op_name, &[l.clone(), r.clone()]).is_none() {
+                    return UnionCheckResult::MemberUnsupported(l.clone());
+                }
+            }
+        }
+    }
+
     if let (Some(first), false) = (&unique_ret, other_rets.is_empty()) {
         let mut rets = vec![first.clone()];
         rets.extend(other_rets);

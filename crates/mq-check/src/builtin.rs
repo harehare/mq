@@ -187,6 +187,26 @@ fn register_arithmetic(ctx: &mut InferenceContext) {
         register_binary(ctx, name, Type::Number, Type::Bytes, Type::Bytes);
     }
 
+    // An array plus none is the array. Scalars stay strict so a nullable operand is reported.
+    for name in ["+", "add"] {
+        let a = ctx.fresh_var();
+        register_binary(
+            ctx,
+            name,
+            Type::None,
+            Type::array(Type::Var(a)),
+            Type::array(Type::Var(a)),
+        );
+        let a = ctx.fresh_var();
+        register_binary(
+            ctx,
+            name,
+            Type::array(Type::Var(a)),
+            Type::None,
+            Type::array(Type::Var(a)),
+        );
+    }
+
     // None propagation: (none, none) -> none for all arithmetic operators
     register_none_propagation_binary(
         ctx,

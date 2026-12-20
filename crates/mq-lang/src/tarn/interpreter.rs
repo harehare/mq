@@ -522,12 +522,10 @@ fn append_to_string_local(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -
         return false;
     };
 
-    match rhs {
-        RuntimeValue::String(suffix) => runtime_value::string_mut(target).push_str(suffix),
-        RuntimeValue::Number(n) => runtime_value::string_mut(target).push_str(&n.to_string()),
-        _ => return false,
-    }
-
+    let RuntimeValue::String(suffix) = rhs else {
+        return false;
+    };
+    runtime_value::string_mut(target).push_str(suffix);
     true
 }
 
@@ -1866,7 +1864,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         *number = result;
                         true
                     } else {
-                        *op == BinaryOp::Add && append_to_string_local(locals, *local, &RuntimeValue::Number(rhs))
+                        false
                     };
                     if !updated
                         && !(*op == BinaryOp::Add

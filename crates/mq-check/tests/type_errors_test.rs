@@ -1558,3 +1558,19 @@ fn test_join_bytes_returns_bytes() {
     let code = r#"join([to_bytes("a")], to_bytes("-")) + "x""#;
     assert!(!check_types_with_builtins(code).is_empty());
 }
+
+#[rstest]
+#[case::mixed_unions(
+    r#"let a = if (true): 1 else: "a"; | let b = if (false): 2 else: "b"; | a + b"#,
+    true
+)]
+#[case::same_kind_unions(
+    r#"let a = if (true): 1 else: 2; | let b = if (false): 3 else: none; | a + b"#,
+    false
+)]
+#[case::none_array_right("let xs = [1] + none | len(xs)", false)]
+#[case::none_array_left("let xs = none + [1] | len(xs)", false)]
+fn test_add_operand_pairs(#[case] code: &str, #[case] has_error: bool) {
+    let result = check_types_with_builtins(code);
+    assert_eq!(!result.is_empty(), has_error, "{code}: {result:?}");
+}

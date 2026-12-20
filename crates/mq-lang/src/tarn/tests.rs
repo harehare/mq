@@ -1048,6 +1048,13 @@ fn string_local_append_preserves_value_semantics(#[case] code: &str, #[case] exp
 }
 
 #[rstest]
+#[case::const_number(r#"var s = "a" | s += 1 | s"#)]
+#[case::local_number(r#"var s = "a" | var n = 1 | s += n | s"#)]
+fn string_local_rejects_number_operand(#[case] code: &str) {
+    assert!(run_result(code).is_err(), "{code}");
+}
+
+#[rstest]
 #[case::set_element("var a = [1, 2] | a[0] = 9 | a == [9, 2]")]
 #[case::grows_with_none("var a = [1] | a[2] = 9 | a == [1, None, 9]")]
 #[case::dict_string_key(r#"var d = {"a": 1} | d["b"] = 2 | d == {"a": 1, "b": 2}"#)]
