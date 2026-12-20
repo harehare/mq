@@ -3929,20 +3929,6 @@ x = 1
         kind: DocKind::Function,
     },
     BuiltinDoc {
-        name: "to_date",
-        aliases: &[],
-        description: "Deprecated: use `strftime` instead.",
-        params: &["timestamp", "format"],
-        param_types: &["number", "string"],
-        returns: "string",
-        examples: &[BuiltinExample {
-            code: r#"to_date(0, "%Y-%m-%d")"#,
-            expected: r#"1970-01-01"#,
-        }],
-        capability: None,
-        kind: DocKind::Function,
-    },
-    BuiltinDoc {
         name: "to_definition",
         aliases: &[],
         description: "Creates a markdown link reference definition node with the given url, identifier, and title.",

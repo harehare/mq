@@ -403,19 +403,6 @@ fn from_date_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
     }
 }
 
-/// Deprecated: use `strftime` instead.
-#[mq_macros::mq_fn(name = "to_date", params = Fixed(2))]
-fn to_date_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
-    match args.as_mut_slice() {
-        [RuntimeValue::Number(secs), RuntimeValue::String(format)] => convert::to_date(*secs, format.as_str()),
-        [a, b] => Err(Error::InvalidTypes(
-            ident.to_string(),
-            vec![std::mem::take(a), std::mem::take(b)],
-        )),
-        _ => Err(invalid_arity(ident, 2, args.len())),
-    }
-}
-
 #[mq_macros::mq_fn(name = "now", params = None)]
 fn now_impl(_: &Ident, _: &RuntimeValue, _: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     Ok(RuntimeValue::Number(
@@ -599,7 +586,7 @@ fn date_diff_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
 /// Supported forms: "now", "today", "yesterday", "tomorrow", "<n> <unit> ago",
 /// "in <n> <unit>", "next <weekday>", "last <weekday>".
 /// Units accept singular or plural: "second(s)", "minute(s)", "hour(s)", "day(s)", "week(s)", "month(s)", "year(s)".
-/// The base timestamp comes first (like `to_date`/`strftime`) so it can flow through a pipe:
+/// The base timestamp comes first (like `strftime`) so it can flow through a pipe:
 /// `now() | date_relative("3 days ago")`.
 #[mq_macros::mq_fn(name = "date_relative", params = Fixed(2))]
 fn date_relative_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
@@ -6461,7 +6448,6 @@ mq_macros::builtin_dispatch! {
     FLATTEN,
     CONVERT,
     FROM_DATE,
-    TO_DATE,
     NOW,
     GMTIME,
     LOCALTIME,
@@ -6742,8 +6728,6 @@ pub enum Error {
     #[error("")]
     NotDefined(FunctionName, Vec<String>),
     #[error("")]
-    InvalidDateTimeFormat(String),
-    #[error("")]
     InvalidTypes(FunctionName, ErrorArgs),
     #[error("")]
     InvalidNumberOfArguments(FunctionName, u8, u8),
@@ -6794,9 +6778,6 @@ impl Error {
                 name.clone(),
                 candidates.clone().into(),
             ),
-            Error::InvalidDateTimeFormat(msg) => {
-                RuntimeError::DateTimeFormatError(get_token(&token_arena, token_id), msg.clone())
-            }
             Error::InvalidTypes(name, args) => RuntimeError::InvalidTypes {
                 token: get_token(&token_arena, token_id),
                 name: name.clone(),

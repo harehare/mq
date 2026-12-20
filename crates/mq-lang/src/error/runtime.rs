@@ -31,8 +31,6 @@ pub enum RuntimeError {
     // below, which is a resolved-but-not-callable value.
     #[error("\"{1}\" is not defined")]
     UndefinedReference(ErrorToken, FunctionName, Box<[FunctionName]>),
-    #[error("Unable to format date time, {1}")]
-    DateTimeFormatError(ErrorToken, String),
     /// A call on a value that is not a function. The string is the value's type name.
     #[error("Cannot call a value of type {1}")]
     NotCallable(ErrorToken, String),
@@ -93,7 +91,6 @@ impl RuntimeError {
             RuntimeError::InvalidBase64String(token, _) => Some(token),
             RuntimeError::NotDefined(token, _, _) => Some(token),
             RuntimeError::UndefinedReference(token, _, _) => Some(token),
-            RuntimeError::DateTimeFormatError(token, _) => Some(token),
             RuntimeError::NotCallable(token, _) => Some(token),
             RuntimeError::RecursionError(_) => None,
             RuntimeError::Timeout(_) => None,
@@ -133,7 +130,6 @@ mod tests {
     #[case(RuntimeError::InvalidBase64String(eof_token(), "bad".to_string()), true)]
     #[case(RuntimeError::NotDefined(eof_token(), "f".to_string(), Box::new([])), true)]
     #[case(RuntimeError::UndefinedReference(eof_token(), "r".to_string(), Box::new([])), true)]
-    #[case(RuntimeError::DateTimeFormatError(eof_token(), "err".to_string()), true)]
     #[case(RuntimeError::NotCallable(eof_token(), "number".to_string()), true)]
     #[case(RuntimeError::RecursionError(10), false)]
     #[case(RuntimeError::Timeout(Duration::from_secs(1)), false)]

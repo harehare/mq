@@ -319,19 +319,6 @@ def iterables(v): select(v, is_array(v) || is_dict(v));
 # Returns: dynamic
 def scalars(v): select(v, !(is_array(v) || is_dict(v)));
 
-# Formats a date to ISO 8601 format (YYYY-MM-DDTHH:MM:SSZ)
-#
-# Deprecated: use `strftime(d, "%Y-%m-%dT%H:%M:%SZ")`.
-#
-# Example:
-# ```
-# to_date_iso8601(0)
-# #=> 1970-01-01T00:00:00Z
-# ```
-#
-# Returns: string
-def to_date_iso8601(d): strftime(d, "%Y-%m-%dT%H:%M:%SZ");
-
 # Lazily applies `f` to every value yielded by `stream`.
 #
 # This is an implementation detail of `map`; keeping the `yield` in this separate
@@ -1249,19 +1236,6 @@ def frequencies_by(arr, f):
       | set(acc, key, count);
     )
 end
-
-# Counts occurrences of each element in an array, returning a dict of `{value: count}`.
-#
-# Deprecated: use `frequencies_by(arr, identity)`.
-#
-# Example:
-# ```
-# tally(["a", "b", "a"])
-# #=> {"a": 2, "b": 1}
-# ```
-#
-# Returns: dict
-def tally(arr): frequencies_by(arr, identity);
 
 # Returns true if any element in the array or coroutine satisfies the provided function.
 #
@@ -2281,19 +2255,6 @@ def chunk_by(v, f):
   end
 end
 
-# Returns a new function that takes the same arguments as the original function but with the first two arguments flipped.
-#
-# Deprecated: write `f(b, a)` directly.
-#
-# Example:
-# ```
-# flip(sub, 2, 10)
-# #=> 8
-# ```
-#
-# Returns: dynamic
-def flip(f, a, b): f(b, a);
-
 # Returns a new predicate function that negates the result of the given function.
 #
 # Example:
@@ -3161,22 +3122,6 @@ def merge_with(a, b, policy):
     else:
       error("merge conflict: cannot merge " + type(a) + " with " + type(b))
 end
-
-# Deep merges `d` over `defaults`, similar to Jsonnet's object inheritance: values present
-# in `d` win (recursively for nested dicts), while keys missing from `d` fall back to the
-# corresponding value in `defaults`. Arrays and scalar conflicts are resolved by letting
-# `d` replace `defaults`. Neither input is mutated.
-#
-# Deprecated: use `merge_with(defaults, d, "replace")`.
-#
-# Example:
-# ```
-# merge_defaults({"a": {"x": 1}}, {"a": {"x": 0, "y": 2}, "b": 3})
-# #=> {"a": {"x": 1, "y": 2}, "b": 3}
-# ```
-#
-# Returns: dynamic
-def merge_defaults(d, defaults): merge_with(defaults, d, "replace");
 
 # Parses frontmatter from a markdown node, supporting both YAML and TOML formats.
 #

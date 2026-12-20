@@ -3514,8 +3514,6 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 // coalesce: first non-None value
 #[case::coalesce_first_none("coalesce(None, 42)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(42.into())].into()))]
 #[case::coalesce_first_value("coalesce(10, 42)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(10.into())].into()))]
-// to_date: format unix timestamp as string
-#[case::to_date_basic("to_date(0, \"%Y\") | type", vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("string".to_string()))].into()))]
 // math: ceil
 #[case::ceil_basic("ceil(2.3)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.0f64.into())].into()))]
 #[case::ceil_negative("ceil(-2.7)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number((-2.0f64).into())].into()))]
@@ -4237,9 +4235,8 @@ fn test_eval(mut engine: Engine, #[case] program: &str, #[case] input: Vec<Runti
 #[case::mktime_wrong_length("mktime(array(1, 2))", vec![RuntimeValue::None],)]
 // strftime: first arg not a number → type error
 #[case::strftime_non_number(r#"strftime("string", "%Y")"#, vec![RuntimeValue::None],)]
-// strftime / to_date: unknown format specifier → runtime error, not panic
+// strftime: unknown format specifier → runtime error, not panic
 #[case::strftime_invalid_format(r#"strftime(0, "%Y %")"#, vec![RuntimeValue::None],)]
-#[case::to_date_invalid_format(r#"to_date(0, "%")"#, vec![RuntimeValue::None],)]
 // strptime: first arg not a string → type error
 #[case::strptime_non_string(r#"strptime(1, "%Y-%m-%d")"#, vec![RuntimeValue::None],)]
 // strptime: date string doesn't match format → runtime error

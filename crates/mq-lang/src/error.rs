@@ -390,9 +390,6 @@ impl Diagnostic for Error {
             InnerError::Runtime(RuntimeError::UndefinedReference(_, name, candidates)) => {
                 Some(not_defined_help(name, candidates))
             }
-            InnerError::Runtime(RuntimeError::DateTimeFormatError(_, _)) => Some(Cow::Borrowed(
-                "Invalid date/time format. Please check your format string.",
-            )),
             InnerError::Runtime(RuntimeError::NotCallable(_, actual)) => Some(Cow::Owned(format!(
                 "Only functions can be called with `(...)`, but this value is a {actual}. Check for a variable shadowing a function name."
             ))),
@@ -893,13 +890,6 @@ mod test {
             kind: TokenKind::Eof,
             module_id: ArenaId::new(0),
         }, "name".to_string(), Box::new([])))
-    )]
-    #[case::eval_datetime_format_error(
-        InnerError::Runtime(RuntimeError::DateTimeFormatError(Token {
-            range: Range::default(),
-            kind: TokenKind::Eof,
-            module_id: ArenaId::new(0),
-        }, "fmt".to_string()))
     )]
     #[case::eval_invalid_definition(
         InnerError::Runtime(RuntimeError::NotCallable(Token {
