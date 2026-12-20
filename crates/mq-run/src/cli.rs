@@ -3035,9 +3035,11 @@ impl Cli {
     fn process_batch(&self) -> Result<(), miette::Error> {
         let query = self.get_query()?;
         self.precompile_before_stdin(&query)?;
-        let (files, read_errors) = self.read_contents_partial()?;
-        if files.is_empty() && !read_errors.is_empty() {
-            return Err(Self::report_read_errors(read_errors));
+        let (files, mut read_errors) = self.read_contents_partial()?;
+        if files.is_empty()
+            && let Some(err) = Self::drain_read_errors(&mut read_errors)
+        {
+            return Err(err);
         }
         // Checked for every file first, so a later one cannot fail after an earlier one is rewritten.
         for (file, _) in &files {
@@ -3078,22 +3080,22 @@ impl Cli {
             }
         }
 
-        if !read_errors.is_empty() {
-            return Err(Self::report_read_errors(read_errors));
+        if let Some(err) = Self::drain_read_errors(&mut read_errors) {
+            return Err(err);
         }
 
         Ok(())
     }
 
-    /// Prints all but the first read error and returns the first. `errors` must be non-empty.
-    fn report_read_errors(errors: Vec<miette::Report>) -> miette::Report {
-        let mut iter = errors.into_iter();
-        let first = iter.next().expect("read errors must not be empty");
+    /// Prints all but the first read error and returns the first, leaving `errors` empty.
+    fn drain_read_errors(errors: &mut Vec<miette::Report>) -> Option<miette::Report> {
+        let mut iter = std::mem::take(errors).into_iter();
+        let first = iter.next()?;
         let mut stderr = io::stderr().lock();
         for err in iter {
             let _ = Self::write_human_error(&mut stderr, &err);
         }
-        first
+        Some(first)
     }
 
     /// Rejects inputs `--in-place` cannot write back to, before any file is modified.
