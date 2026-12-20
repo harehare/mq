@@ -956,3 +956,11 @@ fn test_mqc_catch_closure_without_error_slot_fails_instead_of_panicking() {
         .unwrap_err();
     assert!(error.to_string().contains("no slot for its error"), "{error}");
 }
+
+#[test]
+fn test_precompile_rejects_too_many_locals_before_closure_elimination() {
+    let wildcards = vec!["_"; 65_533].join(", ");
+    let code = format!("let unused = fn(): 1; | let [{wildcards}] = [] | 0");
+    let result = engine().precompile(&code, &[]);
+    assert!(result.is_err(), "oversized local count must be a compile error");
+}

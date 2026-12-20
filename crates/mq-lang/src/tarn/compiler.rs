@@ -1488,6 +1488,8 @@ fn compile_program_impl<R: ModuleResolver>(
     compiler.chunks[0].local_mutable = compiler.scopes[0].local_mutable();
     compiler.chunks[0].upvalue_names = compiler.scopes[0].upvalue_names();
 
+    bytecode::check_local_limit(&compiler.chunks).map_err(|error| CompileError::InvalidBytecode(error.to_string()))?;
+
     peephole::optimize_chunks(&mut compiler.chunks);
 
     if options.locals_unobserved {
