@@ -3610,6 +3610,20 @@ x
         kind: DocKind::Function,
     },
     BuiltinDoc {
+        name: "sleep",
+        aliases: &[],
+        description: "Pauses execution for the given number of seconds (supports fractional seconds).",
+        params: &["seconds"],
+        param_types: &["number"],
+        returns: "none",
+        examples: &[BuiltinExample {
+            code: r#"sleep(0)"#,
+            expected: r#""#,
+        }],
+        capability: None,
+        kind: DocKind::Function,
+    },
+    BuiltinDoc {
         name: "slice",
         aliases: &[],
         description: "Extracts a substring from the given string.",
@@ -3619,20 +3633,6 @@ x
         examples: &[BuiltinExample {
             code: r#"slice("hello", 1, 3)"#,
             expected: r#"el"#,
-        }],
-        capability: None,
-        kind: DocKind::Function,
-    },
-    BuiltinDoc {
-        name: "sleep",
-        aliases: &[],
-        description: "Pauses execution for the given number of seconds (supports fractional seconds).",
-        params: &["seconds"],
-        param_types: &["number"],
-        returns: "none",
-        examples: &[BuiltinExample {
-            code: r#"sleep(0)"#,
-            expected: r#"None"#,
         }],
         capability: None,
         kind: DocKind::Function,

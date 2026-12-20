@@ -434,7 +434,9 @@ fn sleep_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
                     "sleep: duration must be a non-negative finite number, got {seconds}"
                 )));
             }
-            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+            io_context::current()
+                .sleep(std::time::Duration::from_secs_f64(seconds))
+                .map_err(|e| Error::Runtime(e.to_string()))?;
             Ok(RuntimeValue::None)
         }
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
@@ -6491,6 +6493,7 @@ mq_macros::builtin_dispatch! {
     CONVERT,
     FROM_DATE,
     NOW,
+    SLEEP,
     GMTIME,
     LOCALTIME,
     MKTIME,

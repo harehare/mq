@@ -349,6 +349,11 @@ impl Io for MemIo {
         Ok(console.stdin.pop_front())
     }
 
+    /// Returns at once so queries under test do not wait.
+    fn sleep(&self, _duration: std::time::Duration) -> Result<(), IoError> {
+        Ok(())
+    }
+
     fn read_stdin_line(&self) -> Result<String, IoError> {
         match &self.console {
             Some(console) => console
