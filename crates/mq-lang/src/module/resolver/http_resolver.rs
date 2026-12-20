@@ -2,7 +2,7 @@ use super::http_import::{
     extract_module_name, github_to_raw_url, is_allowed_url, is_github_url, is_remote_url, normalize_allowed_domain,
 };
 #[cfg(feature = "http-import-ureq")]
-use crate::http_import;
+use crate::http_import::{self, is_versioned_url};
 #[cfg(feature = "http-import-ureq")]
 use crate::module::resolver::lockfile;
 use crate::{ModuleError, ModuleResolver};
@@ -295,17 +295,22 @@ impl UreqFetcher {
     /// whether the lock check is currently enabled.
     pub fn clear_cache(&self) -> Result<(), ModuleError> {
         let mutable_dir = self.cache_dir.join("mutable");
+
         if mutable_dir.exists() {
             std::fs::remove_dir_all(&mutable_dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
         }
+
         self.with_lockfile_guard(|| {
             if !self.lockfile_path.exists() {
                 return Ok(());
             }
+
             let mut lock = Self::load_lock(&self.lockfile_path)?;
+
             lock.retain_versioned_only();
             Self::save_lock(&self.lockfile_path, &lock)?;
             *self.lockfile_cache.lock().unwrap() = Some(lock);
+
             Ok(())
         })
     }
@@ -315,6 +320,7 @@ impl UreqFetcher {
     pub fn clear_all_cache(&self) -> Result<(), ModuleError> {
         for subdir in &["mutable", "versioned"] {
             let dir = self.cache_dir.join(subdir);
+
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
             }
@@ -323,14 +329,15 @@ impl UreqFetcher {
             if self.lockfile_path.exists() {
                 std::fs::remove_file(&self.lockfile_path).map_err(|e| ModuleError::IOError(e.to_string().into()))?;
             }
+
             let _ = std::fs::remove_file(self.lockfile_flock_path());
+
             *self.lockfile_cache.lock().unwrap() = None;
             Ok(())
         })
     }
 
     fn cache_subdir(&self, url: &str) -> std::path::PathBuf {
-        use super::http_import::is_versioned_url;
         if is_versioned_url(url) {
             self.cache_dir.join("versioned")
         } else {

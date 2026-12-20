@@ -77,14 +77,17 @@ fn parse_timeout(value: &str) -> Result<Duration, String> {
     let secs = value
         .parse::<f64>()
         .map_err(|_| "expected a number of seconds".to_string())?;
+
     if !secs.is_finite() || secs <= 0.0 {
         return Err("must be a finite number greater than 0".to_string());
     }
+
     let timeout = Duration::try_from_secs_f64(secs).map_err(|_| "timeout is too large".to_string())?;
-    // `Instant` ranges differ per OS (i64 secs on Unix, u64 on Windows), so cap at the smaller one.
+
     if timeout.as_secs() > i64::MAX as u64 || std::time::Instant::now().checked_add(timeout).is_none() {
         return Err("timeout is too large".to_string());
     }
+
     Ok(timeout)
 }
 
@@ -783,6 +786,7 @@ impl ProgramArgs {
     /// Builds sandboxed IO permissions from `--sandbox` or the individual `--allow-*` flags.
     fn build_sandboxed_io(&self) -> mq_lang::SandboxedIo {
         let sandboxed_io = mq_lang::SandboxedIo::new(mq_lang::NativeIo::default());
+
         match &self.sandbox {
             Some(SandboxProfile::Strict) => sandboxed_io.allow_write(self.allow_write.clone()),
             Some(SandboxProfile::ReadOnly) => sandboxed_io.allow_read(true).allow_write(self.allow_write.clone()),
@@ -800,6 +804,39 @@ impl ProgramArgs {
                 io
             }
         }
+    }
+
+    /// Builds the OS-level policy for `--sandbox` from the same grants as the in-process sandbox.
+    /// `extra_write` lists paths the CLI itself writes (`-o`, `--in-place`).
+    fn os_sandbox_policy(&self, extra_write: Vec<PathBuf>) -> crate::os_sandbox::Policy {
+        let unsafe_all = self.allow_all || matches!(self.sandbox, Some(SandboxProfile::Unsafe));
+        #[cfg(feature = "http-import")]
+        let allow_net_given = self.allow_net.is_some();
+        #[cfg(not(feature = "http-import"))]
+        let allow_net_given = false;
+        let net = unsafe_all
+            || allow_net_given
+            || matches!(self.sandbox, Some(SandboxProfile::Networked))
+            || self.http_import_requested();
+        let mut policy = crate::os_sandbox::Policy {
+            write_all: unsafe_all || self.allow_write.as_ref().is_some_and(|v| v.is_empty()),
+            write_paths: self.allow_write.clone().unwrap_or_default(),
+            net,
+            run: unsafe_all || self.allow_run.is_some(),
+        };
+
+        policy.write_paths.extend(extra_write);
+        policy
+    }
+
+    #[cfg(feature = "http-import")]
+    fn http_import_requested(&self) -> bool {
+        self.http_import_enabled()
+    }
+
+    #[cfg(not(feature = "http-import"))]
+    fn http_import_requested(&self) -> bool {
+        false
     }
 
     /// Whether `--sandbox` enables HTTP module imports.
@@ -1258,6 +1295,7 @@ impl Cli {
     fn find_in_path(command_bin: &str) -> Option<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         let path = std::env::var_os("PATH")?;
+
         std::env::split_paths(&path)
             .filter(|dir| !dir.as_os_str().is_empty())
             .map(|dir| dir.join(command_bin))
@@ -1289,6 +1327,7 @@ impl Cli {
         }
 
         let mut commands: Vec<String> = seen.into_iter().collect();
+
         commands.sort();
         commands
     }
@@ -2063,9 +2102,11 @@ impl Cli {
         if let Some(code) = Self::halt_exit_code(err) {
             return code;
         }
+
         if err.downcast_ref::<ReadFailure>().is_some() {
             return ExitReason::IoError.code();
         }
+
         if err
             .downcast_ref::<mq_lang::Error>()
             .is_some_and(mq_lang::Error::is_compile_error)
@@ -2187,7 +2228,48 @@ impl Cli {
         }
 
         self.validate_output_options()?;
+        self.apply_os_sandbox();
         self.run_query()
+    }
+
+    /// Applies OS-level confinement under `--sandbox` before any input is processed.
+    /// Output targets stay writable. Warns and continues when the OS cannot enforce it.
+    /// Directories the atomic write of `-o` or `--in-place` needs for its temporary file.
+    fn os_sandbox_write_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        // The temporary file sits beside the symlink-resolved destination.
+        let parent_of = |p: &Path| {
+            let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            resolved
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .to_path_buf()
+        };
+        if let Some(out) = &self.output.output_file {
+            dirs.push(parent_of(out));
+        }
+        if self.output.in_place {
+            for f in self.files.iter().flatten() {
+                dirs.push(if f.is_dir() { f.clone() } else { parent_of(f) });
+            }
+        }
+        dirs
+    }
+
+    fn apply_os_sandbox(&self) {
+        if self.input.program.sandbox.is_none() {
+            return;
+        }
+        let extra = self.os_sandbox_write_dirs();
+        if let Some(reason) = crate::os_sandbox::apply(&self.input.program.os_sandbox_policy(extra)) {
+            let label = if self.use_color_stderr() {
+                "\x1b[1;33mwarning:\x1b[0m"
+            } else {
+                "warning:"
+            };
+            eprintln!("{label} OS-level sandbox not fully enforced ({reason}); only the in-process checks apply");
+        }
     }
 
     /// Runs the subcommands that take no query or input document, so none of the query
@@ -3683,6 +3765,16 @@ impl Cli {
     }
 
     /// Whether stdout output should be colorized. `NO_COLOR` wins over `--color=always`.
+    /// Like `use_color`, but decided by whether stderr is a terminal.
+    fn use_color_stderr(&self) -> bool {
+        match self.output.color {
+            ColorChoice::Never => false,
+            _ if Self::is_no_color() => false,
+            ColorChoice::Always => true,
+            ColorChoice::Auto => io::stderr().is_terminal() && std::env::var("TERM").map_or(true, |t| t != "dumb"),
+        }
+    }
+
     fn use_color(&self) -> bool {
         match self.output.color {
             ColorChoice::Never => false,
