@@ -497,7 +497,6 @@ fn test_type_conversion_functions(#[case] code: &str, #[case] should_succeed: bo
 #[rstest]
 #[case::now("now()", true)]
 #[case::from_date("from_date(\"2024-01-01\")", true)]
-#[case::to_date("to_date(1704067200000, \"%Y-%m-%d\")", true)]
 #[case::gmtime("gmtime(0)", true)]
 #[case::localtime("localtime(0)", true)]
 #[case::mktime("mktime([2024, 0, 1, 0, 0, 0, 1, 0])", true)]

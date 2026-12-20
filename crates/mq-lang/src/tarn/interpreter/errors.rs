@@ -380,10 +380,6 @@ mod tests {
         builtin::Error::NotDefined("f".to_string(), vec!["g".to_string()]),
         "\"f\" is not defined"
     )]
-    #[case::invalid_date_time_format(
-        builtin::Error::InvalidDateTimeFormat("%Q".to_string()),
-        "Unable to format date time, %Q"
-    )]
     #[case::invalid_types(
         builtin::Error::InvalidTypes("f".to_string(), vec![RuntimeValue::Number(1.into())]),
         "Invalid types for \"f\", got number"
@@ -429,7 +425,6 @@ mod tests {
             | builtin::Error::Thrown(_)
             | builtin::Error::InvalidBase64String(_)
             | builtin::Error::NotDefined(_, _)
-            | builtin::Error::InvalidDateTimeFormat(_)
             | builtin::Error::InvalidTypes(_, _)
             | builtin::Error::InvalidNumberOfArguments(_, _, _)
             | builtin::Error::InvalidRegularExpression(_)

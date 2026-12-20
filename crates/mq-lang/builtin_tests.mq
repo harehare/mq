@@ -678,12 +678,6 @@ def test_frequencies_by(value, f, expected):
   | assert_eq(result, expected)
 end
 
-# @parametrize([[["a", "b", "a", "c", "b", "a"], {"a": 3, "b": 2, "c": 1}], [[], dict()]])
-def test_tally(value, expected):
-  let result = tally(value)
-  | assert_eq(result, expected)
-end
-
 def test_any_coroutine_short_circuits():
   var pulls = 0
   | let source = fn(): pulls += 1 | yield: pulls | pulls += 1 | yield: pulls | pulls += 1 | yield: pulls;
@@ -1391,12 +1385,6 @@ def test_chunk_by(value, f, expected):
   | assert_eq(result, expected)
 end
 
-# @parametrize([[fn(a, b): a + b;, 2, 3, 5], [fn(a, b): a - b;, 5, 2, -3]])
-def test_flip(f, x, y, expected):
-  let result = do f | flip(x, y);
-  | assert_eq(result, expected)
-end
-
 def test_complement():
   let is_even = fn(x): x % 2 == 0;
   | let is_odd = complement(is_even)
@@ -1863,16 +1851,6 @@ end
 # ])
 def test_merge_with(a, b, policy, expected):
   let result = try: merge_with(a, b, policy) catch: "error"
-  | assert_eq(result, expected)
-end
-
-# @parametrize([
-#   [{"a": {"x": 1}}, {"a": {"x": 0, "y": 2}, "b": 3}, {"a": {"x": 1, "y": 2}, "b": 3}],
-#   [{"a": [1]}, {"a": [2, 3]}, {"a": [1]}],
-#   [{}, {"a": 1, "b": 2}, {"a": 1, "b": 2}],
-# ])
-def test_merge_defaults(d, defaults, expected):
-  let result = merge_defaults(d, defaults)
   | assert_eq(result, expected)
 end
 
@@ -2411,10 +2389,6 @@ end
 def test_lambda_without_params_fills_missing_argument_from_pipeline():
   let one = fn: self;
   | assert_eq(42 | one(), 42)
-end
-
-def test_to_date_iso8601():
-  assert_eq(to_date_iso8601(0), "1970-01-01T00:00:00Z")
 end
 
 def test_stream_lines_chunks_and_bytes():

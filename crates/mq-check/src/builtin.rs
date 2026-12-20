@@ -1494,11 +1494,10 @@ fn register_collection(ctx: &mut InferenceContext) {
     register_none_propagation_unary(ctx, &["first", "last"]);
 }
 
-/// Date/time functions: now, from_date, to_date
+/// Date/time functions: now, from_date
 fn register_datetime(ctx: &mut InferenceContext) {
     register_nullary(ctx, "now", Type::Number);
     register_unary(ctx, "from_date", Type::String, Type::Number);
-    register_binary(ctx, "to_date", Type::Number, Type::String, Type::String);
 
     // gmtime/localtime: number (unix timestamp) -> [number] (broken-down time array)
     register_unary(ctx, "gmtime", Type::Number, Type::array(Type::Number));

@@ -632,18 +632,6 @@ fn test_from_date_invalid(#[case] input: &str) {
     assert!(result.is_err());
 }
 
-// Test to_date
-#[rstest]
-#[case(1704067200, "%Y-%m-%d", "2024-01-01")]
-#[case(1718454645, "%Y/%m/%d %H:%M", "2024/06/15 12:30")]
-#[case(1704067200, "%d/%m/%Y", "01/01/2024")]
-#[case(1704067200, "%H:%M:%S", "00:00:00")]
-#[case(1704067200, "%Y", "2024")]
-fn test_to_date(#[case] secs: i64, #[case] convert: &str, #[case] expected: &str) {
-    let result = to_date(secs.into(), convert).unwrap();
-    assert_eq!(result, RuntimeValue::String(Shared::new(expected.to_string())));
-}
-
 // Test to_markdown_string
 #[rstest]
 #[case::single_string(

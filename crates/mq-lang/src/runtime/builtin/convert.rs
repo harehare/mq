@@ -1,6 +1,5 @@
 use crate::RuntimeValue;
 use crate::Shared;
-use crate::number::Number;
 use crate::runtime::builtin::Error;
 use base64::prelude::*;
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
@@ -400,14 +399,6 @@ pub(super) fn from_date(date_str: &str) -> Result<RuntimeValue, Error> {
 /// Formats `dt` with a strftime `fmt`, returning an error for an unknown specifier.
 pub(super) fn format_datetime(name: &str, ts: jiff::Timestamp, fmt: &str) -> Result<String, Error> {
     jiff::fmt::strtime::format(fmt, ts).map_err(|_| Error::Runtime(format!("{}: invalid format {:?}", name, fmt)))
-}
-
-/// Formats a Unix timestamp (seconds) with a strftime `fmt`.
-#[inline(always)]
-pub(super) fn to_date(secs: Number, fmt: &str) -> Result<RuntimeValue, Error> {
-    let ts =
-        jiff::Timestamp::from_second(secs.value() as i64).map_err(|_| Error::InvalidDateTimeFormat(fmt.to_string()))?;
-    Ok(RuntimeValue::String(format_datetime("to_date", ts, fmt)?.into()))
 }
 
 /// Encode to base64
