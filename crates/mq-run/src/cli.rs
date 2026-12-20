@@ -41,6 +41,7 @@ mod text_input;
 
 /// A file's query prefix and, for a `.mqc` program, its input format.
 type ProgramKey = (Option<String>, Option<String>);
+type PartialContents = (Vec<(Option<PathBuf>, ContentData)>, Vec<miette::Report>);
 
 /// Programs prepared for one engine, reused across its inputs.
 #[derive(Default)]
@@ -3035,15 +3036,8 @@ impl Cli {
         let query = self.get_query()?;
         self.precompile_before_stdin(&query)?;
         let (files, read_errors) = self.read_contents_partial()?;
-        if files.is_empty() {
-            let mut iter = read_errors.into_iter();
-            if let Some(first_err) = iter.next() {
-                let mut stderr = io::stderr().lock();
-                for err in iter {
-                    let _ = Self::write_human_error(&mut stderr, &err);
-                }
-                return Err(first_err);
-            }
+        if files.is_empty() && !read_errors.is_empty() {
+            return Err(Self::report_read_errors(read_errors));
         }
         // Checked for every file first, so a later one cannot fail after an earlier one is rewritten.
         for (file, _) in &files {
@@ -3085,17 +3079,21 @@ impl Cli {
         }
 
         if !read_errors.is_empty() {
-            let mut iter = read_errors.into_iter();
-            if let Some(first_err) = iter.next() {
-                let mut stderr = io::stderr().lock();
-                for err in iter {
-                    let _ = Self::write_human_error(&mut stderr, &err);
-                }
-                return Err(first_err);
-            }
+            return Err(Self::report_read_errors(read_errors));
         }
 
         Ok(())
+    }
+
+    /// Prints all but the first read error and returns the first. `errors` must be non-empty.
+    fn report_read_errors(errors: Vec<miette::Report>) -> miette::Report {
+        let mut iter = errors.into_iter();
+        let first = iter.next().expect("read errors must not be empty");
+        let mut stderr = io::stderr().lock();
+        for err in iter {
+            let _ = Self::write_human_error(&mut stderr, &err);
+        }
+        first
     }
 
     /// Rejects inputs `--in-place` cannot write back to, before any file is modified.
@@ -3618,7 +3616,7 @@ impl Cli {
         }
     }
 
-    fn read_contents_partial(&self) -> miette::Result<(Vec<(Option<PathBuf>, ContentData)>, Vec<miette::Report>)> {
+    fn read_contents_partial(&self) -> miette::Result<PartialContents> {
         if matches!(self.explicit_input_format(), Some(InputFormat::Null)) {
             return Ok((vec![(None, ContentData::empty())], Vec::new()));
         }
@@ -3650,22 +3648,6 @@ impl Cli {
                 Ok((vec![(None, self.read_stdin()?)], Vec::new()))
             }
         }
-    }
-
-    fn read_contents(&self) -> miette::Result<Vec<(Option<PathBuf>, ContentData)>> {
-        if matches!(self.explicit_input_format(), Some(InputFormat::Null)) {
-            return Ok(vec![(None, ContentData::empty())]);
-        }
-
-        self.resolved_files()?
-            .map(|files| self.read_files_content(&files))
-            .unwrap_or_else(|| {
-                if io::stdin().is_terminal() {
-                    return Ok(vec![(None, ContentData::empty())]);
-                }
-
-                Ok(vec![(None, self.read_stdin()?)])
-            })
     }
 
     /// Whether stdout output should be colorized. `NO_COLOR` wins over `--color=always`.
