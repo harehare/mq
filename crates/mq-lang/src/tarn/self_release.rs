@@ -11,7 +11,8 @@
 //!   also update that local in place get this.
 
 use crate::runtime::runtime_value::RuntimeValue;
-use crate::tarn::bytecode::{Chunk, LineEntry, OpCode, SELF_SLOT, jump_target};
+use crate::tarn::bytecode::{Chunk, LineEntry, OpCode, jump_target};
+use crate::tarn::index::Slot;
 use crate::tarn::last_use::{BitRows, liveness, successors_of};
 use crate::tarn::peephole::{compact, jump_targets, rewrite_targets, token_at};
 use std::collections::BTreeMap;
@@ -59,14 +60,14 @@ fn remove_noop_auto_calls(chunk: &mut Chunk, seeded: usize) {
 /// qualify.
 fn never_callable_slots(chunk: &Chunk, seeded: usize) -> Vec<bool> {
     let mut plain = vec![true; usize::from(chunk.local_count)];
-    let mut exclude = |slot: u16| {
+    let mut exclude = |slot: Slot| {
         if let Some(entry) = plain.get_mut(usize::from(slot)) {
             *entry = false;
         }
     };
 
     for slot in 0..=seeded {
-        exclude(slot as u16);
+        exclude(Slot::saturating_from_position(slot));
     }
 
     for binding in &chunk.param_shape.bindings {
@@ -184,7 +185,7 @@ fn is_debug_marker(_: &OpCode) -> bool {
 /// Inserts `PushNone; SetLocal(self)` on loop edges where `self` is dead, for loops that store a
 /// local's value into `self`.
 fn clear_dead_self_in_loops(chunk: &mut Chunk) {
-    if chunk.captured_local_slots().contains(&SELF_SLOT) {
+    if chunk.captured_local_slots().contains(&Slot::SELF) {
         return;
     }
 
@@ -201,11 +202,11 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
 
     for (pc, op) in chunk.code.iter().enumerate() {
         match op {
-            OpCode::SetLocal(SELF_SLOT) | OpCode::SetLocalConst { local: SELF_SLOT, .. } => writes.insert(pc, 0),
+            OpCode::SetLocal(Slot::SELF) | OpCode::SetLocalConst { local: Slot::SELF, .. } => writes.insert(pc, 0),
             _ => {
                 operands.clear();
                 op.clone().for_each_local_slot_mut(|slot| operands.push(*slot));
-                if may_read_self_implicitly(op) || operands.contains(&SELF_SLOT) {
+                if may_read_self_implicitly(op) || operands.contains(&Slot::SELF) {
                     reads.insert(pc, 0);
                 }
             }
@@ -225,7 +226,7 @@ fn clear_dead_self_in_loops(chunk: &mut Chunk) {
         successors_of(pc, op, len, &mut successors);
         for &next in &successors {
             if !live_in.contains(next, 0) && loops.iter().any(|range| range.contains(&next)) {
-                inserts.insert(next, vec![OpCode::PushNone, OpCode::SetLocal(SELF_SLOT)]);
+                inserts.insert(next, vec![OpCode::PushNone, OpCode::SetLocal(Slot::SELF)]);
             }
         }
     }
@@ -269,7 +270,7 @@ fn aliasing_loops(chunk: &Chunk) -> Vec<std::ops::RangeInclusive<usize>> {
 /// `GetLocal(x)` immediately followed by a store to `self`, where the loop also updates `x` in
 /// place. Without such an update there is nothing to copy, so clearing `self` would only cost.
 fn is_updated_alias_store(chunk: &Chunk, pc: usize, range: &std::ops::RangeInclusive<usize>) -> bool {
-    if pc == 0 || !matches!(chunk.code[pc], OpCode::SetLocal(SELF_SLOT)) {
+    if pc == 0 || !matches!(chunk.code[pc], OpCode::SetLocal(Slot::SELF)) {
         return false;
     }
 
@@ -277,7 +278,7 @@ fn is_updated_alias_store(chunk: &Chunk, pc: usize, range: &std::ops::RangeInclu
         return false;
     };
 
-    aliased != SELF_SLOT
+    aliased != Slot::SELF
         && range.clone().any(|at| {
             matches!(
                 &chunk.code[at],
@@ -335,10 +336,11 @@ mod tests {
     use crate::module::resolver::std_resolver::StdModuleResolver;
     use crate::runtime::host::HostFunctions;
     use crate::runtime::runtime_value::RuntimeValue;
-    use crate::tarn::bytecode::{OpCode, SELF_SLOT};
+    use crate::tarn::bytecode::OpCode;
     use crate::tarn::compiler::{
         CompileSeeds, CompiledProgram, ResolvedModuleVars, compile_uninstrumented_program_for_engine,
     };
+    use crate::tarn::index::Slot;
     use crate::tarn::interpreter::run_with_globals;
     use crate::tarn::{Options, TokenArena};
     use crate::{ModuleLoader, Shared, SharedCell};
@@ -381,7 +383,7 @@ mod tests {
         compiled.chunks[0]
             .code
             .windows(2)
-            .filter(|pair| matches!(pair, [OpCode::PushNone, OpCode::SetLocal(SELF_SLOT)]))
+            .filter(|pair| matches!(pair, [OpCode::PushNone, OpCode::SetLocal(Slot::SELF)]))
             .count()
     }
 

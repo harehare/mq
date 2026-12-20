@@ -1,5 +1,6 @@
 #[cfg(feature = "debugger")]
 use super::debug_symbols::DebugSymbolTable;
+use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot, StaticClosureIdx, UpvalueIdx};
 use super::value::Closure;
 use crate::Ident;
 use crate::Shared;
@@ -13,9 +14,6 @@ use rustc_hash::{FxHashMap, FxHasher};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-/// The implicit pipeline value (`.` / `self`) slot.
-pub(crate) const SELF_SLOT: u16 = 0;
-
 /// Compile-time frame metadata for a capture-free static call with a common exact arity.
 ///
 /// The dedicated call opcodes carrying this target avoid indexing the chunk table before a
@@ -23,15 +21,15 @@ pub(crate) const SELF_SLOT: u16 = 0;
 /// their per-slot cell layout cannot be represented by this compact payload.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StaticExactCallTarget {
-    pub(crate) chunk_index: u16,
+    pub(crate) chunk_index: ChunkIdx,
     pub(crate) local_count: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// A captured value's source slot.
 pub(crate) enum UpvalueSource {
-    Local(u16),
-    Upvalue(u16),
+    Local(Slot),
+    Upvalue(UpvalueIdx),
     /// A fresh cell holding the closure that is executing. A named function captures itself this
     /// way instead of through its defining slot, which would form a reference cycle.
     SelfClosure,
@@ -185,14 +183,14 @@ impl NodeSelectorKind {
 #[derive(Debug, Clone)]
 /// Parameter binding metadata.
 pub(crate) enum ParamBinding {
-    Required(u16),
-    Optional(u16, u16, Vec<UpvalueSource>),
-    Variadic(u16),
+    Required(Slot),
+    Optional(Slot, ChunkIdx, Vec<UpvalueSource>),
+    Variadic(Slot),
 }
 
 impl ParamBinding {
     /// Returns the binding's local slot.
-    pub(crate) fn slot(&self) -> u16 {
+    pub(crate) fn slot(&self) -> Slot {
         match self {
             ParamBinding::Required(slot) | ParamBinding::Optional(slot, ..) | ParamBinding::Variadic(slot) => *slot,
         }
@@ -227,45 +225,45 @@ pub(crate) enum OpCode {
     /// Unconditional debugger stop for `breakpoint()`.
     #[cfg(feature = "debugger")]
     Breakpoint(TokenId),
-    Const(u16),
+    Const(ConstIdx),
     PushNone,
-    GetLocal(u16),
+    GetLocal(Slot),
     /// Moves a local onto the stack and leaves `None` behind.
     ///
     /// Replaces the `GetLocal` that is the slot's last use, so a callee or in-place builtin
     /// can take sole ownership of the value instead of copying it.
-    TakeLocal(u16),
-    SetLocal(u16),
+    TakeLocal(Slot),
+    SetLocal(Slot),
     /// Pops a value and a key, then applies `set(local, key, value)` to the local in place.
-    SetIndexLocal(u16),
+    SetIndexLocal(Slot),
     /// Reads the top `depth` keys as a path into the local and raises the error `get` would,
     /// leaving the stack unchanged. Runs before an operand that could have side effects, so a
     /// path that cannot be read fails first.
     CheckPathLocal {
-        slot: u16,
+        slot: Slot,
         depth: u8,
     },
     /// Pops a value and `depth` keys, then applies `local[k1]...[kn] = value` in place without
     /// copying the containers along the path.
     SetPathLocal {
-        slot: u16,
+        slot: Slot,
         depth: u8,
     },
     /// Pops an operand and `depth` keys, then applies `local[k1]...[kn] + operand` to that
     /// element in place where possible.
     AddAssignPathLocal {
-        slot: u16,
+        slot: Slot,
         depth: u8,
     },
     /// Pops an operand and applies `local + operand` to the local in place where possible.
-    AddAssignLocal(u16),
+    AddAssignLocal(Slot),
     /// Pops an operand and applies `upvalue + operand` to the captured variable in place where
     /// possible, so appending to a variable of an enclosing function does not copy it.
-    AddAssignUpvalue(u16),
+    AddAssignUpvalue(UpvalueIdx),
     /// Clones the top operand into one local, then pops it into another local.
     SetLocalAndCopy {
-        source: u16,
-        destination: u16,
+        source: Slot,
+        destination: Slot,
     },
     /// Clones the top operand into one local, then pops it into another local and jumps.
     ///
@@ -273,31 +271,31 @@ pub(crate) enum OpCode {
     /// Keeping the backedge in the same instruction removes one dispatch per completed
     /// iteration without changing the operand-stack transition.
     SetLocalAndCopyAndJump {
-        source: u16,
-        destination: u16,
+        source: Slot,
+        destination: Slot,
         offset: i32,
     },
     /// Stores a constant directly in a local without using the operand stack.
     SetLocalConst {
-        local: u16,
-        constant: u16,
+        local: Slot,
+        constant: ConstIdx,
     },
     /// Stores the top stack value without popping it.
-    TeeLocal(u16),
+    TeeLocal(Slot),
     /// Copies one local slot to another without using the operand stack.
     CopyLocal {
-        source: u16,
-        destination: u16,
+        source: Slot,
+        destination: Slot,
     },
     /// Like `CopyLocal`, but leaves `None` in the source: its last use.
     MoveLocal {
-        source: u16,
-        destination: u16,
+        source: Slot,
+        destination: Slot,
     },
-    GetUpvalue(u16),
-    SetUpvalue(u16),
-    MakeClosure(Box<(u16, Vec<UpvalueSource>)>),
-    MakeStaticClosure(u16),
+    GetUpvalue(UpvalueIdx),
+    SetUpvalue(UpvalueIdx),
+    MakeClosure(Box<(ChunkIdx, Vec<UpvalueSource>)>),
+    MakeStaticClosure(StaticClosureIdx),
     Pop,
     Dup,
     Jump(i32),
@@ -317,39 +315,39 @@ pub(crate) enum OpCode {
     Ge,
     BinaryLocalLocal {
         op: BinaryOp,
-        left: u16,
-        right: u16,
+        left: Slot,
+        right: Slot,
     },
     BinaryLocalConst {
         op: BinaryOp,
-        local: u16,
-        constant: u16,
+        local: Slot,
+        constant: ConstIdx,
     },
     /// Evaluates a local/small-integer binary expression without a constant-table lookup.
     BinaryLocalNumberConst {
         op: BinaryOp,
-        local: u16,
+        local: Slot,
         constant: i32,
     },
     /// Applies a binary operation between a local and a constant, then stores the result back
     /// into that same local without materializing the value on the operand stack.
     UpdateLocalConst {
         op: BinaryOp,
-        local: u16,
-        constant: u16,
+        local: Slot,
+        constant: ConstIdx,
     },
     /// Updates a local from an inline small integer, retaining the generic fallback when
     /// the local is not numeric.
     UpdateLocalNumberConst {
         op: BinaryOp,
-        local: u16,
+        local: Slot,
         constant: i32,
     },
     /// Updates a local from another local without using the operand stack.
     UpdateLocalLocal {
         op: BinaryOp,
-        local: u16,
-        value: u16,
+        local: Slot,
+        value: Slot,
     },
     /// Fuses a local/local comparison directly into its branch: computes `left op right` and
     /// jumps without ever materializing the boolean on the operand stack. Produced by the
@@ -357,21 +355,21 @@ pub(crate) enum OpCode {
     /// `JumpIfFalse`, the shape every `if`/`while`/`until` condition compiles to.
     JumpIfFalseLocalLocal {
         op: BinaryOp,
-        left: u16,
-        right: u16,
+        left: Slot,
+        right: Slot,
         offset: i32,
     },
     /// Same fusion as [`Self::JumpIfFalseLocalLocal`] for a local/constant comparison.
     JumpIfFalseLocalConst {
         op: BinaryOp,
-        local: u16,
-        constant: u16,
+        local: Slot,
+        constant: ConstIdx,
         offset: i32,
     },
     /// Branches on a local/small-integer comparison without loading the constant pool.
     JumpIfFalseLocalNumberConst {
         op: BinaryOp,
-        local: u16,
+        local: Slot,
         constant: i32,
         offset: i32,
     },
@@ -381,7 +379,7 @@ pub(crate) enum OpCode {
     Index,
     ArrayNew,
     /// Creates an empty array with capacity taken from an array-valued local.
-    ArrayNewWithCapacityLocal(u16),
+    ArrayNewWithCapacityLocal(Slot),
     ArrayPush,
     ArraySpread,
     /// Creates an empty dictionary for a dictionary literal.
@@ -392,67 +390,67 @@ pub(crate) enum OpCode {
     ToForeachIterable,
     ArrayLen,
     ArrayGetAt,
-    ArrayLenLocal(u16),
+    ArrayLenLocal(Slot),
     ArrayGetLocalAt {
-        array_slot: u16,
-        index_slot: u16,
+        array_slot: Slot,
+        index_slot: Slot,
     },
     /// Advances a `foreach` iteration or exits the loop.
     ForeachNext {
-        array_slot: u16,
-        index_slot: u16,
-        value_slot: u16,
+        array_slot: Slot,
+        index_slot: Slot,
+        value_slot: Slot,
         exit_offset: i32,
     },
-    ForeachCollect(u16),
+    ForeachCollect(Slot),
     /// Appends the top operand to a foreach accumulator, then takes the loop backedge.
     ForeachCollectAndJump {
-        slot: u16,
+        slot: Slot,
         offset: i32,
     },
     /// Evaluates a local/numeric-constant expression, collects it, then takes the loop backedge.
     ForeachBinaryLocalNumberConstAndJump {
         op: BinaryOp,
-        local: u16,
+        local: Slot,
         constant: i32,
-        accumulator_slot: u16,
+        accumulator_slot: Slot,
         offset: i32,
     },
     ArraySliceFrom,
     /// Dict-pattern key test: if present, stores the value in `value_slot` and pushes `true`;
     /// else pushes `false`. Fuses what used to be separate `has` + `get` builtin calls.
     DictGetLocalOrFail {
-        subject_slot: u16,
+        subject_slot: Slot,
         key: Ident,
-        value_slot: u16,
+        value_slot: Slot,
     },
     TypeCheck(Ident),
-    GetEnvVar(u16),
+    GetEnvVar(ConstIdx),
     /// Looks up an Engine-defined global by name.
     GetExternalGlobal(Ident),
     InterpString(u16),
     SelectorMatch(Box<Selector>),
     SelectorMatchKind(NodeSelectorKind),
     SelectorMatchHeading(u8),
-    SelectorMatchWithArgs(Box<(Selector, u16)>),
+    SelectorMatchWithArgs(Box<(Selector, ArgCount)>),
     /// Calls a native unary builtin with a local argument without stack materialization.
     CallBuiltinLocal {
         func: &'static BuiltinFunction,
         builtin: Ident,
-        local: u16,
+        local: Slot,
     },
     /// Calls a native builtin resolved when the bytecode was built or decoded.
     CallNative {
         func: &'static BuiltinFunction,
         ident: Ident,
-        argc: u16,
+        argc: ArgCount,
     },
     /// Calls a name that is not a native builtin, resolved against host functions at run time.
-    CallBuiltin(Ident, u16),
+    CallBuiltin(Ident, ArgCount),
     /// Calls a capture-free fixed-arity chunk through the checked fallback path.
-    CallStatic(u16, u16),
+    CallStatic(ChunkIdx, ArgCount),
     /// Calls a capture-free fixed-arity chunk with exactly its declared arguments.
-    CallStaticExact(u16, u16),
+    CallStaticExact(ChunkIdx, ArgCount),
     /// Calls a capture-free zero-argument chunk with its frame metadata embedded.
     CallStaticExact0(StaticExactCallTarget),
     /// Calls a capture-free one-argument chunk with its frame metadata embedded.
@@ -460,11 +458,11 @@ pub(crate) enum OpCode {
     /// Calls a capture-free two-argument chunk with its frame metadata embedded.
     CallStaticExact2(StaticExactCallTarget),
     /// Calls a capture-free fixed-arity chunk with the pipeline value as its first argument.
-    CallStaticImplicitSelf(u16, u16),
+    CallStaticImplicitSelf(ChunkIdx, ArgCount),
     /// Recursively calls the current fixed-arity chunk through the checked fallback path.
-    CallSelf(u16),
+    CallSelf(ArgCount),
     /// Recursively calls the current chunk with exactly its declared arguments.
-    CallSelfExact(u16),
+    CallSelfExact(ArgCount),
     /// Recursively calls the current zero-argument chunk.
     CallSelfExact0,
     /// Recursively calls the current one-argument chunk.
@@ -472,18 +470,18 @@ pub(crate) enum OpCode {
     /// Recursively calls the current two-argument chunk.
     CallSelfExact2,
     /// Recursively calls the current chunk with the pipeline value as its first argument.
-    CallSelfImplicitSelf(u16),
-    CallLocal(u16, u16),
+    CallSelfImplicitSelf(ArgCount),
+    CallLocal(Slot, ArgCount),
     /// Calls an immutable upvalue without first placing its closure on the operand stack.
-    CallUpvalue(u16, u16),
+    CallUpvalue(UpvalueIdx, ArgCount),
     /// Calls an immutable upvalue with one local argument without a separate GetLocal.
     CallUpvalueLocal {
-        index: u16,
-        local: u16,
+        index: UpvalueIdx,
+        local: Slot,
         /// Moves the argument out of `local` (its last use) instead of cloning it.
         take: bool,
     },
-    CallValue(u16),
+    CallValue(ArgCount),
     /// Invokes a pipeline value only when it is callable without explicit arguments.
     MaybeAutoCall,
     /// Executes a `try` closure and invokes its catch closure on errors.
@@ -494,23 +492,23 @@ pub(crate) enum OpCode {
     FlowContinue,
     RaiseDestructuringFailed,
     /// Returns a local directly, without materializing it on the operand stack first.
-    ReturnLocal(u16),
+    ReturnLocal(Slot),
     /// Evaluates a local/local binary expression and returns it without using the operand stack.
     ReturnBinaryLocalLocal {
         op: BinaryOp,
-        left: u16,
-        right: u16,
+        left: Slot,
+        right: Slot,
     },
     /// Evaluates a local/constant binary expression and returns it without using the operand stack.
     ReturnBinaryLocalConst {
         op: BinaryOp,
-        local: u16,
-        constant: u16,
+        local: Slot,
+        constant: ConstIdx,
     },
     /// Evaluates a local/numeric-constant binary expression and returns it without a constant lookup.
     ReturnBinaryLocalNumberConst {
         op: BinaryOp,
-        local: u16,
+        local: Slot,
         constant: i32,
     },
     Return,
@@ -519,19 +517,19 @@ pub(crate) enum OpCode {
     Resume(u8),
     /// Pops a value and a key and applies `upvalue[key] = value` to the captured variable in
     /// place where possible, so updating a collection of an enclosing function does not copy it.
-    SetIndexUpvalue(u16),
+    SetIndexUpvalue(UpvalueIdx),
     /// Path update on a captured variable of an enclosing function, with the stack effect of
     /// [`OpCode::CheckPathLocal`], [`OpCode::SetPathLocal`] or [`OpCode::AddAssignPathLocal`]
     /// according to `op`.
     PathUpvalue {
-        index: u16,
+        index: UpvalueIdx,
         depth: u8,
         op: PathOp,
     },
     /// Inserts a local below the top `below` stack values, so a call that must read the local
     /// last still receives it first. `take` moves the value out instead of cloning it.
     GetLocalBelow {
-        slot: u16,
+        slot: Slot,
         below: u8,
         take: bool,
     },
@@ -547,7 +545,7 @@ pub enum PathOp {
 
 impl OpCode {
     /// Visits explicit local slot operands (not the implicit `self` slot).
-    pub(crate) fn for_each_local_slot_mut(&mut self, mut visit: impl FnMut(&mut u16)) {
+    pub(crate) fn for_each_local_slot_mut(&mut self, mut visit: impl FnMut(&mut Slot)) {
         match self {
             Self::GetLocal(slot)
             | Self::TakeLocal(slot)
@@ -855,10 +853,10 @@ impl OpCode {
 /// `try`/`catch` instruction metadata.
 pub(crate) struct TryCatchInfo {
     pub(crate) has_binder: bool,
-    pub(crate) break_acc_slot: Option<u16>,
+    pub(crate) break_acc_slot: Option<Slot>,
     /// Set only for conditional loops. It is true after a normal iteration or `break: value`,
     /// both of which preserve the accumulator as the loop result.
-    pub(crate) break_completed_iteration_slot: Option<u16>,
+    pub(crate) break_completed_iteration_slot: Option<Slot>,
     pub(crate) break_offset: Option<i32>,
     pub(crate) continue_offset: Option<i32>,
 }
@@ -890,7 +888,7 @@ pub(crate) struct Chunk {
     pub(crate) function_name: Option<Ident>,
     /// Sorted local slots whose cells are captured by a nested closure or default expression.
     /// All remaining slots can stay as direct values in the interpreter frame.
-    pub(crate) captured_local_slots: Vec<u16>,
+    pub(crate) captured_local_slots: Vec<Slot>,
     /// Whether this chunk's body directly contains a `yield`. Calling it binds arguments as
     /// usual but wraps the resulting frame as a `RuntimeValue::Coroutine` instead of entering it.
     pub(crate) is_generator: bool,
@@ -951,16 +949,16 @@ fn same_constant(left: &RuntimeValue, right: &RuntimeValue) -> bool {
 ///
 /// It lives in the compiler rather than in [`Chunk`], so nothing is retained at run time.
 #[derive(Default)]
-pub(crate) struct ConstantIndex(FxHashMap<u64, u16>);
+pub(crate) struct ConstantIndex(FxHashMap<u64, ConstIdx>);
 
 impl ConstantIndex {
     /// Adds `value` to `chunk` and returns its index, reusing an equal scalar constant if present.
-    pub(crate) fn push(&mut self, chunk: &mut Chunk, value: RuntimeValue) -> u16 {
+    pub(crate) fn push(&mut self, chunk: &mut Chunk, value: RuntimeValue) -> ConstIdx {
         let Some(hash) = constant_hash(&value) else {
             return chunk.push_const(value);
         };
         if let Some(&index) = self.0.get(&hash)
-            && same_constant(&chunk.constants[index as usize], &value)
+            && same_constant(&chunk.constants[index.index()], &value)
         {
             return index;
         }
@@ -973,12 +971,12 @@ impl ConstantIndex {
 
 impl Chunk {
     /// Adds a reusable non-capturing closure.
-    pub(crate) fn push_static_closure(&mut self, target_chunk: u16) -> u16 {
+    pub(crate) fn push_static_closure(&mut self, target_chunk: ChunkIdx) -> StaticClosureIdx {
         self.static_closures.push(Shared::new(Closure {
             chunk_index: target_chunk,
             upvalues: None,
         }));
-        (self.static_closures.len() - 1) as u16
+        StaticClosureIdx::saturating_from_position(self.static_closures.len() - 1)
     }
 
     /// Computes the local slots that a closure or default expression captures.
@@ -986,11 +984,11 @@ impl Chunk {
     /// This runs after bytecode optimization, so the interpreter can choose its local storage
     /// layout without rescanning instructions each time a frame is entered.
     pub(crate) fn refresh_captured_local_slots(&mut self) {
-        let mut captured = vec![false; self.local_count as usize];
+        let mut captured = vec![false; usize::from(self.local_count)];
         let mut mark_sources = |sources: &[UpvalueSource]| {
             for source in sources {
                 if let UpvalueSource::Local(slot) = source
-                    && let Some(captured) = captured.get_mut(*slot as usize)
+                    && let Some(captured) = captured.get_mut(slot.index())
                 {
                     *captured = true;
                 }
@@ -1009,7 +1007,7 @@ impl Chunk {
         self.captured_local_slots = captured
             .into_iter()
             .enumerate()
-            .filter_map(|(slot, is_captured)| is_captured.then_some(slot as u16))
+            .filter_map(|(slot, is_captured)| is_captured.then(|| Slot::from_position(slot)).flatten())
             .collect();
     }
 
@@ -1019,14 +1017,14 @@ impl Chunk {
     }
 
     /// Returns the finalized list of local slots that need independently shared cells.
-    pub(crate) fn captured_local_slots(&self) -> &[u16] {
+    pub(crate) fn captured_local_slots(&self) -> &[Slot] {
         &self.captured_local_slots
     }
 
     /// Adds a constant and returns its index without deduplication.
-    pub(crate) fn push_const(&mut self, value: RuntimeValue) -> u16 {
+    pub(crate) fn push_const(&mut self, value: RuntimeValue) -> ConstIdx {
         self.constants.push(value);
-        (self.constants.len() - 1) as u16
+        ConstIdx::saturating_from_position(self.constants.len() - 1)
     }
 
     /// Appends an instruction and its source token.
@@ -1111,12 +1109,12 @@ pub(crate) enum BytecodeError {
     ConstantOutOfBounds {
         chunk: usize,
         pc: usize,
-        index: u16,
+        index: ConstIdx,
     },
     EnvNameNotString {
         chunk: usize,
         pc: usize,
-        index: u16,
+        index: ConstIdx,
     },
     InvalidResumeArity {
         chunk: usize,
@@ -1126,22 +1124,22 @@ pub(crate) enum BytecodeError {
     LocalOutOfBounds {
         chunk: usize,
         pc: usize,
-        slot: u16,
+        slot: Slot,
     },
     UpvalueOutOfBounds {
         chunk: usize,
         pc: usize,
-        index: u16,
+        index: UpvalueIdx,
     },
     ChunkOutOfBounds {
         chunk: usize,
         pc: usize,
-        target: u16,
+        target: ChunkIdx,
     },
     StaticClosureOutOfBounds {
         chunk: usize,
         pc: usize,
-        index: u16,
+        index: StaticClosureIdx,
     },
     JumpOutOfBounds {
         chunk: usize,
@@ -1151,14 +1149,14 @@ pub(crate) enum BytecodeError {
     ClosureCaptureMismatch {
         chunk: usize,
         pc: usize,
-        target: u16,
+        target: ChunkIdx,
         expected: usize,
         actual: usize,
     },
     StaticCallTargetInvalid {
         chunk: usize,
         pc: usize,
-        target: u16,
+        target: ChunkIdx,
     },
     StackUnderflow {
         chunk: usize,
@@ -1290,7 +1288,22 @@ pub(crate) fn jump_target(pc: usize, offset: i32) -> Option<usize> {
 }
 
 /// Verifies generated bytecode.
+/// Rejects chunks whose local names exceed what the `u16` `local_count` can hold.
+/// Must run before optimizations that trust `local_count`, which saturates at the limit.
+pub(crate) fn check_local_limit(chunks: &[Chunk]) -> Result<(), BytecodeError> {
+    for (chunk_index, chunk) in chunks.iter().enumerate() {
+        if chunk.local_names.len() > usize::from(u16::MAX) {
+            return Err(BytecodeError::TooManyLocals {
+                chunk: chunk_index,
+                count: chunk.local_names.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
+    check_local_limit(chunks)?;
     if chunks.len() > usize::from(u16::MAX) + 1 {
         return Err(BytecodeError::TooManyChunks(chunks.len()));
     }
@@ -1302,6 +1315,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
         .fold(0usize, |total, chunk| total.saturating_add(chunk.code.len()));
     let mut remaining_work = instruction_count.saturating_mul(64).clamp(1_000_000, 16_000_000);
     for (chunk_index, chunk) in chunks.iter().enumerate() {
+        let this_chunk = ChunkIdx::from_position(chunk_index).expect("chunk count is limited above");
         // Jump offsets are `i32`, so a longer chunk could wrap one onto a valid target.
         if chunk.code.len() > i32::MAX as usize {
             return Err(BytecodeError::TooManyInstructions {
@@ -1331,13 +1345,6 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 count: chunk.constants.len(),
             });
         }
-        // `local_count` is a `u16`, so 65536 slots would not fit it.
-        if chunk.local_names.len() > usize::from(u16::MAX) {
-            return Err(BytecodeError::TooManyLocals {
-                chunk: chunk_index,
-                count: chunk.local_names.len(),
-            });
-        }
         if chunk.upvalue_names.len() > max_entries {
             return Err(BytecodeError::TooManyUpvalues {
                 chunk: chunk_index,
@@ -1353,7 +1360,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
         for (pc, op) in chunk.code.iter().enumerate() {
             match op {
                 OpCode::Const(index) | OpCode::GetEnvVar(index) => {
-                    if *index as usize >= chunk.constants.len() {
+                    if index.index() >= chunk.constants.len() {
                         return Err(BytecodeError::ConstantOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1361,7 +1368,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                         });
                     }
                     if matches!(op, OpCode::GetEnvVar(_))
-                        && !matches!(&chunk.constants[*index as usize], RuntimeValue::String(_))
+                        && !matches!(&chunk.constants[index.index()], RuntimeValue::String(_))
                     {
                         return Err(BytecodeError::EnvNameNotString {
                             chunk: chunk_index,
@@ -1386,7 +1393,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 | OpCode::ForeachCollect(slot)
                 | OpCode::ArrayLenLocal(slot)
                 | OpCode::ArrayNewWithCapacityLocal(slot) => {
-                    if *slot >= chunk.local_count {
+                    if slot.raw() >= chunk.local_count {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1396,7 +1403,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 }
                 OpCode::SetLocalAndCopy { source, destination } => {
                     for slot in [source, destination] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1411,7 +1418,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     offset,
                 } => {
                     for slot in [source, destination] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1422,7 +1429,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     verify_jump_target(chunk.code.len(), chunk_index, pc, *offset)?;
                 }
                 OpCode::ForeachCollectAndJump { slot, offset } => {
-                    if *slot >= chunk.local_count {
+                    if slot.raw() >= chunk.local_count {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1438,7 +1445,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     ..
                 } => {
                     for slot in [local, accumulator_slot] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1450,7 +1457,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 }
                 OpCode::CopyLocal { source, destination } | OpCode::MoveLocal { source, destination } => {
                     for slot in [source, destination] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1461,7 +1468,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 }
                 OpCode::BinaryLocalLocal { left, right, .. } | OpCode::ReturnBinaryLocalLocal { left, right, .. } => {
                     for slot in [left, right] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1472,7 +1479,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 }
                 OpCode::UpdateLocalLocal { local, value, .. } => {
                     for slot in [local, value] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1485,14 +1492,14 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 | OpCode::BinaryLocalConst { local, constant, .. }
                 | OpCode::UpdateLocalConst { local, constant, .. }
                 | OpCode::ReturnBinaryLocalConst { local, constant, .. } => {
-                    if *local >= chunk.local_count {
+                    if local.raw() >= chunk.local_count {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
                             pc,
                             slot: *local,
                         });
                     }
-                    if *constant as usize >= chunk.constants.len() {
+                    if constant.index() >= chunk.constants.len() {
                         return Err(BytecodeError::ConstantOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1503,7 +1510,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 OpCode::BinaryLocalNumberConst { local, .. }
                 | OpCode::UpdateLocalNumberConst { local, .. }
                 | OpCode::ReturnBinaryLocalNumberConst { local, .. } => {
-                    if *local >= chunk.local_count {
+                    if local.raw() >= chunk.local_count {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1515,7 +1522,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     left, right, offset, ..
                 } => {
                     for slot in [left, right] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1531,14 +1538,14 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     offset,
                     ..
                 } => {
-                    if *local >= chunk.local_count {
+                    if local.raw() >= chunk.local_count {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
                             pc,
                             slot: *local,
                         });
                     }
-                    if *constant as usize >= chunk.constants.len() {
+                    if constant.index() >= chunk.constants.len() {
                         return Err(BytecodeError::ConstantOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1548,7 +1555,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     verify_jump_target(chunk.code.len(), chunk_index, pc, *offset)?;
                 }
                 OpCode::JumpIfFalseLocalNumberConst { local, offset, .. } => {
-                    if *local >= chunk.local_count {
+                    if local.raw() >= chunk.local_count {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1559,7 +1566,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 }
                 OpCode::ArrayGetLocalAt { array_slot, index_slot } => {
                     for slot in [array_slot, index_slot] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1574,7 +1581,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     ..
                 } => {
                     for slot in [subject_slot, value_slot] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1590,7 +1597,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     exit_offset,
                 } => {
                     for slot in [array_slot, index_slot, value_slot] {
-                        if *slot >= chunk.local_count {
+                        if slot.raw() >= chunk.local_count {
                             return Err(BytecodeError::LocalOutOfBounds {
                                 chunk: chunk_index,
                                 pc,
@@ -1605,7 +1612,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 | OpCode::AddAssignUpvalue(index)
                 | OpCode::SetIndexUpvalue(index)
                 | OpCode::PathUpvalue { index, .. } => {
-                    if *index as usize >= chunk.upvalue_names.len() {
+                    if index.index() >= chunk.upvalue_names.len() {
                         return Err(BytecodeError::UpvalueOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1614,7 +1621,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     }
                 }
                 OpCode::CallUpvalue(index, _) => {
-                    if *index as usize >= chunk.upvalue_names.len() {
+                    if index.index() >= chunk.upvalue_names.len() {
                         return Err(BytecodeError::UpvalueOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1623,14 +1630,14 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     }
                 }
                 OpCode::CallUpvalueLocal { index, local, .. } => {
-                    if *index as usize >= chunk.upvalue_names.len() {
+                    if index.index() >= chunk.upvalue_names.len() {
                         return Err(BytecodeError::UpvalueOutOfBounds {
                             chunk: chunk_index,
                             pc,
                             index: *index,
                         });
                     }
-                    if *local >= chunk.local_count {
+                    if local.raw() >= chunk.local_count {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1645,7 +1652,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     verify_closure_capture_count(chunks, chunk_index, pc, *target, sources.len())?;
                 }
                 OpCode::MakeStaticClosure(index) => {
-                    let Some(closure) = chunk.static_closures.get(*index as usize) else {
+                    let Some(closure) = chunk.static_closures.get(index.index()) else {
                         return Err(BytecodeError::StaticClosureOutOfBounds {
                             chunk: chunk_index,
                             pc,
@@ -1665,7 +1672,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 | OpCode::CallStaticExact(target, _)
                 | OpCode::CallStaticImplicitSelf(target, _) => {
                     verify_chunk_target(chunks, chunk_index, pc, *target)?;
-                    let callee = &chunks[*target as usize];
+                    let callee = &chunks[target.index()];
                     if !callee.upvalue_names.is_empty()
                         || callee.param_shape.fixed_required_arity().is_none()
                         || (callee.is_generator && !matches!(op, OpCode::CallStatic(..)))
@@ -1678,14 +1685,14 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                     }
                     let arity = callee.param_shape.required;
                     match op {
-                        OpCode::CallStaticExact(_, argc) if arity != *argc as usize => {
+                        OpCode::CallStaticExact(_, argc) if arity != argc.index() => {
                             return Err(BytecodeError::StaticCallTargetInvalid {
                                 chunk: chunk_index,
                                 pc,
                                 target: *target,
                             });
                         }
-                        OpCode::CallStaticImplicitSelf(_, argc) if arity == 0 || arity != *argc as usize + 1 => {
+                        OpCode::CallStaticImplicitSelf(_, argc) if arity == 0 || arity != argc.index() + 1 => {
                             return Err(BytecodeError::StaticCallTargetInvalid {
                                 chunk: chunk_index,
                                 pc,
@@ -1699,7 +1706,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 | OpCode::CallStaticExact1(target)
                 | OpCode::CallStaticExact2(target) => {
                     verify_chunk_target(chunks, chunk_index, pc, target.chunk_index)?;
-                    let callee = &chunks[target.chunk_index as usize];
+                    let callee = &chunks[target.chunk_index.index()];
                     let expected_arity = match op {
                         OpCode::CallStaticExact0(_) => 0,
                         OpCode::CallStaticExact1(_) => 1,
@@ -1731,7 +1738,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                         return Err(BytecodeError::StaticCallTargetInvalid {
                             chunk: chunk_index,
                             pc,
-                            target: chunk_index as u16,
+                            target: this_chunk,
                         });
                     };
                     // Same reasoning as `CallStaticExact0/1/2` above, for self-recursion.
@@ -1744,43 +1751,43 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                         return Err(BytecodeError::StaticCallTargetInvalid {
                             chunk: chunk_index,
                             pc,
-                            target: chunk_index as u16,
+                            target: this_chunk,
                         });
                     }
                     match op {
-                        OpCode::CallSelfExact(argc) if arity != *argc as usize => {
+                        OpCode::CallSelfExact(argc) if arity != argc.index() => {
                             return Err(BytecodeError::StaticCallTargetInvalid {
                                 chunk: chunk_index,
                                 pc,
-                                target: chunk_index as u16,
+                                target: this_chunk,
                             });
                         }
-                        OpCode::CallSelfImplicitSelf(argc) if arity == 0 || arity != *argc as usize + 1 => {
+                        OpCode::CallSelfImplicitSelf(argc) if arity == 0 || arity != argc.index() + 1 => {
                             return Err(BytecodeError::StaticCallTargetInvalid {
                                 chunk: chunk_index,
                                 pc,
-                                target: chunk_index as u16,
+                                target: this_chunk,
                             });
                         }
                         OpCode::CallSelfExact0 if arity != 0 => {
                             return Err(BytecodeError::StaticCallTargetInvalid {
                                 chunk: chunk_index,
                                 pc,
-                                target: chunk_index as u16,
+                                target: this_chunk,
                             });
                         }
                         OpCode::CallSelfExact1 if arity != 1 => {
                             return Err(BytecodeError::StaticCallTargetInvalid {
                                 chunk: chunk_index,
                                 pc,
-                                target: chunk_index as u16,
+                                target: this_chunk,
                             });
                         }
                         OpCode::CallSelfExact2 if arity != 2 => {
                             return Err(BytecodeError::StaticCallTargetInvalid {
                                 chunk: chunk_index,
                                 pc,
-                                target: chunk_index as u16,
+                                target: this_chunk,
                             });
                         }
                         _ => {}
@@ -1791,7 +1798,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                 }
                 OpCode::TryCatch(info) => {
                     if let Some(slot) = info.break_acc_slot
-                        && slot >= chunk.local_count
+                        && slot.raw() >= chunk.local_count
                     {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
@@ -1800,7 +1807,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
                         });
                     }
                     if let Some(slot) = info.break_completed_iteration_slot
-                        && slot >= chunk.local_count
+                        && slot.raw() >= chunk.local_count
                     {
                         return Err(BytecodeError::LocalOutOfBounds {
                             chunk: chunk_index,
@@ -1829,7 +1836,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
             }
         }
         for binding in &chunk.param_shape.bindings {
-            if binding.slot() >= chunk.local_count {
+            if binding.slot().raw() >= chunk.local_count {
                 return Err(BytecodeError::LocalOutOfBounds {
                     chunk: chunk_index,
                     pc: chunk.code.len() - 1,
@@ -1853,7 +1860,7 @@ pub(crate) fn verify_chunks(chunks: &[Chunk]) -> Result<(), BytecodeError> {
 /// Calls write `self` to slot 0 and fixed-arity arguments to slots `1..=arity` directly.
 #[cfg(feature = "mqc")]
 fn verify_frame_layout(chunk: &Chunk, chunk_index: usize) -> Result<(), BytecodeError> {
-    if usize::from(chunk.local_count) <= usize::from(SELF_SLOT) {
+    if usize::from(chunk.local_count) <= Slot::SELF.index() {
         return Err(BytecodeError::MissingSelfSlot(chunk_index));
     }
     // The entry chunk runs without a closure, so it has no captured values.
@@ -1862,8 +1869,7 @@ fn verify_frame_layout(chunk: &Chunk, chunk_index: usize) -> Result<(), Bytecode
     }
     if chunk.param_shape.fixed_required_arity().is_some() {
         for (param, binding) in chunk.param_shape.bindings.iter().enumerate() {
-            if !matches!(binding, ParamBinding::Required(slot) if usize::from(*slot) == usize::from(SELF_SLOT) + 1 + param)
-            {
+            if !matches!(binding, ParamBinding::Required(slot) if slot.index() == Slot::SELF.index() + 1 + param) {
                 return Err(BytecodeError::FixedParamSlotInvalid {
                     chunk: chunk_index,
                     param,
@@ -2059,7 +2065,7 @@ pub(crate) fn stack_effect(op: &OpCode) -> (usize, usize) {
         | OpCode::Yield => (1, 1),
         OpCode::CallBuiltinLocal { .. } => (0, 1),
         OpCode::InterpString(count) => (*count as usize, 1),
-        OpCode::SelectorMatchWithArgs(payload) => (payload.1 as usize + 1, 1),
+        OpCode::SelectorMatchWithArgs(payload) => (payload.1.index() + 1, 1),
         OpCode::CallNative { argc: count, .. }
         | OpCode::CallBuiltin(_, count)
         | OpCode::CallStatic(_, count)
@@ -2069,14 +2075,14 @@ pub(crate) fn stack_effect(op: &OpCode) -> (usize, usize) {
         | OpCode::CallSelfExact(count)
         | OpCode::CallSelfImplicitSelf(count)
         | OpCode::CallLocal(_, count)
-        | OpCode::CallUpvalue(_, count) => (*count as usize, 1),
+        | OpCode::CallUpvalue(_, count) => (count.index(), 1),
         OpCode::CallUpvalueLocal { .. } => (0, 1),
         // The verifier permits only 1 (`next`) or 2 (`send`).
         OpCode::Resume(count) => (if *count == 2 { 2 } else { 1 }, 1),
         OpCode::CallStaticExact0(_) | OpCode::CallSelfExact0 => (0, 1),
         OpCode::CallStaticExact1(_) | OpCode::CallSelfExact1 => (1, 1),
         OpCode::CallStaticExact2(_) | OpCode::CallSelfExact2 => (2, 1),
-        OpCode::CallValue(count) => (*count as usize + 1, 1),
+        OpCode::CallValue(count) => (count.index() + 1, 1),
         OpCode::TryCatch(_) => (2, 1),
         OpCode::FlowBreak(has_value) => (usize::from(*has_value), 0),
         OpCode::FlowContinue | OpCode::RaiseDestructuringFailed => (0, 0),
@@ -2096,14 +2102,14 @@ fn verify_upvalue_sources(
 ) -> Result<(), BytecodeError> {
     for source in sources {
         match source {
-            UpvalueSource::Local(slot) if *slot >= chunk.local_count => {
+            UpvalueSource::Local(slot) if slot.raw() >= chunk.local_count => {
                 return Err(BytecodeError::LocalOutOfBounds {
                     chunk: chunk_index,
                     pc,
                     slot: *slot,
                 });
             }
-            UpvalueSource::Upvalue(index) if *index as usize >= chunk.upvalue_names.len() => {
+            UpvalueSource::Upvalue(index) if index.index() >= chunk.upvalue_names.len() => {
                 return Err(BytecodeError::UpvalueOutOfBounds {
                     chunk: chunk_index,
                     pc,
@@ -2123,10 +2129,10 @@ fn verify_closure_capture_count(
     chunks: &[Chunk],
     chunk_index: usize,
     pc: usize,
-    target: u16,
+    target: ChunkIdx,
     capture_count: usize,
 ) -> Result<(), BytecodeError> {
-    let expected = chunks[target as usize].upvalue_names.len();
+    let expected = chunks[target.index()].upvalue_names.len();
     if capture_count != expected {
         return Err(BytecodeError::ClosureCaptureMismatch {
             chunk: chunk_index,
@@ -2139,8 +2145,8 @@ fn verify_closure_capture_count(
     Ok(())
 }
 
-fn verify_chunk_target(chunks: &[Chunk], chunk: usize, pc: usize, target: u16) -> Result<(), BytecodeError> {
-    if target as usize >= chunks.len() {
+fn verify_chunk_target(chunks: &[Chunk], chunk: usize, pc: usize, target: ChunkIdx) -> Result<(), BytecodeError> {
+    if target.index() >= chunks.len() {
         return Err(BytecodeError::ChunkOutOfBounds { chunk, pc, target });
     }
     Ok(())

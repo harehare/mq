@@ -20,8 +20,9 @@ use self::calls::{
 use self::selectors::{eval_compact_selector_expr, eval_selector_expr, eval_selector_expr_with_args, type_check};
 #[cfg(debug_assertions)]
 use super::bytecode::stack_effect;
-use super::bytecode::{BinaryOp, Chunk, OpCode, PathOp, SELF_SLOT, TryCatchInfo};
+use super::bytecode::{BinaryOp, Chunk, OpCode, PathOp, TryCatchInfo};
 use super::compiler::CompiledProgram;
+use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot};
 use super::value::ClosureValue;
 use super::value::{
     Cell, Closure, Locals, StackValue, add_number_to_cell, add_path_in_cell, add_to_cell_in_place, path_exists_in_cell,
@@ -108,7 +109,7 @@ pub(crate) struct RunOptions<'a> {
 ///
 /// The compiler may retain multiple source declarations for the same name. The slot is resolved
 /// when bytecode is compiled so repeated evaluations can read it directly.
-pub(crate) type CaptureSlot = (Ident, u16);
+pub(crate) type CaptureSlot = (Ident, Slot);
 
 struct CapturingRun<'a> {
     input: RuntimeValue,
@@ -126,7 +127,7 @@ pub(crate) fn capture_slots(chunk: &Chunk, names: &[Ident]) -> Vec<CaptureSlot> 
                 .local_names
                 .iter()
                 .rposition(|local| local == name)
-                .map(|slot| (*name, slot as u16))
+                .map(|slot| (*name, Slot::saturating_from_position(slot)))
         })
         .collect()
 }
@@ -400,7 +401,7 @@ fn run_impl_with_bindings(
     let top_level_chunk = &compiled.chunks[0];
     let captures_local_slots = top_level_chunk.captures_local_slots();
     let mut locals = limits.take_locals(top_level_chunk.local_count, top_level_chunk.captured_local_slots());
-    locals.set(SELF_SLOT, StackValue::Value(input));
+    locals.set(Slot::SELF, StackValue::Value(input));
     if initial_bindings.len() + 1 > locals.len() {
         if !captures_local_slots {
             limits.recycle_locals(locals);
@@ -411,7 +412,7 @@ fn run_impl_with_bindings(
         );
     }
     for (slot, value) in initial_bindings.iter().cloned().enumerate() {
-        locals.set(slot as u16 + 1, StackValue::Value(value));
+        locals.set(Slot::SELF.offset(slot + 1), StackValue::Value(value));
     }
     let mut execution = ExecutionContext {
         env,
@@ -421,7 +422,7 @@ fn run_impl_with_bindings(
         capture_stack_trace: options.capture_stack_trace,
     };
     let result = run_chunk(
-        0,
+        ChunkIdx::ENTRY,
         &compiled.chunks,
         locals,
         &mut execution,
@@ -453,7 +454,7 @@ fn run_impl_capturing_locals_with_env(
     let reusable_locals = !top_level_chunk.captures_local_slots();
     let mut locals = limits.take_locals(top_level_chunk.local_count, top_level_chunk.captured_local_slots());
 
-    locals.set(SELF_SLOT, StackValue::Value(input));
+    locals.set(Slot::SELF, StackValue::Value(input));
 
     if bindings.len() + 1 > locals.len() {
         if reusable_locals {
@@ -467,7 +468,7 @@ fn run_impl_capturing_locals_with_env(
     }
 
     for (slot, value) in bindings.iter().cloned().enumerate() {
-        locals.set(slot as u16 + 1, StackValue::Value(value));
+        locals.set(Slot::SELF.offset(slot + 1), StackValue::Value(value));
     }
 
     let mut execution = ExecutionContext {
@@ -477,7 +478,7 @@ fn run_impl_capturing_locals_with_env(
         host_functions: options.host_functions,
         capture_stack_trace: options.capture_stack_trace,
     };
-    let initial = Frame::new(0, None, locals, None, reusable_locals, Continuation::Push);
+    let initial = Frame::new(ChunkIdx::ENTRY, None, locals, None, reusable_locals, Continuation::Push);
     let (raw_result, locals) = run_frames(
         initial,
         chunks,
@@ -517,7 +518,7 @@ fn into_runtime_value(v: StackValue, chunks: &Shared<Vec<Chunk>>) -> RuntimeValu
 }
 
 #[inline(always)]
-fn append_to_string_local(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -> bool {
+fn append_to_string_local(locals: &mut Locals, local: Slot, rhs: &RuntimeValue) -> bool {
     let Some(RuntimeValue::String(target)) = locals.direct_runtime_value_mut(local) else {
         return false;
     };
@@ -532,7 +533,7 @@ fn append_to_string_local(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -
 }
 
 #[inline(never)]
-fn add_to_local_in_place(locals: &mut Locals, local: u16, rhs: &RuntimeValue) -> VmResult<bool> {
+fn add_to_local_in_place(locals: &mut Locals, local: Slot, rhs: &RuntimeValue) -> VmResult<bool> {
     if let Some(cell) = locals.captured_cell(local) {
         if let RuntimeValue::Number(number) = rhs
             && add_number_to_cell(cell, *number)
@@ -552,7 +553,7 @@ fn add_to_local_in_place(locals: &mut Locals, local: u16, rhs: &RuntimeValue) ->
 #[inline(never)]
 fn set_index_local(
     locals: &mut Locals,
-    slot: u16,
+    slot: Slot,
     key: RuntimeValue,
     mut value: RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
@@ -613,7 +614,7 @@ fn pop_path_operands(
 fn check_path_local(
     stack: &[StackValue],
     locals: &Locals,
-    slot: u16,
+    slot: Slot,
     depth: u8,
     chunks: &Shared<Vec<Chunk>>,
 ) -> VmResult<()> {
@@ -642,7 +643,7 @@ fn check_path_local(
 }
 
 #[inline(never)]
-fn get_local_below(stack: &mut Vec<StackValue>, locals: &mut Locals, slot: u16, below: u8, take: bool) {
+fn get_local_below(stack: &mut Vec<StackValue>, locals: &mut Locals, slot: Slot, below: u8, take: bool) {
     let value = if take { locals.take(slot) } else { locals.get(slot) };
     let at = stack.len() - below as usize;
     stack.insert(at, value);
@@ -658,9 +659,9 @@ fn upvalue_update(
     execution: &ExecutionContext<'_>,
 ) -> VmResult<()> {
     match *opcode {
-        OpCode::SetIndexUpvalue(index) => set_index_upvalue(&upvalues[index as usize], stack, chunks),
+        OpCode::SetIndexUpvalue(index) => set_index_upvalue(&upvalues[index.index()], stack, chunks),
         OpCode::PathUpvalue { index, depth, op } => {
-            path_upvalue(stack, &upvalues[index as usize], depth, op, locals, chunks, execution)
+            path_upvalue(stack, &upvalues[index.index()], depth, op, locals, chunks, execution)
         }
         _ => Err(VmError::Corrupt("non-upvalue-update opcode in upvalue_update")),
     }
@@ -733,7 +734,7 @@ fn set_path_cell(
 fn set_path_from_stack(
     stack: &mut Vec<StackValue>,
     locals: &mut Locals,
-    slot: u16,
+    slot: Slot,
     depth: u8,
     chunks: &Shared<Vec<Chunk>>,
 ) -> VmResult<()> {
@@ -745,7 +746,7 @@ fn set_path_from_stack(
 fn add_assign_path_from_stack(
     stack: &mut Vec<StackValue>,
     locals: &mut Locals,
-    slot: u16,
+    slot: Slot,
     depth: u8,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
@@ -757,7 +758,7 @@ fn add_assign_path_from_stack(
 #[inline(never)]
 fn set_path_local(
     locals: &mut Locals,
-    slot: u16,
+    slot: Slot,
     keys: &[RuntimeValue],
     mut value: RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
@@ -781,7 +782,7 @@ fn set_path_local(
 #[inline(never)]
 fn add_assign_path_local(
     locals: &mut Locals,
-    slot: u16,
+    slot: Slot,
     keys: &[RuntimeValue],
     rhs: RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
@@ -829,7 +830,7 @@ fn add_assign_path_local(
 #[inline(never)]
 fn add_assign_local(
     locals: &mut Locals,
-    slot: u16,
+    slot: Slot,
     rhs: RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
@@ -880,12 +881,12 @@ fn add_assign_upvalue(
 }
 
 fn current_self(locals: &Locals, chunks: &Shared<Vec<Chunk>>) -> RuntimeValue {
-    into_runtime_value(locals.get(SELF_SLOT), chunks)
+    into_runtime_value(locals.get(Slot::SELF), chunks)
 }
 
 #[inline(always)]
 fn borrow_self<'a>(locals: &'a Locals, chunks: &Shared<Vec<Chunk>>) -> std::borrow::Cow<'a, RuntimeValue> {
-    locals.direct_runtime_value(SELF_SLOT).map_or_else(
+    locals.direct_runtime_value(Slot::SELF).map_or_else(
         || std::borrow::Cow::Owned(current_self(locals, chunks)),
         std::borrow::Cow::Borrowed,
     )
@@ -905,15 +906,15 @@ fn debug_bindings(
     for (name, slot) in chunk.debug_symbols.bindings() {
         let value = match slot {
             DebugSlot::Local(slot) => locals.get_checked(*slot),
-            DebugSlot::Upvalue(slot) => upvalues.get(*slot as usize).map(read_cell),
+            DebugSlot::Upvalue(slot) => upvalues.get(slot.index()).map(read_cell),
         }?;
         let binding = (*name, into_runtime_value(value, chunks));
         match slot {
             DebugSlot::Local(slot) => {
-                local_slots.push(VmDebugBinding::new(*name, *slot, binding.1.clone()));
+                local_slots.push(VmDebugBinding::new(*name, slot.raw(), binding.1.clone()));
             }
             DebugSlot::Upvalue(slot) => {
-                upvalue_slots.push(VmDebugBinding::new(*name, *slot, binding.1.clone()));
+                upvalue_slots.push(VmDebugBinding::new(*name, slot.raw(), binding.1.clone()));
             }
         }
         bindings.push(binding);
@@ -934,24 +935,24 @@ struct DebugBindings {
 fn apply_debug_updates(frame: &VmDebugFrame, locals: &mut Locals, upvalues: &[Cell]) {
     for update in frame.take_pending_updates() {
         if update.is_upvalue {
-            if let Some(cell) = upvalues.get(update.slot as usize) {
+            if let Some(cell) = upvalues.get(usize::from(update.slot)) {
                 write_cell(cell, StackValue::Value(update.value));
             }
-        } else if (update.slot as usize) < locals.len() {
-            locals.set(update.slot, StackValue::Value(update.value));
+        } else if usize::from(update.slot) < locals.len() {
+            locals.set(Slot::new(update.slot), StackValue::Value(update.value));
         }
     }
 }
 
 /// For callers that don't need the bottom frame's `Locals` back afterward.
 fn run_chunk(
-    chunk_index: u16,
+    chunk_index: ChunkIdx,
     chunks: &Shared<Vec<Chunk>>,
     locals: Locals,
     execution: &mut ExecutionContext<'_>,
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> VmResult<StackValue> {
-    let reusable_locals = !chunks[chunk_index as usize].captures_local_slots();
+    let reusable_locals = !chunks[chunk_index.index()].captures_local_slots();
     let initial = Frame::new(chunk_index, None, locals, None, reusable_locals, Continuation::Push);
     let (result, locals) = run_frames(
         initial,
@@ -1233,7 +1234,7 @@ fn locate_at_top(frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>, e: VmError)
         return e;
     };
     let chunks = caller.chunks.as_ref().unwrap_or(root_chunks);
-    locate(&chunks[caller.chunk_index as usize], caller.ip as usize, e)
+    locate(&chunks[caller.chunk_index.index()], caller.ip as usize, e)
 }
 
 fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>) -> VmError {
@@ -1250,7 +1251,7 @@ fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Sha
 
     let function_name = |frame: &Frame| {
         let chunks = frame.chunks.as_ref().unwrap_or(root_chunks);
-        chunks[frame.chunk_index as usize].function_name
+        chunks[frame.chunk_index.index()].function_name
     };
     let is_private = |name: Ident| name.resolve_with(|name| name.starts_with('_'));
     let Some(failed) = frames.len().checked_sub(1).filter(|&i| i > 0) else {
@@ -1275,7 +1276,7 @@ fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Sha
     let caller = &frames[at - 1];
     let chunks = caller.chunks.as_ref().unwrap_or(root_chunks);
 
-    locate(&chunks[caller.chunk_index as usize], caller.ip as usize, *inner)
+    locate(&chunks[caller.chunk_index.index()], caller.ip as usize, *inner)
 }
 
 fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<Option<bool>, (VmError, Locals)> {
@@ -1382,13 +1383,13 @@ fn unwind_frames(
                     return Err(empty_frame_stack_error());
                 };
                 let catch_chunks = parent.chunks.as_ref().unwrap_or(root_chunks);
-                let catch_chunk = &catch_chunks[catch_closure.chunk_index as usize];
+                let catch_chunk = &catch_chunks[catch_closure.chunk_index.index()];
                 let mut catch_locals = execution
                     .limits
                     .take_locals(catch_chunk.local_count, catch_chunk.captured_local_slots());
-                catch_locals.set(SELF_SLOT, parent.locals.get(SELF_SLOT));
+                catch_locals.set(Slot::SELF, parent.locals.get(Slot::SELF));
                 if has_binder {
-                    catch_locals.set(1, StackValue::Value(error_dict(&e)));
+                    catch_locals.set(Slot::SELF.next(), StackValue::Value(error_dict(&e)));
                 }
                 let catch_frame = Frame::new(
                     catch_closure.chunk_index,
@@ -1427,7 +1428,7 @@ fn capture_stack_trace(frames: &[Frame], root_chunks: &Shared<Vec<Chunk>>) -> Bo
         .rev()
         .map(|frame| {
             let chunks = frame.chunks.as_ref().unwrap_or(root_chunks);
-            let chunk = &chunks[frame.chunk_index as usize];
+            let chunk = &chunks[frame.chunk_index.index()];
             StackTraceFrame {
                 function_name: chunk.function_name,
                 token_id: chunk.token_at(frame.ip.saturating_sub(1) as usize),
@@ -1447,7 +1448,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
     loop {
         let frame = frames.last_mut().expect("the frame stack is never empty here");
         let chunks = frame.chunks.as_ref().unwrap_or(root_chunks);
-        let chunk = &chunks[frame.chunk_index as usize];
+        let chunk = &chunks[frame.chunk_index.index()];
         let locals = &mut frame.locals;
         let upvalues = frame.upvalues.as_deref().map_or_else(|| &[][..], Vec::as_slice);
         let mut ip = frame.ip as usize;
@@ -1468,7 +1469,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
 
         macro_rules! pop_call_args {
             ($argc:expr) => {{
-                match $argc {
+                match $argc.raw() {
                     0 => Args::new(),
                     1 => {
                         let mut args = Args::new();
@@ -1484,7 +1485,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         args
                     }
                     argc => {
-                        let mut args = Args::with_capacity(argc as usize);
+                        let mut args = Args::with_capacity(usize::from(argc));
                         for _ in 0..argc {
                             args.push(pop_value!());
                         }
@@ -1503,13 +1504,13 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
 
         macro_rules! call_upvalue {
         ($label:lifetime, $index:expr, $argc:expr) => {{
-            let callee = read_cell(&upvalues[$index as usize]);
+            let callee = read_cell(&upvalues[($index).index()]);
             if let StackValue::Closure(closure) = &callee
-                && chunks[closure.chunk_index as usize]
+                && chunks[closure.chunk_index.index()]
                     .param_shape
                     .fixed_required_arity()
                     .is_some()
-                && !chunks[closure.chunk_index as usize].is_generator
+                && !chunks[closure.chunk_index.index()].is_generator
             {
                 let new_frame = call_fixed_closure_from_stack(
                     FixedClosureCall {
@@ -1658,7 +1659,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     apply_debug_updates(&vm_frame, locals, upvalues);
                 }
                 OpCode::Const(idx) => {
-                    let value = chunk.constants[*idx as usize].clone();
+                    let value = chunk.constants[idx.index()].clone();
                     stack.push(StackValue::Value(value));
                 }
                 OpCode::PushNone => stack.push(StackValue::Value(RuntimeValue::None)),
@@ -1724,7 +1725,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     ip = (ip as i64 + *offset as i64) as usize;
                 }
                 OpCode::SetLocalConst { local, constant } => {
-                    let value = chunk.constants[*constant as usize].clone();
+                    let value = chunk.constants[constant.index()].clone();
                     locals.set(*local, StackValue::Value(value));
                 }
                 OpCode::TeeLocal(slot) => {
@@ -1743,15 +1744,15 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     let value = locals.take(*source);
                     locals.set(*destination, value);
                 }
-                OpCode::GetUpvalue(idx) => stack.push(read_cell(&upvalues[*idx as usize])),
+                OpCode::GetUpvalue(idx) => stack.push(read_cell(&upvalues[idx.index()])),
                 OpCode::AddAssignUpvalue(idx) => {
                     let rhs = pop_value!();
-                    add_assign_upvalue(&upvalues[*idx as usize], rhs, locals, chunks, execution)
+                    add_assign_upvalue(&upvalues[idx.index()], rhs, locals, chunks, execution)
                         .map_err(|e| locate(chunk, ip, e))?;
                 }
                 OpCode::SetUpvalue(idx) => {
                     let v = pop!();
-                    write_cell(&upvalues[*idx as usize], v);
+                    write_cell(&upvalues[idx.index()], v);
                 }
                 OpCode::MakeClosure(payload) => {
                     let (target_chunk, sources) = payload.as_ref();
@@ -1772,7 +1773,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 OpCode::MakeStaticClosure(index) => {
                     let closure = chunk
                         .static_closures
-                        .get(*index as usize)
+                        .get(index.index())
                         .ok_or_else(|| locate(chunk, ip, VmError::Corrupt("static closure index out of bounds")))?;
                     stack.push(StackValue::Closure(Shared::clone(closure)));
                 }
@@ -1845,14 +1846,14 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 }
                 OpCode::UpdateLocalConst { op, local, constant } => {
                     let appended = *op == BinaryOp::Add
-                        && append_to_string_local(locals, *local, &chunk.constants[*constant as usize]);
+                        && append_to_string_local(locals, *local, &chunk.constants[constant.index()]);
                     if !appended
                         && !(*op == BinaryOp::Add
-                            && add_to_local_in_place(locals, *local, &chunk.constants[*constant as usize])
+                            && add_to_local_in_place(locals, *local, &chunk.constants[constant.index()])
                                 .map_err(|e| locate(chunk, ip, e))?)
                     {
                         let a = local_runtime_value(locals, *local, chunks)?;
-                        let b = chunk.constants[*constant as usize].clone();
+                        let b = chunk.constants[constant.index()].clone();
                         let value = eval_binary_op(*op, a, b, locals, chunks, execution.env, execution.host_functions)
                             .map_err(|e| locate(chunk, ip, e))?;
                         locals.set(*local, StackValue::Value(value));
@@ -2019,7 +2020,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     exit_offset,
                 } => {
                     let advanced = locals
-                        .advance_foreach(*array_slot, *index_slot, *value_slot, SELF_SLOT)
+                        .advance_foreach(*array_slot, *index_slot, *value_slot, Slot::SELF)
                         .map_err(|e| locate(chunk, ip, VmError::Corrupt(e)))?;
                     if !advanced {
                         ip = (ip as i64 + *exit_offset as i64) as usize;
@@ -2158,7 +2159,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         chunks,
                         execution,
                     )?;
-                    if chunks[*chunk_index as usize].is_generator {
+                    if chunks[chunk_index.index()].is_generator {
                         stack.push(generator_coroutine(new_frame, chunks, &execution.token_arena));
                     } else {
                         break 'dispatch FrameOutcome::Enter(new_frame);
@@ -2242,7 +2243,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     break 'dispatch FrameOutcome::Enter(new_frame);
                 }
                 OpCode::CallSelf(argc)
-                    if chunks[frame.chunk_index as usize]
+                    if chunks[frame.chunk_index.index()]
                         .param_shape
                         .fixed_required_arity()
                         .is_none() =>
@@ -2371,11 +2372,11 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 OpCode::CallLocal(slot, argc) => {
                     let callee = locals.get(*slot);
                     if let StackValue::Closure(closure) = &callee
-                        && chunks[closure.chunk_index as usize]
+                        && chunks[closure.chunk_index.index()]
                             .param_shape
                             .fixed_required_arity()
                             .is_some()
-                        && !chunks[closure.chunk_index as usize].is_generator
+                        && !chunks[closure.chunk_index.index()].is_generator
                     {
                         let new_frame = call_fixed_closure_from_stack(
                             FixedClosureCall {
@@ -2423,13 +2424,13 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 }
                 OpCode::CallUpvalueLocal { index, local, take } => {
                     let argument = if *take { locals.take(*local) } else { locals.get(*local) };
-                    let callee = read_cell(&upvalues[*index as usize]);
+                    let callee = read_cell(&upvalues[index.index()]);
                     if let StackValue::Closure(closure) = &callee
-                        && chunks[closure.chunk_index as usize]
+                        && chunks[closure.chunk_index.index()]
                             .param_shape
                             .fixed_required_arity()
                             .is_some()
-                        && !chunks[closure.chunk_index as usize].is_generator
+                        && !chunks[closure.chunk_index.index()].is_generator
                     {
                         let new_frame = call_fixed_closure_from_local(
                             closure,
@@ -2446,22 +2447,22 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         break 'dispatch FrameOutcome::Enter(new_frame);
                     }
                     stack.push(argument);
-                    call_upvalue!('dispatch, *index, 1);
+                    call_upvalue!('dispatch, *index, ArgCount::new(1));
                 }
                 OpCode::CallValue(argc) => {
                     let callee_index = stack
                         .len()
-                        .checked_sub(*argc as usize + 1)
+                        .checked_sub(argc.index() + 1)
                         .ok_or_else(|| locate(chunk, ip, VmError::Corrupt("stack underflow in CallValue")))?;
                     if callee_index < frame.stack_base as usize {
                         bail!(VmError::Corrupt("stack underflow in CallValue"));
                     }
                     if let StackValue::Closure(closure) = &stack[callee_index]
-                        && chunks[closure.chunk_index as usize]
+                        && chunks[closure.chunk_index.index()]
                             .param_shape
                             .fixed_required_arity()
                             .is_some()
-                        && !chunks[closure.chunk_index as usize].is_generator
+                        && !chunks[closure.chunk_index.index()].is_generator
                     {
                         let closure = Shared::clone(closure);
                         let new_frame = call_fixed_closure_from_stack(
@@ -2505,9 +2506,9 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 OpCode::MaybeAutoCall => {
                     let value = pop!();
                     let eligible = match &value {
-                        StackValue::Closure(closure) => chunks[closure.chunk_index as usize].param_shape.required <= 1,
+                        StackValue::Closure(closure) => chunks[closure.chunk_index.index()].param_shape.required <= 1,
                         StackValue::Value(RuntimeValue::Closure(vc)) => {
-                            vc.chunks[vc.chunk_index as usize]
+                            vc.chunks[vc.chunk_index.index()]
                                 .param_shape
                                 .required
                                 .saturating_sub(vc.bound_args.len())
@@ -2576,7 +2577,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 }
                 OpCode::ReturnBinaryLocalConst { op, local, constant } => {
                     let value = if can_take_for_add(*op, locals, *local, frame.chunk_index) {
-                        let rhs = chunk.constants[*constant as usize].clone();
+                        let rhs = chunk.constants[constant.index()].clone();
                         add_to_taken_local(locals, *local, rhs, chunks, execution)
                     } else {
                         eval_local_const_binary_op(*op, locals, *local, chunk, *constant, chunks, execution)
@@ -2751,7 +2752,7 @@ fn try_catch_from_stack(
     };
 
     // A corrupted `.mqc` file can pass a catch closure without the error slot.
-    if info.has_binder && chunks[catch_closure.chunk_index as usize].local_count <= SELF_SLOT + 1 {
+    if info.has_binder && chunks[catch_closure.chunk_index.index()].local_count <= Slot::SELF.next().raw() {
         return Err(locate(
             chunk,
             ip,
@@ -2759,11 +2760,11 @@ fn try_catch_from_stack(
         ));
     }
 
-    let try_chunk = &chunks[try_closure.chunk_index as usize];
+    let try_chunk = &chunks[try_closure.chunk_index.index()];
     let mut try_locals = execution
         .limits
         .take_locals(try_chunk.local_count, try_chunk.captured_local_slots());
-    try_locals.set(SELF_SLOT, locals.get(SELF_SLOT));
+    try_locals.set(Slot::SELF, locals.get(Slot::SELF));
     Ok(Frame::new(
         try_closure.chunk_index,
         frame_chunks.clone(),
@@ -2785,8 +2786,8 @@ fn try_catch_from_stack(
 
 /// Returns the value of an environment variable named by a verified constant-pool entry.
 #[inline(never)]
-fn get_env_var(name_idx: u16, chunk: &Chunk, ip: usize) -> VmResult<RuntimeValue> {
-    let RuntimeValue::String(name) = &chunk.constants[name_idx as usize] else {
+fn get_env_var(name_idx: ConstIdx, chunk: &Chunk, ip: usize) -> VmResult<RuntimeValue> {
+    let RuntimeValue::String(name) = &chunk.constants[name_idx.index()] else {
         return Err(locate(
             chunk,
             ip,
@@ -3042,8 +3043,8 @@ fn selector_op(
             let (selector, argc) = payload.as_ref();
             // Selector arguments are usually one or two values. `Args` keeps those inline,
             // avoiding a heap allocation for every parameterized selector evaluation.
-            let mut args = Args::with_capacity(*argc as usize);
-            for _ in 0..*argc {
+            let mut args = Args::with_capacity(argc.index());
+            for _ in 0..usize::from(*argc) {
                 args.push(pop_value_from(stack, chunks, chunk, ip)?);
             }
             args.reverse();
@@ -3118,7 +3119,7 @@ fn binary_op_from_opcode(op: &OpCode) -> Option<BinaryOp> {
     }
 }
 
-fn local_runtime_value(locals: &Locals, slot: u16, chunks: &Shared<Vec<Chunk>>) -> VmResult<RuntimeValue> {
+fn local_runtime_value(locals: &Locals, slot: Slot, chunks: &Shared<Vec<Chunk>>) -> VmResult<RuntimeValue> {
     let value = locals.get(slot);
     Ok(into_runtime_value(value, chunks))
 }
@@ -3132,19 +3133,19 @@ fn is_comparison(op: BinaryOp) -> bool {
 }
 
 #[inline(always)]
-fn can_take_for_add(op: BinaryOp, locals: &Locals, slot: u16, chunk_index: u16) -> bool {
+fn can_take_for_add(op: BinaryOp, locals: &Locals, slot: Slot, chunk_index: ChunkIdx) -> bool {
     // Entry chunk locals can be read after the program finishes.
     op == BinaryOp::Add
-        && chunk_index != 0
-        && slot != SELF_SLOT
+        && chunk_index != ChunkIdx::ENTRY
+        && slot != Slot::SELF
         && locals.direct_runtime_value(slot).is_some_and(builtin::can_add_in_place)
 }
 
 #[inline(never)]
 fn add_local_to_taken_local(
     locals: &mut Locals,
-    left: u16,
-    right: u16,
+    left: Slot,
+    right: Slot,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
@@ -3156,7 +3157,7 @@ fn add_local_to_taken_local(
 #[inline(never)]
 fn add_to_taken_local(
     locals: &mut Locals,
-    slot: u16,
+    slot: Slot,
     rhs: RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
@@ -3180,8 +3181,8 @@ fn add_to_taken_local(
 fn eval_local_local_binary_op(
     op: BinaryOp,
     locals: &Locals,
-    left: u16,
-    right: u16,
+    left: Slot,
+    right: Slot,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
@@ -3204,8 +3205,8 @@ fn eval_local_local_binary_op(
 fn eval_local_local_general(
     op: BinaryOp,
     locals: &Locals,
-    left: u16,
-    right: u16,
+    left: Slot,
+    right: Slot,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
@@ -3218,13 +3219,13 @@ fn eval_local_local_general(
 fn eval_local_const_binary_op(
     op: BinaryOp,
     locals: &Locals,
-    local: u16,
+    local: Slot,
     chunk: &Chunk,
-    constant: u16,
+    constant: ConstIdx,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
-    let constant_value = &chunk.constants[constant as usize];
+    let constant_value = &chunk.constants[constant.index()];
     if let Some(local_value) = locals.direct_runtime_value(local) {
         if let (RuntimeValue::Number(left), RuntimeValue::Number(right)) = (local_value, constant_value) {
             return eval_number_binary_op(op, *left, *right);
@@ -3241,7 +3242,7 @@ fn eval_local_const_binary_op(
 fn eval_local_const_general(
     op: BinaryOp,
     locals: &Locals,
-    local: u16,
+    local: Slot,
     constant_value: &RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
@@ -3277,7 +3278,7 @@ fn eval_binary_op(
 fn eval_local_number_const_binary_op(
     op: BinaryOp,
     locals: &Locals,
-    local: u16,
+    local: Slot,
     constant: i32,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
@@ -3340,7 +3341,7 @@ fn index_slow(
 }
 
 #[inline(always)]
-fn update_number_local(locals: &mut Locals, op: BinaryOp, local: u16, value: u16) -> bool {
+fn update_number_local(locals: &mut Locals, op: BinaryOp, local: Slot, value: Slot) -> bool {
     let Some(&RuntimeValue::Number(rhs)) = locals.direct_runtime_value(value) else {
         return false;
     };
@@ -3358,8 +3359,8 @@ fn update_number_local(locals: &mut Locals, op: BinaryOp, local: u16, value: u16
 #[allow(clippy::too_many_arguments)]
 fn update_local_local(
     op: BinaryOp,
-    local: u16,
-    value: u16,
+    local: Slot,
+    value: Slot,
     locals: &mut Locals,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
@@ -3382,7 +3383,7 @@ fn update_local_local(
 
 #[inline(never)]
 fn array_len_local(
-    slot: u16,
+    slot: Slot,
     locals: &Locals,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
@@ -3402,8 +3403,8 @@ fn array_len_local(
 
 #[inline(never)]
 fn array_get_local_at(
-    array_slot: u16,
-    index_slot: u16,
+    array_slot: Slot,
+    index_slot: Slot,
     locals: &Locals,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,

@@ -5,6 +5,7 @@
 use super::tests::{compile, engine, load, markdown, rewrite};
 use super::*;
 use crate::tarn::bytecode::{Chunk, OpCode, ParamBinding};
+use crate::tarn::index::Slot;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use std::collections::BTreeSet;
@@ -70,7 +71,7 @@ const FUZZ_PROGRAMS: &[&str] = &[
 /// Instructions no compiled program contains, grafted into the fuzz programs by hand.
 fn uncompiled_instructions() -> Vec<OpCode> {
     // The peephole pass always fuses this with the jump after it.
-    (0..4).map(OpCode::ForeachCollect).collect()
+    (0..4).map(|slot| OpCode::ForeachCollect(Slot::new(slot))).collect()
 }
 
 /// Every instruction of the fuzz programs, to graft into other programs.
@@ -236,7 +237,7 @@ fn apply_code_mutation(chunks: &mut [Chunk], mutation: &CodeMutation) {
                 let mut seen = 0;
                 chunks[chunk].code[pc].for_each_local_slot_mut(|slot| {
                     if seen == target {
-                        *slot = *value;
+                        *slot = Slot::new(*value);
                     }
                     seen += 1;
                 });
@@ -258,7 +259,7 @@ fn apply_code_mutation(chunks: &mut [Chunk], mutation: &CodeMutation) {
                 let binding = param.index(bindings.len());
                 match &mut bindings[binding] {
                     ParamBinding::Required(slot) | ParamBinding::Optional(slot, ..) | ParamBinding::Variadic(slot) => {
-                        *slot = *value;
+                        *slot = Slot::new(*value);
                     }
                 }
             }
@@ -274,7 +275,9 @@ fn apply_code_mutation(chunks: &mut [Chunk], mutation: &CodeMutation) {
         CodeMutation::AddParam(index) => {
             let shape = &mut chunks[chunk_at(index)].param_shape;
             if shape.bindings.len() == shape.required {
-                shape.bindings.push(ParamBinding::Required(shape.required as u16 + 1));
+                shape
+                    .bindings
+                    .push(ParamBinding::Required(Slot::new(shape.required as u16 + 1)));
                 shape.required += 1;
             }
         }

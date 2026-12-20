@@ -263,6 +263,7 @@ fn reset() {
 mod tests {
     use super::super::value::{Closure, new_cell};
     use super::*;
+    use crate::tarn::index::ChunkIdx;
     use rstest::rstest;
 
     fn eval(query: &str) -> Vec<String> {
@@ -390,7 +391,7 @@ mod tests {
 
     fn closure_over(cells: Vec<Cell>) -> Shared<Closure> {
         Shared::new(Closure {
-            chunk_index: 0,
+            chunk_index: ChunkIdx::new(0),
             upvalues: Some(Shared::new(cells)),
         })
     }

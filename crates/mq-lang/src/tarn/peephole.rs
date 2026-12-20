@@ -4,8 +4,9 @@
 //! no-op jumps.
 
 use super::bytecode::{
-    Chunk, LineEntry, OpCode, ParamBinding, SELF_SLOT, StaticExactCallTarget, TryCatchInfo, UpvalueSource, jump_target,
+    Chunk, LineEntry, OpCode, ParamBinding, StaticExactCallTarget, TryCatchInfo, UpvalueSource, jump_target,
 };
+use super::index::{ChunkIdx, ConstIdx, Slot};
 use crate::ast::TokenId;
 use crate::runtime::runtime_value::RuntimeValue;
 
@@ -25,7 +26,7 @@ pub(crate) fn specialize_static_exact_calls(chunks: &mut [Chunk]) {
             // A generator call must produce a coroutine, not run the chunk directly, so it can
             // never take this embedded-metadata fast path.
             (!chunk.captures_local_slots() && !chunk.is_generator).then_some(StaticExactCallTarget {
-                chunk_index: chunk_index as u16,
+                chunk_index: ChunkIdx::saturating_from_position(chunk_index),
                 local_count: chunk.local_count,
             })
         })
@@ -36,10 +37,10 @@ pub(crate) fn specialize_static_exact_calls(chunks: &mut [Chunk]) {
             let OpCode::CallStaticExact(chunk_index, argc) = op else {
                 continue;
             };
-            let Some(target) = targets.get(*chunk_index as usize).copied().flatten() else {
+            let Some(target) = targets.get(chunk_index.index()).copied().flatten() else {
                 continue;
             };
-            *op = match *argc {
+            *op = match argc.raw() {
                 0 => OpCode::CallStaticExact0(target),
                 1 => OpCode::CallStaticExact1(target),
                 2 => OpCode::CallStaticExact2(target),
@@ -391,8 +392,8 @@ pub(crate) fn drop_unread_static_closures(chunks: &mut [Chunk], seeded: usize) {
 
 fn drop_unread_static_closures_in(chunk: &mut Chunk, seeded: usize) {
     let mut uses = vec![0u32; chunk.local_count as usize];
-    let mut count = |slot: &mut u16| {
-        if let Some(uses) = uses.get_mut(*slot as usize) {
+    let mut count = |slot: &mut Slot| {
+        if let Some(uses) = uses.get_mut(slot.index()) {
             *uses += 1;
         }
     };
@@ -406,14 +407,14 @@ fn drop_unread_static_closures_in(chunk: &mut Chunk, seeded: usize) {
     let mut dead = vec![false; chunk.local_count as usize];
     for pc in 0..chunk.code.len().saturating_sub(1) {
         if let (OpCode::MakeStaticClosure(_), OpCode::SetLocal(slot)) = (&chunk.code[pc], &chunk.code[pc + 1])
-            && *slot != SELF_SLOT
-            && uses.get(*slot as usize) == Some(&1)
+            && *slot != Slot::SELF
+            && uses.get(slot.index()) == Some(&1)
             && !targets.contains(&(pc + 1))
         {
             keep[pc] = false;
             keep[pc + 1] = false;
-            let is_seeded = usize::from(*slot) <= usize::from(SELF_SLOT) + seeded;
-            dead[*slot as usize] = !is_seeded;
+            let is_seeded = slot.index() <= Slot::SELF.index() + seeded;
+            dead[slot.index()] = !is_seeded;
         }
     }
     if keep.iter().all(|keep| *keep) {
@@ -433,12 +434,12 @@ fn remove_local_slots(chunk: &mut Chunk, dead: &[bool]) {
     let mut renumbered = Vec::with_capacity(dead.len());
     let mut next = 0u16;
     for dead in dead {
-        renumbered.push(next);
+        renumbered.push(Slot::new(next));
         if !dead {
             next += 1;
         }
     }
-    let mut renumber = |slot: &mut u16| *slot = renumbered[*slot as usize];
+    let mut renumber = |slot: &mut Slot| *slot = renumbered[slot.index()];
     for op in &mut chunk.code {
         op.for_each_local_slot_mut(&mut renumber);
     }
@@ -453,7 +454,7 @@ fn retain_live<T>(values: &mut Vec<T>, dead: &[bool]) {
     values.retain(|_| !dead.next().copied().unwrap_or(false));
 }
 
-fn for_each_param_slot_mut(chunk: &mut Chunk, visit: &mut impl FnMut(&mut u16)) {
+fn for_each_param_slot_mut(chunk: &mut Chunk, visit: &mut impl FnMut(&mut Slot)) {
     for binding in &mut chunk.param_shape.bindings {
         match binding {
             ParamBinding::Required(slot) | ParamBinding::Variadic(slot) => visit(slot),
@@ -491,8 +492,8 @@ pub(super) fn compact(chunk: &mut Chunk, old_code: Vec<OpCode>, old_lines: &[Lin
     chunk.lines = new_lines;
 }
 
-fn numeric_constant(constants: &[RuntimeValue], index: u16) -> Option<i32> {
-    match constants.get(index as usize) {
+fn numeric_constant(constants: &[RuntimeValue], index: ConstIdx) -> Option<i32> {
+    match constants.get(index.index()) {
         Some(RuntimeValue::Number(value)) => {
             let number = value.value();
             let integer = number as i32;
@@ -674,16 +675,17 @@ mod tests {
     use super::super::bytecode::{BinaryOp, ParamShape, verify_chunks};
     use super::*;
     use crate::runtime::runtime_value::RuntimeValue;
+    use crate::tarn::index::{ArgCount, ChunkIdx, ConstIdx, Slot, StaticClosureIdx};
     use proptest::prelude::*;
 
     #[test]
     fn peephole_removes_unused_constants_local_moves_and_empty_jumps() {
         let mut chunk = Chunk {
             code: vec![
-                OpCode::Const(0),
+                OpCode::Const(ConstIdx::new(0)),
                 OpCode::Pop,
-                OpCode::GetLocal(0),
-                OpCode::SetLocal(0),
+                OpCode::GetLocal(Slot::new(0)),
+                OpCode::SetLocal(Slot::new(0)),
                 OpCode::Jump(0),
                 OpCode::PushNone,
                 OpCode::Return,
@@ -702,9 +704,9 @@ mod tests {
     fn peephole_fuses_constant_assignment_and_local_return() {
         let mut chunk = Chunk {
             code: vec![
-                OpCode::Const(0),
-                OpCode::SetLocal(0),
-                OpCode::GetLocal(0),
+                OpCode::Const(ConstIdx::new(0)),
+                OpCode::SetLocal(Slot::new(0)),
+                OpCode::GetLocal(Slot::new(0)),
                 OpCode::Return,
             ],
             constants: vec![RuntimeValue::Number(1.into())],
@@ -716,7 +718,13 @@ mod tests {
 
         assert!(matches!(
             chunk.code.as_slice(),
-            [OpCode::SetLocalConst { local: 0, constant: 0 }, OpCode::ReturnLocal(0)]
+            [
+                OpCode::SetLocalConst {
+                    local: Slot(0),
+                    constant: ConstIdx(0)
+                },
+                OpCode::ReturnLocal(Slot(0))
+            ]
         ));
     }
 
@@ -724,11 +732,11 @@ mod tests {
     fn peephole_keeps_a_constant_assignment_when_the_store_is_a_jump_target() {
         let mut chunk = Chunk {
             code: vec![
-                OpCode::Const(0),
+                OpCode::Const(ConstIdx::new(0)),
                 OpCode::Jump(1),
-                OpCode::Const(0),
-                OpCode::SetLocal(0),
-                OpCode::GetLocal(0),
+                OpCode::Const(ConstIdx::new(0)),
+                OpCode::SetLocal(Slot::new(0)),
+                OpCode::GetLocal(Slot::new(0)),
                 OpCode::Return,
             ],
             constants: vec![RuntimeValue::Number(1.into())],
@@ -744,14 +752,14 @@ mod tests {
     #[test]
     fn peephole_returns_a_local_without_using_the_operand_stack() {
         let mut chunk = Chunk {
-            code: vec![OpCode::GetLocal(0), OpCode::Return],
+            code: vec![OpCode::GetLocal(Slot::new(0)), OpCode::Return],
             local_count: 1,
             ..Default::default()
         };
 
         optimize_chunk(&mut chunk);
 
-        assert!(matches!(chunk.code.as_slice(), [OpCode::ReturnLocal(0)]));
+        assert!(matches!(chunk.code.as_slice(), [OpCode::ReturnLocal(Slot(0))]));
         assert_eq!(verify_chunks(&[chunk]), Ok(()));
     }
 
@@ -761,8 +769,8 @@ mod tests {
             code: vec![
                 OpCode::BinaryLocalConst {
                     op: BinaryOp::Mul,
-                    local: 0,
-                    constant: 0,
+                    local: Slot::new(0),
+                    constant: ConstIdx::new(0),
                 },
                 OpCode::Return,
             ],
@@ -777,7 +785,7 @@ mod tests {
             chunk.code.as_slice(),
             [OpCode::ReturnBinaryLocalNumberConst {
                 op: BinaryOp::Mul,
-                local: 0,
+                local: Slot(0),
                 constant: _,
             }]
         ));
@@ -796,11 +804,11 @@ mod tests {
             code: vec![
                 OpCode::BinaryLocalConst {
                     op: BinaryOp::Add,
-                    local: 0,
-                    constant: 0,
+                    local: Slot::new(0),
+                    constant: ConstIdx::new(0),
                 },
-                OpCode::SetLocal(0),
-                OpCode::ReturnLocal(0),
+                OpCode::SetLocal(Slot::new(0)),
+                OpCode::ReturnLocal(Slot::new(0)),
             ],
             constants: vec![constant],
             local_count: 1,
@@ -822,7 +830,7 @@ mod tests {
             code: vec![
                 OpCode::PushNone,
                 OpCode::JumpIfFalse(1),
-                OpCode::GetLocal(0),
+                OpCode::GetLocal(Slot::new(0)),
                 OpCode::Return,
             ],
             local_count: 1,
@@ -836,7 +844,7 @@ mod tests {
             [
                 OpCode::PushNone,
                 OpCode::JumpIfFalse(1),
-                OpCode::GetLocal(0),
+                OpCode::GetLocal(Slot(0)),
                 OpCode::Return
             ]
         ));
@@ -912,8 +920,8 @@ mod tests {
         let mut chunk = Chunk {
             code: vec![
                 OpCode::JumpIfFalse(1),
-                OpCode::SetLocal(0),
-                OpCode::GetLocal(0),
+                OpCode::SetLocal(Slot::new(0)),
+                OpCode::GetLocal(Slot::new(0)),
                 OpCode::Return,
             ],
             local_count: 1,
@@ -924,7 +932,11 @@ mod tests {
 
         assert!(matches!(
             chunk.code.as_slice(),
-            [OpCode::JumpIfFalse(1), OpCode::SetLocal(0), OpCode::ReturnLocal(0),]
+            [
+                OpCode::JumpIfFalse(1),
+                OpCode::SetLocal(Slot(0)),
+                OpCode::ReturnLocal(Slot(0)),
+            ]
         ));
     }
 
@@ -933,9 +945,9 @@ mod tests {
         let mut chunk = Chunk {
             code: vec![
                 OpCode::Jump(2),
-                OpCode::GetLocal(0),
-                OpCode::SetLocal(1),
-                OpCode::GetLocal(1),
+                OpCode::GetLocal(Slot::new(0)),
+                OpCode::SetLocal(Slot::new(1)),
+                OpCode::GetLocal(Slot::new(1)),
                 OpCode::Return,
             ],
             local_count: 2,
@@ -949,10 +961,10 @@ mod tests {
             [
                 OpCode::Jump(1),
                 OpCode::CopyLocal {
-                    source: 0,
-                    destination: 1,
+                    source: Slot(0),
+                    destination: Slot(1),
                 },
-                OpCode::ReturnLocal(1),
+                OpCode::ReturnLocal(Slot(1)),
             ]
         ));
     }
@@ -963,8 +975,8 @@ mod tests {
             code: vec![
                 OpCode::BinaryLocalConst {
                     op: BinaryOp::Gt,
-                    local: 0,
-                    constant: 0,
+                    local: Slot::new(0),
+                    constant: ConstIdx::new(0),
                 },
                 OpCode::JumpIfFalse(2),
                 // This backedge targets the comparison at pc 0. The fused instruction remains
@@ -986,7 +998,7 @@ mod tests {
             [
                 OpCode::JumpIfFalseLocalNumberConst {
                     op: BinaryOp::Gt,
-                    local: 0,
+                    local: Slot(0),
                     constant: _,
                     offset: 2,
                 },
@@ -1003,10 +1015,10 @@ mod tests {
         let mut chunk = Chunk {
             code: vec![
                 OpCode::PushNone,
-                OpCode::SetLocal(0),
-                OpCode::GetLocal(0),
-                OpCode::SetLocal(1),
-                OpCode::GetLocal(1),
+                OpCode::SetLocal(Slot::new(0)),
+                OpCode::GetLocal(Slot::new(0)),
+                OpCode::SetLocal(Slot::new(1)),
+                OpCode::GetLocal(Slot::new(1)),
                 OpCode::Return,
             ],
             local_count: 2,
@@ -1020,10 +1032,10 @@ mod tests {
             [
                 OpCode::PushNone,
                 OpCode::SetLocalAndCopy {
-                    source: 0,
-                    destination: 1,
+                    source: Slot(0),
+                    destination: Slot(1),
                 },
-                OpCode::ReturnLocal(1),
+                OpCode::ReturnLocal(Slot(1)),
             ]
         ));
         assert_eq!(verify_chunks(&[chunk]), Ok(()));
@@ -1034,9 +1046,9 @@ mod tests {
         let mut chunk = Chunk {
             code: vec![
                 OpCode::PushNone,
-                OpCode::SetLocal(0),
-                OpCode::GetLocal(0),
-                OpCode::SetLocal(1),
+                OpCode::SetLocal(Slot::new(0)),
+                OpCode::GetLocal(Slot::new(0)),
+                OpCode::SetLocal(Slot::new(1)),
                 OpCode::Jump(-5),
                 OpCode::Return,
             ],
@@ -1051,8 +1063,8 @@ mod tests {
             [
                 OpCode::PushNone,
                 OpCode::SetLocalAndCopyAndJump {
-                    source: 0,
-                    destination: 1,
+                    source: Slot(0),
+                    destination: Slot(1),
                     offset: -2,
                 },
                 OpCode::Return,
@@ -1066,7 +1078,7 @@ mod tests {
         let mut chunk = Chunk {
             code: vec![
                 OpCode::PushNone,
-                OpCode::ForeachCollect(0),
+                OpCode::ForeachCollect(Slot::new(0)),
                 OpCode::Jump(-3),
                 OpCode::Return,
             ],
@@ -1080,7 +1092,10 @@ mod tests {
             chunk.code.as_slice(),
             [
                 OpCode::PushNone,
-                OpCode::ForeachCollectAndJump { slot: 0, offset: -2 },
+                OpCode::ForeachCollectAndJump {
+                    slot: Slot(0),
+                    offset: -2
+                },
                 OpCode::Return,
             ]
         ));
@@ -1095,10 +1110,10 @@ mod tests {
             code: vec![
                 OpCode::BinaryLocalConst {
                     op: BinaryOp::Add,
-                    local: 0,
-                    constant: 0,
+                    local: Slot::new(0),
+                    constant: ConstIdx::new(0),
                 },
-                OpCode::ForeachCollect(1),
+                OpCode::ForeachCollect(Slot::new(1)),
                 OpCode::Jump(-3),
                 OpCode::Return,
             ],
@@ -1114,8 +1129,8 @@ mod tests {
                 chunk.code.first(),
                 Some(OpCode::ForeachBinaryLocalNumberConstAndJump {
                     op: BinaryOp::Add,
-                    local: 0,
-                    accumulator_slot: 1,
+                    local: Slot(0),
+                    accumulator_slot: Slot(1),
                     offset: -1,
                     ..
                 })
@@ -1129,7 +1144,7 @@ mod tests {
     fn peephole_rewrites_try_catch_offsets_past_removed_dead_code() {
         let mut chunk = Chunk {
             code: vec![
-                OpCode::Const(0),
+                OpCode::Const(ConstIdx::new(0)),
                 OpCode::Pop,
                 OpCode::TryCatch(Box::new(TryCatchInfo {
                     has_binder: false,
@@ -1170,7 +1185,7 @@ mod tests {
             local_mutable: vec![false; local_count as usize],
             ..Default::default()
         };
-        main.push_static_closure(1);
+        main.push_static_closure(ChunkIdx::new(1));
         let function = Chunk {
             code: vec![OpCode::PushNone, OpCode::Return],
             local_count: 1,
@@ -1185,49 +1200,49 @@ mod tests {
 
     #[rstest::rstest]
     #[case::unread(
-        vec![OpCode::MakeStaticClosure(0), OpCode::SetLocal(1), OpCode::GetLocal(0), OpCode::Return],
+        vec![OpCode::MakeStaticClosure(StaticClosureIdx::new(0)), OpCode::SetLocal(Slot::new(1)), OpCode::GetLocal(Slot::new(0)), OpCode::Return],
         2,
-        vec![OpCode::GetLocal(0), OpCode::Return],
+        vec![OpCode::GetLocal(Slot::new(0)), OpCode::Return],
         &["l0"],
     )]
     #[case::later_slots_renumbered(
         vec![
-            OpCode::MakeStaticClosure(0),
-            OpCode::SetLocal(1),
+            OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+            OpCode::SetLocal(Slot::new(1)),
             OpCode::PushNone,
-            OpCode::SetLocal(2),
-            OpCode::GetLocal(2),
+            OpCode::SetLocal(Slot::new(2)),
+            OpCode::GetLocal(Slot::new(2)),
             OpCode::Return,
         ],
         3,
-        vec![OpCode::PushNone, OpCode::SetLocal(1), OpCode::GetLocal(1), OpCode::Return],
+        vec![OpCode::PushNone, OpCode::SetLocal(Slot::new(1)), OpCode::GetLocal(Slot::new(1)), OpCode::Return],
         &["l0", "l2"],
     )]
     #[case::jump_over_the_pair_retargeted(
         vec![
             OpCode::Jump(2),
-            OpCode::MakeStaticClosure(0),
-            OpCode::SetLocal(1),
-            OpCode::GetLocal(0),
+            OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+            OpCode::SetLocal(Slot::new(1)),
+            OpCode::GetLocal(Slot::new(0)),
             OpCode::Return,
         ],
         2,
-        vec![OpCode::Jump(0), OpCode::GetLocal(0), OpCode::Return],
+        vec![OpCode::Jump(0), OpCode::GetLocal(Slot::new(0)), OpCode::Return],
         &["l0"],
     )]
     #[case::several_defs(
         vec![
-            OpCode::MakeStaticClosure(0),
-            OpCode::SetLocal(1),
-            OpCode::MakeStaticClosure(0),
-            OpCode::SetLocal(2),
-            OpCode::MakeStaticClosure(0),
-            OpCode::SetLocal(3),
-            OpCode::GetLocal(2),
+            OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+            OpCode::SetLocal(Slot::new(1)),
+            OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+            OpCode::SetLocal(Slot::new(2)),
+            OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+            OpCode::SetLocal(Slot::new(3)),
+            OpCode::GetLocal(Slot::new(2)),
             OpCode::Return,
         ],
         4,
-        vec![OpCode::MakeStaticClosure(0), OpCode::SetLocal(1), OpCode::GetLocal(1), OpCode::Return],
+        vec![OpCode::MakeStaticClosure(StaticClosureIdx::new(0)), OpCode::SetLocal(Slot::new(1)), OpCode::GetLocal(Slot::new(1)), OpCode::Return],
         &["l0", "l2"],
     )]
     fn unread_static_closures_are_dropped(
@@ -1246,37 +1261,37 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::read_later(vec![OpCode::MakeStaticClosure(0), OpCode::SetLocal(1), OpCode::GetLocal(1), OpCode::Return])]
+    #[case::read_later(vec![OpCode::MakeStaticClosure(StaticClosureIdx::new(0)), OpCode::SetLocal(Slot::new(1)), OpCode::GetLocal(Slot::new(1)), OpCode::Return])]
     #[case::called_through_the_slot(vec![
-        OpCode::MakeStaticClosure(0),
-        OpCode::SetLocal(1),
-        OpCode::CallLocal(1, 0),
+        OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+        OpCode::SetLocal(Slot::new(1)),
+        OpCode::CallLocal(Slot::new(1), ArgCount::new(0)),
         OpCode::Return,
     ])]
     #[case::captured(vec![
-        OpCode::MakeStaticClosure(0),
-        OpCode::SetLocal(1),
-        OpCode::MakeClosure(Box::new((1, vec![UpvalueSource::Local(1)]))),
+        OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+        OpCode::SetLocal(Slot::new(1)),
+        OpCode::MakeClosure(Box::new((ChunkIdx::new(1), vec![UpvalueSource::Local(Slot::new(1))]))),
         OpCode::Return,
     ])]
     #[case::redefined(vec![
-        OpCode::MakeStaticClosure(0),
-        OpCode::SetLocal(1),
-        OpCode::MakeStaticClosure(0),
-        OpCode::SetLocal(1),
-        OpCode::GetLocal(0),
+        OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+        OpCode::SetLocal(Slot::new(1)),
+        OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+        OpCode::SetLocal(Slot::new(1)),
+        OpCode::GetLocal(Slot::new(0)),
         OpCode::Return,
     ])]
     #[case::store_is_a_jump_target(vec![
         OpCode::PushNone,
         OpCode::Jump(1),
-        OpCode::MakeStaticClosure(0),
-        OpCode::SetLocal(1),
-        OpCode::GetLocal(0),
+        OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+        OpCode::SetLocal(Slot::new(1)),
+        OpCode::GetLocal(Slot::new(0)),
         OpCode::Return,
     ])]
-    #[case::self_slot(vec![OpCode::MakeStaticClosure(0), OpCode::SetLocal(0), OpCode::GetLocal(0), OpCode::Return])]
-    #[case::other_value_stored(vec![OpCode::PushNone, OpCode::SetLocal(1), OpCode::GetLocal(0), OpCode::Return])]
+    #[case::self_slot(vec![OpCode::MakeStaticClosure(StaticClosureIdx::new(0)), OpCode::SetLocal(Slot::new(0)), OpCode::GetLocal(Slot::new(0)), OpCode::Return])]
+    #[case::other_value_stored(vec![OpCode::PushNone, OpCode::SetLocal(Slot::new(1)), OpCode::GetLocal(Slot::new(0)), OpCode::Return])]
     fn read_or_unsafe_stores_are_kept(#[case] code: Vec<OpCode>) {
         let mut chunks = def_program(code.clone(), 2);
         drop_unread_static_closures(&mut chunks, 0);
@@ -1288,9 +1303,9 @@ mod tests {
     fn seeded_slots_keep_their_numbers() {
         let mut chunks = def_program(
             vec![
-                OpCode::MakeStaticClosure(0),
-                OpCode::SetLocal(1),
-                OpCode::GetLocal(2),
+                OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+                OpCode::SetLocal(Slot::new(1)),
+                OpCode::GetLocal(Slot::new(2)),
                 OpCode::Return,
             ],
             3,
@@ -1298,7 +1313,7 @@ mod tests {
         drop_unread_static_closures(&mut chunks, 1);
         assert_eq!(
             format!("{:?}", chunks[0].code),
-            format!("{:?}", vec![OpCode::GetLocal(2), OpCode::Return])
+            format!("{:?}", vec![OpCode::GetLocal(Slot::new(2)), OpCode::Return])
         );
         assert_eq!(chunks[0].local_count, 3);
     }
@@ -1307,17 +1322,17 @@ mod tests {
     fn parameter_slots_and_default_captures_follow_renumbering() {
         let mut chunks = def_program(
             vec![
-                OpCode::MakeStaticClosure(0),
-                OpCode::SetLocal(3),
-                OpCode::GetLocal(4),
+                OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+                OpCode::SetLocal(Slot::new(3)),
+                OpCode::GetLocal(Slot::new(4)),
                 OpCode::Return,
             ],
             5,
         );
         chunks[0].param_shape = ParamShape {
             bindings: vec![
-                ParamBinding::Required(1),
-                ParamBinding::Optional(2, 1, vec![UpvalueSource::Local(1)]),
+                ParamBinding::Required(Slot::new(1)),
+                ParamBinding::Optional(Slot::new(2), ChunkIdx::new(1), vec![UpvalueSource::Local(Slot::new(1))]),
             ],
             required: 1,
             has_variadic: false,
@@ -1325,13 +1340,13 @@ mod tests {
         drop_unread_static_closures(&mut chunks, 0);
         assert_eq!(
             format!("{:?}", chunks[0].code),
-            format!("{:?}", vec![OpCode::GetLocal(3), OpCode::Return])
+            format!("{:?}", vec![OpCode::GetLocal(Slot::new(3)), OpCode::Return])
         );
         assert_eq!(slot_names(&chunks[0]), ["l0", "l1", "l2", "l4"]);
         assert!(matches!(
             chunks[0].param_shape.bindings.as_slice(),
-            [ParamBinding::Required(1), ParamBinding::Optional(2, 1, sources)]
-                if matches!(sources.as_slice(), [UpvalueSource::Local(1)])
+            [ParamBinding::Required(Slot(1)), ParamBinding::Optional(Slot(2), ChunkIdx(1), sources)]
+                if matches!(sources.as_slice(), [UpvalueSource::Local(Slot(1))])
         ));
     }
 
@@ -1340,9 +1355,9 @@ mod tests {
         let token = |id| crate::ast::TokenId::new(id);
         let mut chunks = def_program(
             vec![
-                OpCode::MakeStaticClosure(0),
-                OpCode::SetLocal(1),
-                OpCode::GetLocal(0),
+                OpCode::MakeStaticClosure(StaticClosureIdx::new(0)),
+                OpCode::SetLocal(Slot::new(1)),
+                OpCode::GetLocal(Slot::new(0)),
                 OpCode::Return,
             ],
             2,

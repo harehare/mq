@@ -1,7 +1,7 @@
 use super::bytecode::{
-    self, BinaryOp, Chunk, ConstantIndex, OpCode, ParamBinding, ParamShape, PathOp, SELF_SLOT, TryCatchInfo,
-    UpvalueSource,
+    self, BinaryOp, Chunk, ConstantIndex, OpCode, ParamBinding, ParamShape, PathOp, TryCatchInfo, UpvalueSource,
 };
+use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot, UpvalueIdx};
 use super::resolver::FunctionScope;
 use crate::Shared;
 use crate::ast::constants::builtins;
@@ -80,9 +80,35 @@ pub(crate) struct CompiledProgram {
     pub(crate) debug_sources: Vec<(ModuleId, Source)>,
 }
 
+/// Top-level slots holding builtin.mq functions.
+#[derive(Clone)]
+enum PreludeSlots {
+    /// No prelude is compiled.
+    None,
+    /// The prelude is being compiled; everything from `start` belongs to it so far.
+    Building {
+        start: Slot,
+    },
+    Built(std::ops::Range<Slot>),
+}
+
+impl PreludeSlots {
+    fn is_building(&self) -> bool {
+        matches!(self, Self::Building { .. })
+    }
+
+    fn contains(&self, slot: Slot) -> bool {
+        match self {
+            Self::None => false,
+            Self::Building { start } => slot >= *start,
+            Self::Built(range) => range.contains(&slot),
+        }
+    }
+}
+
 enum Resolved {
-    Local(u16),
-    Upvalue { index: u16, immutable: bool },
+    Local(Slot),
+    Upvalue { index: UpvalueIdx, immutable: bool },
 }
 
 /// The parameter-binding path selected for a compile-time known fixed-arity call.
@@ -98,8 +124,8 @@ struct LoopCtx {
     break_jumps: Vec<usize>,
     break_try_catches: Vec<usize>,
     continue_try_catches: Vec<usize>,
-    acc_slot: u16,
-    completed_iteration_slot: Option<u16>,
+    acc_slot: Slot,
+    completed_iteration_slot: Option<Slot>,
     chunk_index: usize,
 }
 
@@ -123,15 +149,15 @@ impl QualifiedName {
 #[derive(Clone, Copy)]
 struct QualifiedSlot {
     depth: usize,
-    slot: u16,
+    slot: Slot,
 }
 
 /// Bookkeeping for destructuring `let`/`var` patterns.
 #[derive(Default)]
 struct PatternState {
-    or_pattern_slots: Vec<FxHashMap<Ident, u16>>,
-    pending_pattern_overrides: std::collections::VecDeque<FxHashMap<Ident, u16>>,
-    current_pattern_override: Option<FxHashMap<Ident, u16>>,
+    or_pattern_slots: Vec<FxHashMap<Ident, Slot>>,
+    pending_pattern_overrides: std::collections::VecDeque<FxHashMap<Ident, Slot>>,
+    current_pattern_override: Option<FxHashMap<Ident, Slot>>,
 }
 
 struct Compiler<R: ModuleResolver> {
@@ -182,7 +208,7 @@ struct Compiler<R: ModuleResolver> {
     /// Top-level inline modules, which any module can access qualified.
     inline_module_roots: FxHashSet<Ident>,
     /// Top-level slots holding builtin.mq functions, which modules can see.
-    prelude_slots: std::ops::Range<u16>,
+    prelude_slots: PreludeSlots,
     #[cfg(feature = "debugger")]
     instrument: bool,
 }
@@ -193,9 +219,9 @@ struct ModuleBarrier {
     /// Scope the module's members live in.
     depth: usize,
     /// Slots from here on were declared inside the module.
-    first_slot: u16,
+    first_slot: Slot,
     /// The module's `def`/`let`/`var` slots, for code compiled after they lose their names.
-    members: FxHashMap<Ident, u16>,
+    members: FxHashMap<Ident, Slot>,
     /// Module paths the module can access qualified.
     roots: FxHashSet<Ident>,
 }
@@ -707,8 +733,8 @@ fn collect_soft_builtin_names(node: &Shared<Node>, shadowed: &FxHashSet<Ident>, 
 /// The variable a nested index assignment updates.
 #[derive(Clone, Copy)]
 enum PathTarget {
-    Local(u16),
-    Upvalue(u16),
+    Local(Slot),
+    Upvalue(UpvalueIdx),
 }
 
 /// What a nested index assignment stores at the end of its path.
@@ -1400,7 +1426,7 @@ fn compile_program_impl<R: ModuleResolver>(
 ) -> CompileResult<(CompiledProgram, FxHashSet<Ident>)> {
     let mut scope = FunctionScope::default();
     scope.set_body(program);
-    assert_eq!(scope.declare_synthetic(), SELF_SLOT, "self must be slot 0");
+    assert_eq!(scope.declare_synthetic(), Slot::SELF, "self must be slot 0");
     for name in seeds.seed_bindings {
         let slot = scope.declare(*name);
         if seeds.seed_immutable.contains(name) {
@@ -1435,14 +1461,14 @@ fn compile_program_impl<R: ModuleResolver>(
         import_members: FxHashMap::default(),
         loading_modules: Vec::new(),
         inline_module_roots: FxHashSet::default(),
-        prelude_slots: 0..0,
+        prelude_slots: PreludeSlots::None,
         #[cfg(feature = "debugger")]
         instrument: options.instrument,
     };
 
     if !matches!(options.builtin_prelude, BuiltinPrelude::None) {
-        let prelude_start = compiler.scopes[0].local_count();
-        compiler.prelude_slots = prelude_start..u16::MAX;
+        let prelude_start = compiler.scopes[0].next_slot();
+        compiler.prelude_slots = PreludeSlots::Building { start: prelude_start };
         let builtin_module = compiler
             .module_loader
             .load_builtin(Shared::clone(&compiler.token_arena))
@@ -1452,7 +1478,7 @@ fn compile_program_impl<R: ModuleResolver>(
             BuiltinPrelude::Reachable(names) => compiler.compile_reachable_builtin_prelude(&builtin_module, names)?,
             BuiltinPrelude::None => unreachable!("handled above"),
         }
-        compiler.prelude_slots = prelude_start..compiler.scopes[0].local_count();
+        compiler.prelude_slots = PreludeSlots::Built(prelude_start..compiler.scopes[0].next_slot());
     }
 
     compiler.compile_top_level(program)?;
@@ -1461,6 +1487,8 @@ fn compile_program_impl<R: ModuleResolver>(
     compiler.chunks[0].local_names = compiler.scopes[0].local_names();
     compiler.chunks[0].local_mutable = compiler.scopes[0].local_mutable();
     compiler.chunks[0].upvalue_names = compiler.scopes[0].upvalue_names();
+
+    bytecode::check_local_limit(&compiler.chunks).map_err(|error| CompileError::InvalidBytecode(error.to_string()))?;
 
     peephole::optimize_chunks(&mut compiler.chunks);
 
@@ -1475,7 +1503,7 @@ fn compile_program_impl<R: ModuleResolver>(
     peephole::specialize_static_exact_calls(&mut compiler.chunks);
 
     if options.locals_unobserved {
-        let retained: Vec<u16> = interpreter::capture_slots(&compiler.chunks[0], seeds.retained_bindings)
+        let retained: Vec<Slot> = interpreter::capture_slots(&compiler.chunks[0], seeds.retained_bindings)
             .into_iter()
             .map(|(_, slot)| slot)
             .collect();
@@ -1557,7 +1585,7 @@ impl<R: ModuleResolver> Compiler<R> {
         enum Deferred {
             Statement(Shared<Node>),
             ModuleVars(String, Module, Option<Ident>),
-            InlineModuleRest(Vec<Ident>, usize, Program, FxHashMap<Ident, u16>, ModuleBarrier),
+            InlineModuleRest(Vec<Ident>, usize, Program, FxHashMap<Ident, Slot>, ModuleBarrier),
         }
         let mut deferred = Vec::with_capacity(program.len());
         let mut defs: Program = Program::new();
@@ -1622,7 +1650,7 @@ impl<R: ModuleResolver> Compiler<R> {
         self.compile_functions_with_forward_refs(&defs)?;
 
         let Some((last, init)) = deferred.split_last() else {
-            self.emit(OpCode::GetLocal(SELF_SLOT));
+            self.emit(OpCode::GetLocal(Slot::SELF));
             return Ok(());
         };
         for item in init {
@@ -1656,7 +1684,7 @@ impl<R: ModuleResolver> Compiler<R> {
                     self.compile_module_rest(module_path, *depth, rest, let_slots, barrier)?
                 }
             }
-            self.emit(OpCode::SetLocal(SELF_SLOT));
+            self.emit(OpCode::SetLocal(Slot::SELF));
         }
         match last {
             Deferred::Statement(node) => {
@@ -1670,12 +1698,12 @@ impl<R: ModuleResolver> Compiler<R> {
             }
             Deferred::ModuleVars(path, module, alias) => {
                 self.compile_module_vars_binding(path, module, *alias)?;
-                self.emit(OpCode::GetLocal(SELF_SLOT));
+                self.emit(OpCode::GetLocal(Slot::SELF));
             }
             Deferred::InlineModuleRest(module_path, depth, rest, let_slots, barrier) => {
                 self.compile_module_rest(module_path, *depth, rest, let_slots, barrier)?;
-                self.emit(OpCode::SetLocal(SELF_SLOT));
-                self.emit(OpCode::GetLocal(SELF_SLOT));
+                self.emit(OpCode::SetLocal(Slot::SELF));
+                self.emit(OpCode::GetLocal(Slot::SELF));
             }
         }
         Ok(())
@@ -1690,7 +1718,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
     /// Declares a fresh slot per name bound by `pattern`, without compiling any
     /// pattern-match bytecode.
-    fn predeclare_pattern_slots(&mut self, pattern: &Pattern) -> FxHashMap<Ident, u16> {
+    fn predeclare_pattern_slots(&mut self, pattern: &Pattern) -> FxHashMap<Ident, Slot> {
         let mut names = Vec::new();
         collect_pattern_idents(pattern, &mut names);
         names
@@ -1704,7 +1732,7 @@ impl<R: ModuleResolver> Compiler<R> {
     }
 
     /// Adds a constant to the current chunk, sharing equal scalar constants.
-    fn push_const(&mut self, value: RuntimeValue) -> u16 {
+    fn push_const(&mut self, value: RuntimeValue) -> ConstIdx {
         self.constant_indexes[self.current].push(&mut self.chunks[self.current], value)
     }
 
@@ -1722,7 +1750,7 @@ impl<R: ModuleResolver> Compiler<R> {
     }
 
     /// Emits a closure value and returns whether it is capture-free.
-    fn emit_closure(&mut self, chunk_index: u16, upvalues: Vec<UpvalueSource>) -> bool {
+    fn emit_closure(&mut self, chunk_index: ChunkIdx, upvalues: Vec<UpvalueSource>) -> bool {
         if upvalues.is_empty() {
             let closure_index = self.chunk_mut().push_static_closure(chunk_index);
             self.emit(OpCode::MakeStaticClosure(closure_index));
@@ -1735,13 +1763,13 @@ impl<R: ModuleResolver> Compiler<R> {
 
     /// Records a direct-call target when it needs neither captured state nor the general
     /// optional/variadic parameter binder.
-    fn register_static_function(&mut self, slot: u16, chunk_index: u16, capture_free: bool) {
+    fn register_static_function(&mut self, slot: Slot, chunk_index: ChunkIdx, capture_free: bool) {
         if capture_free
-            && self.chunks[chunk_index as usize]
+            && self.chunks[chunk_index.index()]
                 .param_shape
                 .fixed_required_arity()
                 .is_some()
-            && !self.chunks[chunk_index as usize].is_generator
+            && !self.chunks[chunk_index.index()].is_generator
         {
             self.scope_mut().set_static_function(slot, chunk_index);
         } else {
@@ -1759,7 +1787,7 @@ impl<R: ModuleResolver> Compiler<R> {
         }
 
         let Some((last, init)) = body.split_last() else {
-            self.emit(OpCode::GetLocal(SELF_SLOT));
+            self.emit(OpCode::GetLocal(Slot::SELF));
             return Ok(());
         };
         for node in init {
@@ -1775,7 +1803,7 @@ impl<R: ModuleResolver> Compiler<R> {
             if Self::is_auto_call_candidate(node) {
                 self.emit(OpCode::MaybeAutoCall);
             }
-            self.emit(OpCode::SetLocal(SELF_SLOT));
+            self.emit(OpCode::SetLocal(Slot::SELF));
         }
         self.self_dead = last_self_dead;
         self.compile_expr(last)?;
@@ -1813,13 +1841,13 @@ impl<R: ModuleResolver> Compiler<R> {
         params: &[ast::Param],
         body: &[Shared<Node>],
         name_for_shadow: Option<Ident>,
-    ) -> CompileResult<(u16, Vec<UpvalueSource>)> {
+    ) -> CompileResult<(ChunkIdx, Vec<UpvalueSource>)> {
         let is_generator = program_contains_direct_yield(body);
         let outer_in_fn_body = std::mem::replace(&mut self.in_fn_body, true);
         let result = self.compile_function(params, body, name_for_shadow, is_generator);
         self.in_fn_body = outer_in_fn_body;
         let (chunk_idx, upvalues) = result?;
-        self.chunks[chunk_idx as usize].is_generator = is_generator;
+        self.chunks[chunk_idx.index()].is_generator = is_generator;
         Ok((chunk_idx, upvalues))
     }
 
@@ -1829,7 +1857,7 @@ impl<R: ModuleResolver> Compiler<R> {
         body: &[Shared<Node>],
         name_for_shadow: Option<Ident>,
         is_generator: bool,
-    ) -> CompileResult<(u16, Vec<UpvalueSource>)> {
+    ) -> CompileResult<(ChunkIdx, Vec<UpvalueSource>)> {
         let outer = self.current;
         if self.chunks.len() > usize::from(u16::MAX) {
             return Err(CompileError::InvalidBytecode(
@@ -1838,19 +1866,19 @@ impl<R: ModuleResolver> Compiler<R> {
         }
         self.chunks.push(Chunk::default());
         self.constant_indexes.push(ConstantIndex::default());
-        let new_index = (self.chunks.len() - 1) as u16;
-        self.chunks[new_index as usize].function_name = name_for_shadow;
-        self.current = new_index as usize;
+        let new_index = ChunkIdx::saturating_from_position(self.chunks.len() - 1);
+        self.chunks[new_index.index()].function_name = name_for_shadow;
+        self.current = new_index.index();
 
         let mut scope = FunctionScope::default();
         scope.set_body(body);
-        assert_eq!(scope.declare_synthetic(), SELF_SLOT, "self must be slot 0");
+        assert_eq!(scope.declare_synthetic(), Slot::SELF, "self must be slot 0");
         if let Some(name) = name_for_shadow
             && builtin::get_builtin_functions(&name).is_some()
         {
             scope.shadowed_builtin = Some(name);
         }
-        let param_slots: Vec<u16> = params.iter().map(|param| scope.declare(param.ident.name)).collect();
+        let param_slots: Vec<Slot> = params.iter().map(|param| scope.declare(param.ident.name)).collect();
         self.scopes.push(scope);
         let is_fixed_arity = params.iter().all(|param| !param.is_variadic && param.default.is_none());
         self.function_names
@@ -1883,18 +1911,18 @@ impl<R: ModuleResolver> Compiler<R> {
 
         let finished = self.scopes.pop().expect("scope pushed above");
         self.function_names.pop().expect("function name pushed above");
-        self.chunks[new_index as usize].local_count = finished.local_count();
-        self.chunks[new_index as usize].local_names = finished.local_names();
-        self.chunks[new_index as usize].local_mutable = finished.local_mutable();
-        self.chunks[new_index as usize].upvalue_names = finished.upvalue_names();
-        self.chunks[new_index as usize].param_shape = ParamShape {
+        self.chunks[new_index.index()].local_count = finished.local_count();
+        self.chunks[new_index.index()].local_names = finished.local_names();
+        self.chunks[new_index.index()].local_mutable = finished.local_mutable();
+        self.chunks[new_index.index()].upvalue_names = finished.upvalue_names();
+        self.chunks[new_index.index()].param_shape = ParamShape {
             bindings,
             required,
             has_variadic,
         };
         #[cfg(feature = "debugger")]
         {
-            self.chunks[new_index as usize].debug_symbols =
+            self.chunks[new_index.index()].debug_symbols =
                 DebugSymbolTable::new(finished.debug_locals().into_iter().chain(finished.debug_upvalues()));
         }
         let upvalues = finished.upvalue_sources();
@@ -2040,7 +2068,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
     fn compile_let_or_var(&mut self, pattern: &Pattern, value: &Shared<Node>, mutable: bool) -> CompileResult<()> {
         self.compile_let_or_var_binding(pattern, value, mutable)?;
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         Ok(())
     }
 
@@ -2048,7 +2076,7 @@ impl<R: ModuleResolver> Compiler<R> {
     ///
     /// Rebinding an already bound immutable `let` gets a fresh slot when a nested function uses
     /// the name, so closures made earlier keep reading the previous binding.
-    fn declare_binding_slot(&mut self, name: Ident, mutable: bool) -> u16 {
+    fn declare_binding_slot(&mut self, name: Ident, mutable: bool) -> Slot {
         let existing = self.scope_mut().resolve_local(name);
         match existing {
             Some(slot) if !mutable && self.scope_mut().is_immutable(slot) && self.is_used_by_nested_function(name) => {
@@ -2161,7 +2189,7 @@ impl<R: ModuleResolver> Compiler<R> {
     fn compile_match_arm(
         &mut self,
         arm: &ast::MatchArm,
-        subject_slot: u16,
+        subject_slot: Slot,
         fail_jumps: &mut Vec<usize>,
         self_dead: bool,
     ) -> CompileResult<()> {
@@ -2177,7 +2205,7 @@ impl<R: ModuleResolver> Compiler<R> {
     fn compile_pattern_test(
         &mut self,
         pattern: &Pattern,
-        subject_slot: u16,
+        subject_slot: Slot,
         fail_jumps: &mut Vec<usize>,
     ) -> CompileResult<()> {
         match pattern {
@@ -2228,7 +2256,7 @@ impl<R: ModuleResolver> Compiler<R> {
     fn compile_or_pattern(
         &mut self,
         alts: &[Pattern],
-        subject_slot: u16,
+        subject_slot: Slot,
         fail_jumps: &mut Vec<usize>,
     ) -> CompileResult<()> {
         let mut names = Vec::new();
@@ -2267,7 +2295,7 @@ impl<R: ModuleResolver> Compiler<R> {
     fn compile_dict_pattern(
         &mut self,
         entries: &[(IdentWithToken, Pattern)],
-        subject_slot: u16,
+        subject_slot: Slot,
         fail_jumps: &mut Vec<usize>,
     ) -> CompileResult<()> {
         self.emit(OpCode::GetLocal(subject_slot));
@@ -2289,7 +2317,7 @@ impl<R: ModuleResolver> Compiler<R> {
     }
 
     /// Reuses the in-progress `Pattern::Or`'s slot for `name`, if any; else declares fresh.
-    fn declare_or_take_or_slot(&mut self, name: Ident) -> u16 {
+    fn declare_or_take_or_slot(&mut self, name: Ident) -> Slot {
         if let Some(&slot) = self.patterns.or_pattern_slots.last().and_then(|slots| slots.get(&name)) {
             slot
         } else {
@@ -2297,7 +2325,7 @@ impl<R: ModuleResolver> Compiler<R> {
         }
     }
 
-    fn emit_array_shape_check(&mut self, subject_slot: u16, min_len: usize, cmp: OpCode, fail_jumps: &mut Vec<usize>) {
+    fn emit_array_shape_check(&mut self, subject_slot: Slot, min_len: usize, cmp: OpCode, fail_jumps: &mut Vec<usize>) {
         self.emit(OpCode::GetLocal(subject_slot));
         self.emit(OpCode::TypeCheck(builtins::ARRAY.into()));
         fail_jumps.push(self.emit(OpCode::JumpIfFalse(0)));
@@ -2312,7 +2340,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
     fn compile_array_elem_test(
         &mut self,
-        subject_slot: u16,
+        subject_slot: Slot,
         index: usize,
         pattern: &Pattern,
         fail_jumps: &mut Vec<usize>,
@@ -2339,7 +2367,7 @@ impl<R: ModuleResolver> Compiler<R> {
                     self.emit(OpCode::GetEnvVar(idx));
                 }
                 StringSegment::Self_ => {
-                    self.emit(OpCode::GetLocal(SELF_SLOT));
+                    self.emit(OpCode::GetLocal(Slot::SELF));
                 }
             }
         }
@@ -2390,7 +2418,7 @@ impl<R: ModuleResolver> Compiler<R> {
         }
     }
 
-    fn predeclare_module_var_slots(&mut self, vars: &[Shared<Node>]) -> FxHashMap<Ident, u16> {
+    fn predeclare_module_var_slots(&mut self, vars: &[Shared<Node>]) -> FxHashMap<Ident, Slot> {
         vars.iter()
             .filter_map(|node| match &node.expr {
                 Expr::Let(Pattern::Ident(ident), _) => Some((ident.name, self.scope_mut().declare(ident.name))),
@@ -2401,14 +2429,14 @@ impl<R: ModuleResolver> Compiler<R> {
 
     fn compile_module_vars(&mut self, path: &str, module: &Module, alias: Option<Ident>) -> CompileResult<()> {
         self.compile_module_vars_binding(path, module, alias)?;
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         Ok(())
     }
 
     /// Compiles a module's top-level `let`s, live or baked in as constants when
     /// `preresolved_module_vars` already has their values.
     fn compile_module_vars_binding(&mut self, path: &str, module: &Module, alias: Option<Ident>) -> CompileResult<()> {
-        let var_slots: Vec<(Ident, u16)> = if alias.is_some() {
+        let var_slots: Vec<(Ident, Slot)> = if alias.is_some() {
             module
                 .vars
                 .iter()
@@ -2427,7 +2455,7 @@ impl<R: ModuleResolver> Compiler<R> {
         let barrier = alias.and_then(|_| self.import_members.get(path).cloned());
         let has_barrier = barrier.is_some();
         if let Some(barrier) = barrier {
-            let first_slot = self.scope_mut().local_count();
+            let first_slot = self.scope_mut().next_slot();
             self.module_barriers.push(ModuleBarrier { first_slot, ..barrier });
         }
         match self.preresolved_module_vars.by_path.get(path).cloned() {
@@ -2766,7 +2794,7 @@ impl<R: ModuleResolver> Compiler<R> {
         &mut self,
         module_path: &[Ident],
         program: &[Shared<Node>],
-    ) -> CompileResult<(Program, FxHashMap<Ident, u16>, ModuleBarrier)> {
+    ) -> CompileResult<(Program, FxHashMap<Ident, Slot>, ModuleBarrier)> {
         let depth = self.scopes.len() - 1;
         if let [root] = module_path {
             self.inline_module_roots.insert(*root);
@@ -2933,7 +2961,7 @@ impl<R: ModuleResolver> Compiler<R> {
     fn push_module_barrier(&mut self, depth: usize, root: Ident) {
         self.module_barriers.push(ModuleBarrier {
             depth,
-            first_slot: self.scopes[depth].local_count(),
+            first_slot: self.scopes[depth].next_slot(),
             members: FxHashMap::default(),
             roots: FxHashSet::from_iter([root]),
         });
@@ -2951,11 +2979,11 @@ impl<R: ModuleResolver> Compiler<R> {
         module_path: &[Ident],
         depth: usize,
         rest: &[Shared<Node>],
-        let_slots: &FxHashMap<Ident, u16>,
+        let_slots: &FxHashMap<Ident, Slot>,
         barrier: &ModuleBarrier,
     ) -> CompileResult<()> {
         self.module_barriers.push(ModuleBarrier {
-            first_slot: self.scopes[depth].local_count(),
+            first_slot: self.scopes[depth].next_slot(),
             ..barrier.clone()
         });
         for node in rest {
@@ -3012,14 +3040,16 @@ impl<R: ModuleResolver> Compiler<R> {
             }
         }
         self.module_barriers.pop();
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         Ok(())
     }
 
-    /// Encodes an argument count as the `u16` the bytecode's call opcodes carry.
-    fn arg_count(&self, len: usize) -> CompileResult<u16> {
-        u16::try_from(len)
-            .map_err(|_| CompileError::Unsupported("call with 65536 or more arguments", self.current_token_id))
+    /// Encodes an argument count as the operand the bytecode's call opcodes carry.
+    fn arg_count(&self, len: usize) -> CompileResult<ArgCount> {
+        ArgCount::from_position(len).ok_or(CompileError::Unsupported(
+            "call with 65536 or more arguments",
+            self.current_token_id,
+        ))
     }
 
     fn compile_qualified_access(&mut self, path: &[ast::IdentWithToken], target: &AccessTarget) -> CompileResult<()> {
@@ -3075,7 +3105,7 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(())
     }
 
-    fn resolve_qualified_slot(&mut self, depth: usize, declared_depth: usize, slot: u16) -> Resolved {
+    fn resolve_qualified_slot(&mut self, depth: usize, declared_depth: usize, slot: Slot) -> Resolved {
         if depth == declared_depth {
             return Resolved::Local(slot);
         }
@@ -3102,13 +3132,13 @@ impl<R: ModuleResolver> Compiler<R> {
     }
 
     /// Resolves `name` in the scope at `depth`, within the innermost module's barrier.
-    fn visible_local(&self, depth: usize, name: Ident) -> Option<u16> {
+    fn visible_local(&self, depth: usize, name: Ident) -> Option<Slot> {
         let scope = &self.scopes[depth];
         let Some(barrier) = self.module_barriers.last().filter(|barrier| depth <= barrier.depth) else {
             // Once the prelude is built, a seeded or user binding wins over a same-named prelude slot.
-            if depth == 0 && self.prelude_slots.end != u16::MAX {
+            if depth == 0 && !self.prelude_slots.is_building() {
                 return scope
-                    .resolve_local_where(name, |slot| !self.prelude_slots.contains(&slot))
+                    .resolve_local_where(name, |slot| !self.prelude_slots.contains(slot))
                     .or_else(|| scope.resolve_local(name));
             }
             return scope.resolve_local(name);
@@ -3120,7 +3150,7 @@ impl<R: ModuleResolver> Compiler<R> {
             }
         }
         (depth == 0)
-            .then(|| scope.resolve_local_where(name, |slot| self.prelude_slots.contains(&slot)))
+            .then(|| scope.resolve_local_where(name, |slot| self.prelude_slots.contains(slot)))
             .flatten()
     }
 
@@ -3187,12 +3217,12 @@ impl<R: ModuleResolver> Compiler<R> {
         let self_dead = std::mem::take(&mut self.self_dead);
         if !self_dead && Self::writes_self(node) {
             let saved = self.scope_mut().declare_synthetic();
-            self.emit(OpCode::GetLocal(SELF_SLOT));
+            self.emit(OpCode::GetLocal(Slot::SELF));
             self.emit(OpCode::SetLocal(saved));
             self.self_dead = true;
             self.compile_expr(node)?;
             self.emit(OpCode::GetLocal(saved));
-            self.emit(OpCode::SetLocal(SELF_SLOT));
+            self.emit(OpCode::SetLocal(Slot::SELF));
             return Ok(());
         }
         self.begin_node(node);
@@ -3225,7 +3255,7 @@ impl<R: ModuleResolver> Compiler<R> {
                             ));
                         }
                         self.emit(OpCode::SetLocal(slot));
-                        self.emit(OpCode::GetLocal(SELF_SLOT));
+                        self.emit(OpCode::GetLocal(Slot::SELF));
                     }
                     Some(Resolved::Upvalue { index: idx, immutable }) => {
                         if immutable {
@@ -3235,7 +3265,7 @@ impl<R: ModuleResolver> Compiler<R> {
                             ));
                         }
                         self.emit(OpCode::SetUpvalue(idx));
-                        self.emit(OpCode::GetLocal(SELF_SLOT));
+                        self.emit(OpCode::GetLocal(Slot::SELF));
                     }
                     None => {
                         return Err(CompileError::UndefinedIdent(
@@ -3267,7 +3297,7 @@ impl<R: ModuleResolver> Compiler<R> {
                 self.scope_mut().mark_immutable(slot);
                 self.scope_mut().clear_static_function(slot);
                 self.emit(OpCode::SetLocal(slot));
-                self.emit(OpCode::GetLocal(SELF_SLOT));
+                self.emit(OpCode::GetLocal(Slot::SELF));
                 Ok(())
             }
             Expr::Call(ident, args) => self.compile_call(ident.name, args),
@@ -3357,7 +3387,7 @@ impl<R: ModuleResolver> Compiler<R> {
             Expr::Module(ident, program) => self.compile_module(ident, program, &[]),
             Expr::QualifiedAccess(path, target) => self.compile_qualified_access(path, target),
             Expr::Self_ | Expr::Nodes => {
-                self.emit(OpCode::GetLocal(SELF_SLOT));
+                self.emit(OpCode::GetLocal(Slot::SELF));
                 Ok(())
             }
             Expr::Env(name) => {
@@ -3366,12 +3396,12 @@ impl<R: ModuleResolver> Compiler<R> {
                 Ok(())
             }
             Expr::Selector(selector) => {
-                self.emit(OpCode::GetLocal(SELF_SLOT));
+                self.emit(OpCode::GetLocal(Slot::SELF));
                 self.emit_selector(selector);
                 Ok(())
             }
             Expr::SelectorCall(selector, args) => {
-                self.emit(OpCode::GetLocal(SELF_SLOT));
+                self.emit(OpCode::GetLocal(Slot::SELF));
                 for arg in args.iter() {
                     self.compile_expr(arg)?;
                 }
@@ -3469,7 +3499,7 @@ impl<R: ModuleResolver> Compiler<R> {
             if self.instrument {
                 self.emit(OpCode::Breakpoint(call_token_id));
             }
-            self.emit(OpCode::GetLocal(SELF_SLOT));
+            self.emit(OpCode::GetLocal(Slot::SELF));
             return Ok(());
         }
 
@@ -3514,7 +3544,7 @@ impl<R: ModuleResolver> Compiler<R> {
                 self.set_call_token_id(call_token_id);
                 let argc = self.arg_count(args.len())?;
                 if let Some(chunk) = self.scopes.last().and_then(|scope| scope.static_function(slot)) {
-                    let arity = self.chunks[chunk as usize].param_shape.required;
+                    let arity = self.chunks[chunk.index()].param_shape.required;
                     self.emit(match Self::fixed_call_form(arity, argc) {
                         FixedCallForm::Exact => OpCode::CallStaticExact(chunk, argc),
                         FixedCallForm::ImplicitSelf => OpCode::CallStaticImplicitSelf(chunk, argc),
@@ -3626,7 +3656,7 @@ impl<R: ModuleResolver> Compiler<R> {
                 if let Some(arg) = args.first() {
                     self.compile_expr(arg)?;
                 } else {
-                    self.emit(OpCode::GetLocal(SELF_SLOT));
+                    self.emit(OpCode::GetLocal(Slot::SELF));
                 }
 
                 self.set_call_token_id(call_token_id);
@@ -3644,7 +3674,7 @@ impl<R: ModuleResolver> Compiler<R> {
                     self.compile_expr(&args[0])?;
                     self.compile_expr(&args[1])?;
                 } else {
-                    self.emit(OpCode::GetLocal(SELF_SLOT));
+                    self.emit(OpCode::GetLocal(Slot::SELF));
                     self.compile_expr(&args[0])?;
                 }
 
@@ -3682,7 +3712,7 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(())
     }
 
-    fn first_local_read_last(&mut self, args: &ast::Args) -> Option<(u16, u8)> {
+    fn first_local_read_last(&mut self, args: &ast::Args) -> Option<(Slot, u8)> {
         let slot = self.current_local_slot(args.first()?)?;
         let below = u8::try_from(args.len() - 1).ok().filter(|below| *below > 0)?;
         (args[1..].iter().all(|arg| self.is_pure_local_expr(arg))
@@ -3704,7 +3734,7 @@ impl<R: ModuleResolver> Compiler<R> {
         }
     }
 
-    fn reads_local(&self, node: &Shared<Node>, slot: u16) -> bool {
+    fn reads_local(&self, node: &Shared<Node>, slot: Slot) -> bool {
         match &node.expr {
             Expr::Ident(_) => self.current_local_slot(node) == Some(slot),
             Expr::Call(_, args) => args.iter().any(|arg| self.reads_local(arg, slot)),
@@ -3715,7 +3745,7 @@ impl<R: ModuleResolver> Compiler<R> {
     }
 
     /// Emits a direct call, binding the native builtin now so the interpreter skips the name lookup.
-    fn emit_call_builtin(&mut self, ident: Ident, argc: u16) {
+    fn emit_call_builtin(&mut self, ident: Ident, argc: ArgCount) {
         match builtin::get_builtin_functions(&ident) {
             Some(func) => self.emit(OpCode::CallNative { func, ident, argc }),
             None => self.emit(OpCode::CallBuiltin(ident, argc)),
@@ -3740,10 +3770,10 @@ impl<R: ModuleResolver> Compiler<R> {
 
     /// Classifies a statically known fixed-arity call without changing the fallback's runtime
     /// arity-error behavior.
-    fn fixed_call_form(arity: usize, argc: u16) -> FixedCallForm {
-        if argc as usize == arity {
+    fn fixed_call_form(arity: usize, argc: ArgCount) -> FixedCallForm {
+        if argc.index() == arity {
             FixedCallForm::Exact
-        } else if arity > 0 && argc as usize + 1 == arity {
+        } else if arity > 0 && argc.index() + 1 == arity {
             FixedCallForm::ImplicitSelf
         } else {
             FixedCallForm::Fallback
@@ -3751,8 +3781,8 @@ impl<R: ModuleResolver> Compiler<R> {
     }
 
     /// Selects a dedicated self-call opcode for the three most common exact arities.
-    fn self_exact_call_opcode(argc: u16) -> OpCode {
-        match argc {
+    fn self_exact_call_opcode(argc: ArgCount) -> OpCode {
+        match argc.raw() {
             0 => OpCode::CallSelfExact0,
             1 => OpCode::CallSelfExact1,
             2 => OpCode::CallSelfExact2,
@@ -3775,7 +3805,7 @@ impl<R: ModuleResolver> Compiler<R> {
                     self.compile_expr(index)?;
                     self.compile_expr(value)?;
                     self.set_call_token_id(token_id);
-                    self.emit_call_builtin(builtins::SET.into(), 3);
+                    self.emit_call_builtin(builtins::SET.into(), ArgCount::new(3));
                     self.emit(OpCode::SetLocal(slot));
                 } else if let Some(operand) = add {
                     self.compile_path_assign(PathTarget::Local(slot), vec![index], PathLeaf::Add(operand))?;
@@ -3808,13 +3838,13 @@ impl<R: ModuleResolver> Compiler<R> {
                     self.compile_expr(index)?;
                     self.compile_expr(value)?;
                     self.set_call_token_id(token_id);
-                    self.emit_call_builtin(builtins::SET.into(), 3);
+                    self.emit_call_builtin(builtins::SET.into(), ArgCount::new(3));
                     self.emit(OpCode::SetUpvalue(upvalue));
                 }
             }
             None => return Err(CompileError::UndefinedIdent(name.to_string(), token_id)),
         }
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         Ok(())
     }
 
@@ -3949,7 +3979,7 @@ impl<R: ModuleResolver> Compiler<R> {
             None => PathLeaf::Set(value),
         };
         self.compile_path_assign(target, key_refs, leaf)?;
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         Ok(())
     }
 
@@ -3989,7 +4019,7 @@ impl<R: ModuleResolver> Compiler<R> {
         self.compile_expr(rhs)?;
         self.set_call_token_id(token_id);
         self.emit(OpCode::AddAssignLocal(slot));
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         Ok(true)
     }
 
@@ -4012,7 +4042,7 @@ impl<R: ModuleResolver> Compiler<R> {
         self.compile_expr(rhs)?;
         self.set_call_token_id(token_id);
         self.emit(OpCode::AddAssignUpvalue(index));
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         Ok(true)
     }
 
@@ -4164,11 +4194,11 @@ impl<R: ModuleResolver> Compiler<R> {
             None => {
                 self.compile_expr(target)?;
                 self.set_call_token_id(token_id);
-                self.emit_call_builtin(builtins::LEN.into(), 1);
+                self.emit_call_builtin(builtins::LEN.into(), ArgCount::new(1));
             }
         }
         self.set_call_token_id(token_id);
-        self.emit_call_builtin(builtins::SLICE.into(), 3);
+        self.emit_call_builtin(builtins::SLICE.into(), ArgCount::new(3));
         Ok(())
     }
 
@@ -4185,7 +4215,7 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(())
     }
 
-    fn current_local_slot(&self, node: &Shared<Node>) -> Option<u16> {
+    fn current_local_slot(&self, node: &Shared<Node>) -> Option<Slot> {
         let Expr::Ident(ident) = &node.expr else {
             return None;
         };
@@ -4231,7 +4261,7 @@ impl<R: ModuleResolver> Compiler<R> {
             }
         }
         self.set_call_token_id(call_token_id);
-        self.emit_call_builtin(builtins::DICT.into(), 1);
+        self.emit_call_builtin(builtins::DICT.into(), ArgCount::new(1));
         Ok(())
     }
 
@@ -4487,8 +4517,8 @@ impl<R: ModuleResolver> Compiler<R> {
     fn compile_loop_body(
         &mut self,
         continue_target: usize,
-        acc_slot: u16,
-        completed_iteration_slot: Option<u16>,
+        acc_slot: Slot,
+        completed_iteration_slot: Option<Slot>,
         body: &[Shared<Node>],
     ) -> CompileResult<(Vec<usize>, Vec<usize>, Vec<usize>)> {
         self.loops.push(LoopCtx {
@@ -4501,7 +4531,7 @@ impl<R: ModuleResolver> Compiler<R> {
             chunk_index: self.current,
         });
         self.emit(OpCode::GetLocal(acc_slot));
-        self.emit(OpCode::SetLocal(SELF_SLOT));
+        self.emit(OpCode::SetLocal(Slot::SELF));
         self.scope_mut().push_scope();
         let body_result = self.compile_body(body, false);
         self.scope_mut().pop_scope();
@@ -4512,8 +4542,8 @@ impl<R: ModuleResolver> Compiler<R> {
             self.emit(OpCode::SetLocal(slot));
         }
         // Keep `self` in sync for the next loop condition.
-        self.emit(OpCode::SetLocal(SELF_SLOT));
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::SetLocal(Slot::SELF));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         self.emit(OpCode::SetLocal(acc_slot));
         let back = self.chunk_mut().backward_offset(continue_target);
         self.emit(OpCode::Jump(back));
@@ -4607,7 +4637,7 @@ impl<R: ModuleResolver> Compiler<R> {
         let body_result = self.compile_body(body, false);
         self.scope_mut().pop_scope();
         body_result?;
-        self.emit(OpCode::SetLocal(SELF_SLOT));
+        self.emit(OpCode::SetLocal(Slot::SELF));
         let exit_jumps = self.compile_branch(cond, invert)?;
         let back = self.chunk_mut().backward_offset(body_start);
         self.emit(OpCode::Jump(back));
@@ -4615,7 +4645,7 @@ impl<R: ModuleResolver> Compiler<R> {
         for jump in exit_jumps {
             self.chunk_mut().patch_jump(jump);
         }
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         let done = self.emit(OpCode::Jump(0));
         for jump in skip_jumps {
             self.chunk_mut().patch_jump(jump);
@@ -4635,7 +4665,7 @@ impl<R: ModuleResolver> Compiler<R> {
             return self.compile_straight_line_loop(cond, body, invert);
         }
         let acc_slot = self.scope_mut().declare_synthetic();
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         self.emit(OpCode::SetLocal(acc_slot));
 
         // Keep the condition at the loop head so the first iteration does not evaluate it
@@ -4674,7 +4704,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
     fn compile_loop(&mut self, body: &[Shared<Node>]) -> CompileResult<()> {
         let acc_slot = self.scope_mut().declare_synthetic();
-        self.emit(OpCode::GetLocal(SELF_SLOT));
+        self.emit(OpCode::GetLocal(Slot::SELF));
         self.emit(OpCode::SetLocal(acc_slot));
 
         let loop_start = self.chunk_mut().code.len();

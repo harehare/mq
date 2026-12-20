@@ -1,5 +1,6 @@
 use super::bytecode::Chunk;
 use super::cycle;
+use super::index::{ChunkIdx, Slot};
 use crate::number::Number;
 use crate::runtime::builtin;
 use crate::runtime::runtime_value::{RuntimeValue, array_mut, dict_mut};
@@ -214,7 +215,7 @@ pub(crate) fn sanitize_nested_self_reference(cell: &Cell, handle: &CoroutineHand
 
 /// A closure on the VM operand stack.
 pub(crate) struct Closure {
-    pub(crate) chunk_index: u16,
+    pub(crate) chunk_index: ChunkIdx,
     /// Absent for the common capture-free closure. Capturing closures share their cells with
     /// call frames, avoiding a deep copy on every call.
     pub(crate) upvalues: Option<Shared<Vec<Cell>>>,
@@ -236,7 +237,7 @@ impl std::fmt::Debug for Closure {
 #[derive(Clone)]
 pub(crate) struct ClosureValue {
     pub(crate) chunks: Shared<Vec<Chunk>>,
-    pub(crate) chunk_index: u16,
+    pub(crate) chunk_index: ChunkIdx,
     pub(crate) upvalues: Option<Shared<Vec<Cell>>>,
     pub(crate) bound_args: Vec<RuntimeValue>,
 }
@@ -318,7 +319,7 @@ impl Locals {
     }
 
     /// Creates a capture-capable frame.
-    pub(crate) fn for_captured_slots(count: usize, captured_slots: &[u16]) -> Self {
+    pub(crate) fn for_captured_slots(count: usize, captured_slots: &[Slot]) -> Self {
         if captured_slots.len() == count {
             return Locals::boxed(count);
         }
@@ -326,7 +327,7 @@ impl Locals {
         {
             let mut captured = vec![None; count];
             for &slot in captured_slots {
-                if let Some(cell) = captured.get_mut(slot as usize) {
+                if let Some(cell) = captured.get_mut(slot.index()) {
                     *cell = Some(new_cell(StackValue::Value(RuntimeValue::None)));
                 }
             }
@@ -394,15 +395,15 @@ impl Locals {
 
     /// Reads a local slot.
     #[inline(always)]
-    pub(crate) fn get(&self, slot: u16) -> StackValue {
+    pub(crate) fn get(&self, slot: Slot) -> StackValue {
         match self {
             #[cfg(not(feature = "sync"))]
-            Locals::Flat(slots) => slots[slot as usize].upgraded(),
+            Locals::Flat(slots) => slots[slot.index()].upgraded(),
             #[cfg(not(feature = "sync"))]
-            Locals::Hybrid(hybrid) => hybrid.captured[slot as usize]
+            Locals::Hybrid(hybrid) => hybrid.captured[slot.index()]
                 .as_ref()
-                .map_or_else(|| hybrid.slots[slot as usize].upgraded(), read_cell),
-            Locals::Boxed(slots) => read_cell(&slots[slot as usize]),
+                .map_or_else(|| hybrid.slots[slot.index()].upgraded(), read_cell),
+            Locals::Boxed(slots) => read_cell(&slots[slot.index()]),
         }
     }
 
@@ -411,27 +412,27 @@ impl Locals {
     /// Only for slots no closure captures. The compiler guarantees that, so a captured cell
     /// is read instead of cleared.
     #[inline(always)]
-    pub(crate) fn take(&mut self, slot: u16) -> StackValue {
+    pub(crate) fn take(&mut self, slot: Slot) -> StackValue {
         let none = || StackValue::Value(RuntimeValue::None);
         let taken = match self {
             #[cfg(not(feature = "sync"))]
-            Locals::Flat(slots) => std::mem::replace(&mut slots[slot as usize], none()),
+            Locals::Flat(slots) => std::mem::replace(&mut slots[slot.index()], none()),
             #[cfg(not(feature = "sync"))]
             Locals::Hybrid(hybrid) => {
                 let HybridLocals { slots, captured } = &mut **hybrid;
-                match &captured[slot as usize] {
+                match &captured[slot.index()] {
                     Some(cell) => return read_cell(cell),
-                    None => std::mem::replace(&mut slots[slot as usize], none()),
+                    None => std::mem::replace(&mut slots[slot.index()], none()),
                 }
             }
             Locals::Boxed(slots) => {
                 #[cfg(not(feature = "sync"))]
                 {
-                    std::mem::replace(&mut *slots[slot as usize].borrow_mut(), none())
+                    std::mem::replace(&mut *slots[slot.index()].borrow_mut(), none())
                 }
                 #[cfg(feature = "sync")]
                 {
-                    std::mem::replace(&mut *slots[slot as usize].write().unwrap(), none())
+                    std::mem::replace(&mut *slots[slot.index()].write().unwrap(), none())
                 }
             }
         };
@@ -442,45 +443,45 @@ impl Locals {
     }
 
     /// Reads a local slot when it is in range.
-    pub(crate) fn get_checked(&self, slot: u16) -> Option<StackValue> {
-        ((slot as usize) < self.len()).then(|| self.get(slot))
+    pub(crate) fn get_checked(&self, slot: Slot) -> Option<StackValue> {
+        (slot.index() < self.len()).then(|| self.get(slot))
     }
 
     /// Writes a local slot.
     #[inline(always)]
-    pub(crate) fn set(&mut self, slot: u16, value: StackValue) {
+    pub(crate) fn set(&mut self, slot: Slot, value: StackValue) {
         match self {
             #[cfg(not(feature = "sync"))]
-            Locals::Flat(slots) => StackValue::overwrite(&mut slots[slot as usize], value),
+            Locals::Flat(slots) => StackValue::overwrite(&mut slots[slot.index()], value),
             #[cfg(not(feature = "sync"))]
             Locals::Hybrid(hybrid) => {
                 let HybridLocals { slots, captured } = &mut **hybrid;
-                if let Some(cell) = &captured[slot as usize] {
+                if let Some(cell) = &captured[slot.index()] {
                     write_cell(cell, value);
                 } else {
-                    StackValue::overwrite(&mut slots[slot as usize], value);
+                    StackValue::overwrite(&mut slots[slot.index()], value);
                 }
             }
-            Locals::Boxed(slots) => write_cell(&slots[slot as usize], value),
+            Locals::Boxed(slots) => write_cell(&slots[slot.index()], value),
         }
     }
 
     /// The number a local holds directly, to update it in place.
     #[inline(always)]
-    pub(crate) fn direct_number_mut(&mut self, _slot: u16) -> Option<&mut Number> {
+    pub(crate) fn direct_number_mut(&mut self, _slot: Slot) -> Option<&mut Number> {
         match self {
             #[cfg(not(feature = "sync"))]
-            Locals::Flat(slots) => match &mut slots[_slot as usize] {
+            Locals::Flat(slots) => match &mut slots[_slot.index()] {
                 StackValue::Value(RuntimeValue::Number(number)) => Some(number),
                 _ => None,
             },
             #[cfg(not(feature = "sync"))]
             Locals::Hybrid(hybrid) => {
                 let HybridLocals { slots, captured } = &mut **hybrid;
-                if captured[_slot as usize].is_some() {
+                if captured[_slot.index()].is_some() {
                     return None;
                 }
-                match &mut slots[_slot as usize] {
+                match &mut slots[_slot.index()] {
                     StackValue::Value(RuntimeValue::Number(number)) => Some(number),
                     _ => None,
                 }
@@ -491,20 +492,20 @@ impl Locals {
 
     /// Mutably borrows a directly stored runtime value, like [`Self::direct_runtime_value`].
     #[inline(always)]
-    pub(crate) fn direct_runtime_value_mut(&mut self, _slot: u16) -> Option<&mut RuntimeValue> {
+    pub(crate) fn direct_runtime_value_mut(&mut self, _slot: Slot) -> Option<&mut RuntimeValue> {
         match self {
             #[cfg(not(feature = "sync"))]
-            Locals::Flat(slots) => match &mut slots[_slot as usize] {
+            Locals::Flat(slots) => match &mut slots[_slot.index()] {
                 StackValue::Value(value) => Some(value),
                 _ => None,
             },
             #[cfg(not(feature = "sync"))]
             Locals::Hybrid(hybrid) => {
                 let HybridLocals { slots, captured } = &mut **hybrid;
-                if captured[_slot as usize].is_some() {
+                if captured[_slot.index()].is_some() {
                     return None;
                 }
-                match &mut slots[_slot as usize] {
+                match &mut slots[_slot.index()] {
                     StackValue::Value(value) => Some(value),
                     _ => None,
                 }
@@ -518,20 +519,20 @@ impl Locals {
     /// Returns `None` for boxed/captured slots and internal coroutine markers, whose reads need
     /// the normal upgrade path in [`Self::get`].
     #[inline(always)]
-    pub(crate) fn direct_runtime_value(&self, _slot: u16) -> Option<&RuntimeValue> {
+    pub(crate) fn direct_runtime_value(&self, _slot: Slot) -> Option<&RuntimeValue> {
         match self {
             #[cfg(not(feature = "sync"))]
-            Locals::Flat(slots) => match &slots[_slot as usize] {
+            Locals::Flat(slots) => match &slots[_slot.index()] {
                 StackValue::Value(value) => Some(value),
                 _ => None,
             },
             #[cfg(not(feature = "sync"))]
             Locals::Hybrid(hybrid) => {
                 let HybridLocals { slots, captured } = &**hybrid;
-                if captured[_slot as usize].is_some() {
+                if captured[_slot.index()].is_some() {
                     return None;
                 }
-                match &slots[_slot as usize] {
+                match &slots[_slot.index()] {
                     StackValue::Value(value) => Some(value),
                     _ => None,
                 }
@@ -541,27 +542,27 @@ impl Locals {
     }
 
     /// Returns a captured cell.
-    pub(crate) fn cell(&self, slot: u16) -> &Cell {
+    pub(crate) fn cell(&self, slot: Slot) -> &Cell {
         match self {
             #[cfg(not(feature = "sync"))]
             Locals::Flat(_) => unreachable!("a non-capturing chunk's locals can't be captured"),
             #[cfg(not(feature = "sync"))]
-            Locals::Hybrid(hybrid) => hybrid.captured[slot as usize]
+            Locals::Hybrid(hybrid) => hybrid.captured[slot.index()]
                 .as_ref()
                 .expect("bytecode attempted to capture a local slot without a cell"),
-            Locals::Boxed(slots) => &slots[slot as usize],
+            Locals::Boxed(slots) => &slots[slot.index()],
         }
     }
 
     /// The cell behind a local that a closure captures, or `None` for a directly stored slot.
     #[inline(always)]
-    pub(crate) fn captured_cell(&self, _slot: u16) -> Option<&Cell> {
+    pub(crate) fn captured_cell(&self, _slot: Slot) -> Option<&Cell> {
         match self {
             #[cfg(not(feature = "sync"))]
             Locals::Flat(_) => None,
             #[cfg(not(feature = "sync"))]
-            Locals::Hybrid(hybrid) => hybrid.captured[_slot as usize].as_ref(),
-            Locals::Boxed(slots) => Some(&slots[_slot as usize]),
+            Locals::Hybrid(hybrid) => hybrid.captured[_slot.index()].as_ref(),
+            Locals::Boxed(slots) => Some(&slots[_slot.index()]),
         }
     }
 
@@ -623,44 +624,44 @@ impl Locals {
         }
     }
 
-    pub(crate) fn append_to_array_at(&mut self, slot: u16, value: RuntimeValue) -> Result<(), &'static str> {
+    pub(crate) fn append_to_array_at(&mut self, slot: Slot, value: RuntimeValue) -> Result<(), &'static str> {
         match self {
             #[cfg(not(feature = "sync"))]
             Locals::Flat(slots) => {
-                let StackValue::Value(RuntimeValue::Array(array)) = &mut slots[slot as usize] else {
+                let StackValue::Value(RuntimeValue::Array(array)) = &mut slots[slot.index()] else {
                     return Err("ForeachCollect accumulator is not an array");
                 };
                 array_mut(array).push(value);
                 Ok(())
             }
             #[cfg(not(feature = "sync"))]
-            Locals::Hybrid(hybrid) => match &hybrid.captured[slot as usize] {
+            Locals::Hybrid(hybrid) => match &hybrid.captured[slot.index()] {
                 Some(cell) => append_to_array_cell(cell, value),
                 None => {
-                    let StackValue::Value(RuntimeValue::Array(array)) = &mut hybrid.slots[slot as usize] else {
+                    let StackValue::Value(RuntimeValue::Array(array)) = &mut hybrid.slots[slot.index()] else {
                         return Err("ForeachCollect accumulator is not an array");
                     };
                     array_mut(array).push(value);
                     Ok(())
                 }
             },
-            Locals::Boxed(slots) => append_to_array_cell(&slots[slot as usize], value),
+            Locals::Boxed(slots) => append_to_array_cell(&slots[slot.index()], value),
         }
     }
 
     #[inline(always)]
     pub(crate) fn advance_foreach(
         &mut self,
-        array_slot: u16,
-        index_slot: u16,
-        value_slot: u16,
-        self_slot: u16,
+        array_slot: Slot,
+        index_slot: Slot,
+        value_slot: Slot,
+        self_slot: Slot,
     ) -> Result<bool, &'static str> {
         match self {
             #[cfg(not(feature = "sync"))]
             Locals::Flat(slots) => {
                 let index_value = {
-                    let index = &slots[index_slot as usize];
+                    let index = &slots[index_slot.index()];
                     let StackValue::Value(RuntimeValue::Number(index)) = index else {
                         return Err("ForeachNext has invalid loop state");
                     };
@@ -668,7 +669,7 @@ impl Locals {
                 };
 
                 let value = {
-                    let array = &slots[array_slot as usize];
+                    let array = &slots[array_slot.index()];
                     let StackValue::Value(RuntimeValue::Array(array)) = array else {
                         return Err("ForeachNext array slot is not an array");
                     };
@@ -680,13 +681,13 @@ impl Locals {
 
                 // The loop index was checked above. Update its payload directly so each
                 // iteration does not run `StackValue`'s drop path for the old number.
-                let index = &mut slots[index_slot as usize];
+                let index = &mut slots[index_slot.index()];
                 let StackValue::Value(RuntimeValue::Number(index)) = index else {
                     return Err("ForeachNext has invalid loop state");
                 };
                 *index = Number::new(index_value + 1.0);
-                slots[value_slot as usize] = StackValue::Value(value.clone());
-                slots[self_slot as usize] = StackValue::Value(value);
+                slots[value_slot.index()] = StackValue::Value(value.clone());
+                slots[self_slot.index()] = StackValue::Value(value);
                 Ok(true)
             }
             #[cfg(not(feature = "sync"))]
@@ -713,12 +714,12 @@ impl Locals {
                 Ok(true)
             }
             Locals::Boxed(slots) => {
-                let index = read_cell(&slots[index_slot as usize]);
+                let index = read_cell(&slots[index_slot.index()]);
                 let StackValue::Value(RuntimeValue::Number(index)) = index else {
                     return Err("ForeachNext has invalid loop state");
                 };
                 let index_value = index.value();
-                let array = read_cell(&slots[array_slot as usize]);
+                let array = read_cell(&slots[array_slot.index()]);
                 let StackValue::Value(RuntimeValue::Array(array)) = array else {
                     return Err("ForeachNext array slot is not an array");
                 };
@@ -728,11 +729,11 @@ impl Locals {
                 let value = array.get(index_value as usize).cloned().unwrap_or(RuntimeValue::None);
 
                 write_cell(
-                    &slots[index_slot as usize],
+                    &slots[index_slot.index()],
                     StackValue::Value(RuntimeValue::Number(Number::new(index_value + 1.0))),
                 );
-                write_cell(&slots[value_slot as usize], StackValue::Value(value.clone()));
-                write_cell(&slots[self_slot as usize], StackValue::Value(value));
+                write_cell(&slots[value_slot.index()], StackValue::Value(value.clone()));
+                write_cell(&slots[self_slot.index()], StackValue::Value(value));
                 Ok(true)
             }
         }
@@ -997,7 +998,7 @@ mod tests {
     #[test]
     fn advance_foreach_preserves_captured_loop_slots() {
         // This is `Hybrid` in the default build and `Boxed` with the `sync` feature.
-        let mut locals = Locals::for_captured_slots(4, &[0, 3]);
+        let mut locals = Locals::for_captured_slots(4, &[Slot::new(0), Slot::new(3)]);
         assert_advance_foreach(&mut locals);
     }
 
@@ -1006,23 +1007,35 @@ mod tests {
             RuntimeValue::Number(10.into()),
             RuntimeValue::Number(20.into()),
         ]));
-        locals.set(0, StackValue::Value(RuntimeValue::None));
-        locals.set(1, StackValue::Value(values));
-        locals.set(2, StackValue::Value(RuntimeValue::Number(0.into())));
+        locals.set(Slot::new(0), StackValue::Value(RuntimeValue::None));
+        locals.set(Slot::new(1), StackValue::Value(values));
+        locals.set(Slot::new(2), StackValue::Value(RuntimeValue::Number(0.into())));
 
-        assert!(locals.advance_foreach(1, 2, 3, 0).unwrap());
+        assert!(
+            locals
+                .advance_foreach(Slot::new(1), Slot::new(2), Slot::new(3), Slot::new(0))
+                .unwrap()
+        );
         assert_eq!(
-            into_value(locals.get(2)),
+            into_value(locals.get(Slot::new(2))),
             RuntimeValue::Number(1.into()),
             "the loop index advances after loading an element"
         );
-        assert_eq!(into_value(locals.get(3)), RuntimeValue::Number(10.into()));
-        assert_eq!(into_value(locals.get(0)), RuntimeValue::Number(10.into()));
+        assert_eq!(into_value(locals.get(Slot::new(3))), RuntimeValue::Number(10.into()));
+        assert_eq!(into_value(locals.get(Slot::new(0))), RuntimeValue::Number(10.into()));
 
-        assert!(locals.advance_foreach(1, 2, 3, 0).unwrap());
-        assert!(!locals.advance_foreach(1, 2, 3, 0).unwrap());
-        assert_eq!(into_value(locals.get(3)), RuntimeValue::Number(20.into()));
-        assert_eq!(into_value(locals.get(0)), RuntimeValue::Number(20.into()));
+        assert!(
+            locals
+                .advance_foreach(Slot::new(1), Slot::new(2), Slot::new(3), Slot::new(0))
+                .unwrap()
+        );
+        assert!(
+            !locals
+                .advance_foreach(Slot::new(1), Slot::new(2), Slot::new(3), Slot::new(0))
+                .unwrap()
+        );
+        assert_eq!(into_value(locals.get(Slot::new(3))), RuntimeValue::Number(20.into()));
+        assert_eq!(into_value(locals.get(Slot::new(0))), RuntimeValue::Number(20.into()));
     }
 
     fn into_value(value: StackValue) -> RuntimeValue {

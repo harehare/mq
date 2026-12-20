@@ -6,19 +6,20 @@
 //! the value over and leaves `None` behind: `GetLocal` becomes `TakeLocal`, `CopyLocal` becomes
 //! `MoveLocal`, and a fused `CallUpvalueLocal` argument is flagged `take`.
 
-use crate::tarn::bytecode::{Chunk, OpCode, SELF_SLOT, jump_target};
+use crate::tarn::bytecode::{Chunk, OpCode, jump_target};
+use crate::tarn::index::Slot;
 
 /// Rewrites last-use reads in every chunk into moves.
 ///
 /// `retained` are top-level slots that are read after the program finishes, so the entry chunk
 /// never moves them.
-pub(crate) fn move_last_uses(chunks: &mut [Chunk], retained: &[u16]) {
+pub(crate) fn move_last_uses(chunks: &mut [Chunk], retained: &[Slot]) {
     for (index, chunk) in chunks.iter_mut().enumerate() {
         move_last_uses_in(chunk, if index == 0 { retained } else { &[] });
     }
 }
 
-fn move_last_uses_in(chunk: &mut Chunk, retained: &[u16]) {
+fn move_last_uses_in(chunk: &mut Chunk, retained: &[Slot]) {
     let candidates = candidate_slots(chunk, retained);
     if candidates.is_empty() {
         return;
@@ -69,8 +70,8 @@ fn move_last_uses_in(chunk: &mut Chunk, retained: &[u16]) {
 
 /// Slots a move could never be observed through: read by `GetLocal` or `CopyLocal`, and neither
 /// `self`, shared with a closure nor `retained`.
-fn candidate_slots(chunk: &Chunk, retained: &[u16]) -> Vec<u16> {
-    let mut slots: Vec<u16> = chunk
+fn candidate_slots(chunk: &Chunk, retained: &[Slot]) -> Vec<Slot> {
+    let mut slots: Vec<Slot> = chunk
         .code
         .iter()
         .filter_map(|op| match op {
@@ -81,7 +82,7 @@ fn candidate_slots(chunk: &Chunk, retained: &[u16]) -> Vec<u16> {
                 local: slot,
                 take: false,
                 ..
-            } if *slot != SELF_SLOT && !retained.contains(slot) && !chunk.captured_local_slots().contains(slot) => {
+            } if *slot != Slot::SELF && !retained.contains(slot) && !chunk.captured_local_slots().contains(slot) => {
                 Some(*slot)
             }
             _ => None,
@@ -96,8 +97,8 @@ fn candidate_slots(chunk: &Chunk, retained: &[u16]) -> Vec<u16> {
 ///
 /// An operand of any other instruction counts as a read, which keeps the slot live longer and
 /// so can only suppress a move.
-fn local_effects(chunk: &Chunk, candidates: &[u16]) -> (BitRows, BitRows) {
-    let bit_of = |slot: u16| candidates.binary_search(&slot).ok();
+fn local_effects(chunk: &Chunk, candidates: &[Slot]) -> (BitRows, BitRows) {
+    let bit_of = |slot: Slot| candidates.binary_search(&slot).ok();
     let mut reads = BitRows::new(chunk.code.len(), candidates.len());
     let mut writes = BitRows::new(chunk.code.len(), candidates.len());
     let mut operands = Vec::new();
@@ -245,6 +246,7 @@ mod tests {
         CompileSeeds, CompiledProgram, ResolvedModuleVars, compile_program_for_engine,
         compile_uninstrumented_program_for_engine,
     };
+    use crate::tarn::index::{ConstIdx, Slot, UpvalueIdx};
     use crate::tarn::interpreter::run_with_globals;
     use crate::tarn::last_use::{BitRows, move_last_uses, successors_of};
     use crate::tarn::{Options, TokenArena};
@@ -324,7 +326,9 @@ mod tests {
             .chunks
             .iter()
             .filter_map(|chunk| {
-                let slot = chunk.local_names.iter().rposition(|local| local.to_string() == name)? as u16;
+                let slot = Slot::saturating_from_position(
+                    chunk.local_names.iter().rposition(|local| local.to_string() == name)?,
+                );
                 Some(
                     chunk
                         .code
@@ -510,75 +514,75 @@ mod tests {
     }
 
     #[rstest]
-    #[case::single_read(vec![OpCode::GetLocal(1), OpCode::Return], vec![0])]
-    #[case::only_the_last_of_two_reads(vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::GetLocal(1), OpCode::Return], vec![2])]
+    #[case::single_read(vec![OpCode::GetLocal(Slot::new(1)), OpCode::Return], vec![0])]
+    #[case::only_the_last_of_two_reads(vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::GetLocal(Slot::new(1)), OpCode::Return], vec![2])]
     #[case::a_store_ends_liveness(
-        vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::PushNone, OpCode::SetLocal(1), OpCode::GetLocal(1), OpCode::Return],
+        vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::PushNone, OpCode::SetLocal(Slot::new(1)), OpCode::GetLocal(Slot::new(1)), OpCode::Return],
         vec![0, 4]
     )]
     #[case::constant_store_ends_liveness(
-        vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::SetLocalConst { local: 1, constant: 0 }, OpCode::GetLocal(1), OpCode::Return],
+        vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::SetLocalConst { local: Slot::new(1), constant: ConstIdx::new(0) }, OpCode::GetLocal(Slot::new(1)), OpCode::Return],
         vec![0, 3]
     )]
     #[case::different_slots_are_independent(
-        vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::GetLocal(2), OpCode::Pop, OpCode::GetLocal(1), OpCode::Return],
+        vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::GetLocal(Slot::new(2)), OpCode::Pop, OpCode::GetLocal(Slot::new(1)), OpCode::Return],
         vec![2, 4]
     )]
-    #[case::self_slot_is_never_moved(vec![OpCode::GetLocal(0), OpCode::Return], vec![])]
+    #[case::self_slot_is_never_moved(vec![OpCode::GetLocal(Slot::new(0)), OpCode::Return], vec![])]
     // The back edge makes the read live on every iteration.
-    #[case::loop_back_edge(vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::Jump(-3)], vec![])]
+    #[case::loop_back_edge(vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::Jump(-3)], vec![])]
     #[case::read_before_loop_that_reads_again(
-        vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::GetLocal(1), OpCode::Pop, OpCode::Jump(-3)],
+        vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::Jump(-3)],
         vec![]
     )]
     #[case::branch_read_in_one_arm_only(
         vec![
-            OpCode::GetLocal(1), OpCode::Pop,
+            OpCode::GetLocal(Slot::new(1)), OpCode::Pop,
             OpCode::PushNone, OpCode::JumpIfFalse(2),
-            OpCode::GetLocal(1), OpCode::Pop,
+            OpCode::GetLocal(Slot::new(1)), OpCode::Pop,
             OpCode::Return,
         ],
         vec![4]
     )]
     #[case::branch_read_after_join(
         vec![
-            OpCode::GetLocal(1), OpCode::Pop,
+            OpCode::GetLocal(Slot::new(1)), OpCode::Pop,
             OpCode::PushNone, OpCode::JumpIfFalse(1),
             OpCode::PushNone,
-            OpCode::GetLocal(1), OpCode::Return,
+            OpCode::GetLocal(Slot::new(1)), OpCode::Return,
         ],
         vec![5]
     )]
     #[case::fused_call_argument(
-        vec![OpCode::CallUpvalueLocal { index: 0, local: 1, take: false }, OpCode::Return],
+        vec![OpCode::CallUpvalueLocal { index: UpvalueIdx::new(0), local: Slot::new(1), take: false }, OpCode::Return],
         vec![0]
     )]
     #[case::fused_call_argument_read_later(
-        vec![OpCode::CallUpvalueLocal { index: 0, local: 1, take: false }, OpCode::Pop, OpCode::GetLocal(1), OpCode::Return],
+        vec![OpCode::CallUpvalueLocal { index: UpvalueIdx::new(0), local: Slot::new(1), take: false }, OpCode::Pop, OpCode::GetLocal(Slot::new(1)), OpCode::Return],
         vec![2]
     )]
     #[case::fused_call_argument_read_by_loop(
-        vec![OpCode::CallUpvalueLocal { index: 0, local: 1, take: false }, OpCode::Pop, OpCode::Jump(-3)],
+        vec![OpCode::CallUpvalueLocal { index: UpvalueIdx::new(0), local: Slot::new(1), take: false }, OpCode::Pop, OpCode::Jump(-3)],
         vec![]
     )]
     #[case::copy_into_other_slot(
-        vec![OpCode::CopyLocal { source: 1, destination: 2 }, OpCode::GetLocal(2), OpCode::Return],
+        vec![OpCode::CopyLocal { source: Slot::new(1), destination: Slot::new(2) }, OpCode::GetLocal(Slot::new(2)), OpCode::Return],
         vec![0, 1]
     )]
     #[case::copy_whose_source_is_read_later(
-        vec![OpCode::CopyLocal { source: 1, destination: 2 }, OpCode::GetLocal(1), OpCode::Return],
+        vec![OpCode::CopyLocal { source: Slot::new(1), destination: Slot::new(2) }, OpCode::GetLocal(Slot::new(1)), OpCode::Return],
         vec![1]
     )]
-    #[case::copy_onto_itself(vec![OpCode::CopyLocal { source: 1, destination: 1 }, OpCode::Return], vec![])]
+    #[case::copy_onto_itself(vec![OpCode::CopyLocal { source: Slot::new(1), destination: Slot::new(1) }, OpCode::Return], vec![])]
     #[case::copy_destination_is_a_store(
-        vec![OpCode::GetLocal(2), OpCode::Pop, OpCode::CopyLocal { source: 1, destination: 2 }, OpCode::Return],
+        vec![OpCode::GetLocal(Slot::new(2)), OpCode::Pop, OpCode::CopyLocal { source: Slot::new(1), destination: Slot::new(2) }, OpCode::Return],
         vec![0, 2]
     )]
     #[case::fused_operand_counts_as_a_read(
-        vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::BinaryLocalLocal { op: BinaryOp::Add, left: 1, right: 2 }, OpCode::Pop, OpCode::Return],
+        vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::BinaryLocalLocal { op: BinaryOp::Add, left: Slot::new(1), right: Slot::new(2) }, OpCode::Pop, OpCode::Return],
         vec![]
     )]
-    #[case::return_local_counts_as_a_read(vec![OpCode::GetLocal(1), OpCode::Pop, OpCode::ReturnLocal(1)], vec![])]
+    #[case::return_local_counts_as_a_read(vec![OpCode::GetLocal(Slot::new(1)), OpCode::Pop, OpCode::ReturnLocal(Slot::new(1))], vec![])]
     fn liveness_decides_which_reads_move(#[case] code: Vec<OpCode>, #[case] expected: Vec<usize>) {
         let chunk = analyzed(code, 3);
         assert_eq!(moved_pcs(&chunk), expected);
@@ -586,8 +590,8 @@ mod tests {
 
     #[test]
     fn a_captured_slot_is_never_moved() {
-        let mut chunk = chunk_of(vec![OpCode::GetLocal(1), OpCode::Return], 2);
-        chunk.captured_local_slots = vec![1];
+        let mut chunk = chunk_of(vec![OpCode::GetLocal(Slot::new(1)), OpCode::Return], 2);
+        chunk.captured_local_slots = vec![Slot::new(1)];
         let mut chunks = [chunk];
         move_last_uses(&mut chunks, &[]);
         assert!(moved_pcs(&chunks[0]).is_empty());
@@ -597,29 +601,32 @@ mod tests {
     fn a_move_keeps_the_instruction_count_and_slot() {
         let chunk = analyzed(
             vec![
-                OpCode::GetLocal(2),
+                OpCode::GetLocal(Slot::new(2)),
                 OpCode::CopyLocal {
-                    source: 1,
-                    destination: 3,
+                    source: Slot::new(1),
+                    destination: Slot::new(3),
                 },
                 OpCode::Return,
             ],
             4,
         );
         assert_eq!(chunk.code.len(), 3);
-        assert!(matches!(chunk.code[0], OpCode::TakeLocal(2)));
+        assert!(matches!(chunk.code[0], OpCode::TakeLocal(Slot(2))));
         assert!(matches!(
             chunk.code[1],
             OpCode::MoveLocal {
-                source: 1,
-                destination: 3
+                source: Slot(1),
+                destination: Slot(3)
             }
         ));
     }
 
     #[test]
     fn a_chunk_without_candidate_reads_is_left_alone() {
-        let chunk = analyzed(vec![OpCode::PushNone, OpCode::SetLocal(1), OpCode::Return], 2);
+        let chunk = analyzed(
+            vec![OpCode::PushNone, OpCode::SetLocal(Slot::new(1)), OpCode::Return],
+            2,
+        );
         assert!(moved_pcs(&chunk).is_empty());
     }
 
@@ -627,10 +634,10 @@ mod tests {
     fn a_wide_chunk_tracks_slots_across_bitset_words() {
         let mut code = Vec::new();
         for slot in 1..=130 {
-            code.extend([OpCode::GetLocal(slot), OpCode::Pop]);
+            code.extend([OpCode::GetLocal(Slot::new(slot)), OpCode::Pop]);
         }
-        code.push(OpCode::GetLocal(1));
-        code.push(OpCode::GetLocal(130));
+        code.push(OpCode::GetLocal(Slot::new(1)));
+        code.push(OpCode::GetLocal(Slot::new(130)));
         code.push(OpCode::Return);
         let chunk = analyzed(code, 131);
         let moved = moved_pcs(&chunk);
@@ -646,10 +653,10 @@ mod tests {
     #[case::backward_jump(OpCode::Jump(-3), 4, vec![2])]
     #[case::conditional(OpCode::JumpIfFalse(2), 4, vec![5, 7])]
     #[case::return_has_none(OpCode::Return, 4, vec![])]
-    #[case::return_local_has_none(OpCode::ReturnLocal(1), 4, vec![])]
+    #[case::return_local_has_none(OpCode::ReturnLocal(Slot::new(1)), 4, vec![])]
     #[case::flow_break_has_none(OpCode::FlowBreak(false), 4, vec![])]
-    #[case::fused_conditional(OpCode::JumpIfFalseLocalConst { op: BinaryOp::Lt, local: 1, constant: 0, offset: 1 }, 4, vec![5, 6])]
-    #[case::fused_jump_has_only_target(OpCode::SetLocalAndCopyAndJump { source: 1, destination: 2, offset: -2 }, 4, vec![3])]
+    #[case::fused_conditional(OpCode::JumpIfFalseLocalConst { op: BinaryOp::Lt, local: Slot::new(1), constant: ConstIdx::new(0), offset: 1 }, 4, vec![5, 6])]
+    #[case::fused_jump_has_only_target(OpCode::SetLocalAndCopyAndJump { source: Slot::new(1), destination: Slot::new(2), offset: -2 }, 4, vec![3])]
     #[case::target_past_the_end_is_dropped(OpCode::Jump(10), 4, vec![])]
     #[case::fallthrough_past_the_end_is_dropped(OpCode::PushNone, 7, vec![])]
     fn successors_follow_control_flow(#[case] op: OpCode, #[case] pc: usize, #[case] expected: Vec<usize>) {

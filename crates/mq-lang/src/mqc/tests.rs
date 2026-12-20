@@ -1,5 +1,6 @@
 use super::*;
 use crate::tarn::bytecode::{Chunk, OpCode, ParamBinding};
+use crate::tarn::index::{Slot, StaticClosureIdx};
 use crate::{DefaultEngine, RuntimeValue};
 use proptest::prelude::*;
 use rstest::rstest;
@@ -899,8 +900,8 @@ fn param_in_self_slot(chunks: &mut [Chunk]) {
     callee.local_names.truncate(1);
     callee.local_mutable.truncate(1);
     callee.local_count = 1;
-    callee.param_shape.bindings = vec![ParamBinding::Required(0)];
-    callee.code = vec![OpCode::ReturnLocal(0)];
+    callee.param_shape.bindings = vec![ParamBinding::Required(Slot::new(0))];
+    callee.code = vec![OpCode::ReturnLocal(Slot::new(0))];
     callee.lines.truncate(1);
     retarget_exact_calls(&mut chunks[0], 1);
 }
@@ -946,7 +947,7 @@ fn test_mqc_catch_closure_without_error_slot_fails_instead_of_panicking() {
             .iter()
             .rposition(|op| matches!(op, OpCode::MakeStaticClosure(_)))
             .unwrap();
-        main.code[catch] = OpCode::MakeStaticClosure(0);
+        main.code[catch] = OpCode::MakeStaticClosure(StaticClosureIdx::new(0));
     });
     let mut engine = engine();
     let program = load(&mut engine, &bytes).unwrap();
@@ -954,4 +955,12 @@ fn test_mqc_catch_closure_without_error_slot_fails_instead_of_panicking() {
         .eval_compiled(&program, crate::null_input().into_iter())
         .unwrap_err();
     assert!(error.to_string().contains("no slot for its error"), "{error}");
+}
+
+#[test]
+fn test_precompile_rejects_too_many_locals_before_closure_elimination() {
+    let wildcards = vec!["_"; 65_533].join(", ");
+    let code = format!("let unused = fn(): 1; | let [{wildcards}] = [] | 0");
+    let result = engine().precompile(&code, &[]);
+    assert!(result.is_err(), "oversized local count must be a compile error");
 }

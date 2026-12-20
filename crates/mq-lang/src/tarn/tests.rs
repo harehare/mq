@@ -3,6 +3,7 @@ use super::*;
 use crate::module::resolver::std_resolver::StdModuleResolver;
 use crate::parse;
 use crate::range::Range;
+use crate::tarn::index::{ArgCount, ChunkIdx, ConstIdx, Slot, StaticClosureIdx, UpvalueIdx};
 use crate::{DictMap, Shared, SharedCell};
 use crate::{Token, TokenKind, arena::Arena, token_alloc};
 use proptest::prelude::*;
@@ -808,7 +809,7 @@ fn non_capturing_closures_use_chunk_static_storage() {
         compiled.chunks[0]
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::MakeStaticClosure(0)))
+            .any(|op| matches!(op, OpCode::MakeStaticClosure(StaticClosureIdx(0))))
     );
     assert!(
         compiled.chunks[0]
@@ -1828,7 +1829,7 @@ fn fixed_static_calls_specialize_the_exact_and_implicit_self_forms() {
         compiled.chunks[0]
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::CallStaticImplicitSelf(_, 0)))
+            .any(|op| matches!(op, OpCode::CallStaticImplicitSelf(_, ArgCount(0))))
     );
     assert_eq!(
         run("def identity(x): x; | identity(1) | identity()"),
@@ -1873,7 +1874,7 @@ fn static_calls_with_captured_locals_keep_the_generic_exact_opcode() {
         compiled.chunks[0]
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::CallStaticExact(_, 1)))
+            .any(|op| matches!(op, OpCode::CallStaticExact(_, ArgCount(1))))
     );
     assert_eq!(run(source), RuntimeValue::Number(42.into()));
 }
@@ -1890,7 +1891,7 @@ fn fixed_static_arity_mismatches_keep_the_checked_call_form() {
         compiled.chunks[0]
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::CallStatic(_, 2)))
+            .any(|op| matches!(op, OpCode::CallStatic(_, ArgCount(2))))
     );
 }
 
@@ -1907,7 +1908,7 @@ fn defaulted_named_calls_keep_the_generic_local_form() {
         compiled.chunks[0]
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::CallLocal(_, 0))),
+            .any(|op| matches!(op, OpCode::CallLocal(_, ArgCount(0)))),
         "defaulted parameters must use the generic binder rather than a fixed-arity opcode"
     );
     assert_eq!(
@@ -1929,14 +1930,14 @@ fn generator_calls_stay_on_the_coroutine_aware_generic_paths() {
         compiled.chunks[0]
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::CallLocal(_, 1))),
+            .any(|op| matches!(op, OpCode::CallLocal(_, ArgCount(1)))),
         "a generator call must not use a direct static frame-enter opcode"
     );
     assert!(
         compiled
             .chunks
             .iter()
-            .any(|chunk| { chunk.code.iter().any(|op| matches!(op, OpCode::CallSelf(0))) })
+            .any(|chunk| { chunk.code.iter().any(|op| matches!(op, OpCode::CallSelf(ArgCount(0)))) })
     );
     assert_eq!(dict_field(&run(source), "value"), RuntimeValue::Number(42.into()));
 }
@@ -2001,7 +2002,7 @@ fn fixed_arity_recursive_def_specializes_implicit_self_calls() {
         chunk
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::CallSelfImplicitSelf(0)))
+            .any(|op| matches!(op, OpCode::CallSelfImplicitSelf(ArgCount(0))))
     }));
     assert_eq!(
         run("def identity(x): if (x): x else: identity(); | 42 | identity()"),
@@ -2295,7 +2296,7 @@ fn mutable_local_calls_keep_the_generic_value_call_path() {
         compiled.chunks[0]
             .code
             .iter()
-            .any(|op| matches!(op, OpCode::CallValue(1)))
+            .any(|op| matches!(op, OpCode::CallValue(ArgCount(1))))
     );
     assert!(
         !compiled.chunks[0]
@@ -2426,7 +2427,7 @@ fn engine_compiler_reachable_prelude_cache_is_correct_across_different_queries()
 #[test]
 #[cfg(not(feature = "debugger"))]
 fn non_tail_let_and_var_do_not_round_trip_self_through_local_zero() {
-    use super::bytecode::{OpCode, SELF_SLOT};
+    use super::bytecode::OpCode;
 
     for code in [
         "let a = 1 | let b = 2 | a + b",
@@ -2442,13 +2443,13 @@ fn non_tail_let_and_var_do_not_round_trip_self_through_local_zero() {
             chunk.code.windows(2).any(|pair| {
                 matches!(
                     pair,
-                    [OpCode::GetLocal(a), OpCode::SetLocal(b)] if *a == SELF_SLOT && *b == SELF_SLOT
+                    [OpCode::GetLocal(a), OpCode::SetLocal(b)] if *a == Slot::SELF && *b == Slot::SELF
                 )
             })
         });
         assert!(
             !has_self_round_trip,
-            "{code:?} should not round-trip self through GetLocal(SELF_SLOT)/SetLocal(SELF_SLOT)"
+            "{code:?} should not round-trip self through GetLocal(Slot::SELF)/SetLocal(Slot::SELF)"
         );
     }
 }
@@ -3609,19 +3610,19 @@ fn debugger_metadata_tracks_boundaries_and_static_slots() {
             .iter()
             .find(|(name, _)| *name == crate::Ident::new("outer"))
             .map(|(_, slot)| *slot),
-        Some(DebugSlot::Local(1))
+        Some(DebugSlot::Local(Slot::new(1)))
     );
     assert!(
         compiled.chunks[1]
             .debug_symbols
             .bindings()
-            .contains(&(crate::Ident::new("outer"), DebugSlot::Upvalue(0)))
+            .contains(&(crate::Ident::new("outer"), DebugSlot::Upvalue(UpvalueIdx::new(0))))
     );
     assert!(
         compiled.chunks[1]
             .debug_symbols
             .bindings()
-            .contains(&(crate::Ident::new("inner"), DebugSlot::Local(1)))
+            .contains(&(crate::Ident::new("inner"), DebugSlot::Local(Slot::new(1))))
     );
 }
 
@@ -4745,7 +4746,7 @@ fn module_vars_binding_preserves_self(module_with_vars: tempfile::TempDir, #[cas
 #[case::import_nested_in_inline_module(r#"module outer: import "mod1" as m end | m::helper(m::base)"#)]
 #[cfg(not(feature = "debugger"))]
 fn module_vars_binding_does_not_push_and_discard_self(module_with_vars: tempfile::TempDir, #[case] code: &str) {
-    use super::bytecode::{OpCode, SELF_SLOT};
+    use super::bytecode::OpCode;
 
     let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
     let program = crate::parse(code, Shared::clone(&token_arena)).unwrap();
@@ -4756,8 +4757,8 @@ fn module_vars_binding_does_not_push_and_discard_self(module_with_vars: tempfile
 
     let has_wasted_self_push = compiled.chunks.iter().any(|chunk| {
         chunk.code.windows(2).any(|pair| match pair {
-            [OpCode::GetLocal(a), OpCode::Pop] => *a == SELF_SLOT,
-            [OpCode::GetLocal(a), OpCode::SetLocal(b)] => *a == SELF_SLOT && *b == SELF_SLOT,
+            [OpCode::GetLocal(a), OpCode::Pop] => *a == Slot::SELF,
+            [OpCode::GetLocal(a), OpCode::SetLocal(b)] => *a == Slot::SELF && *b == Slot::SELF,
             _ => false,
         })
     });
@@ -4851,11 +4852,11 @@ fn yield_1_2_return_3() -> bytecode::Chunk {
     use bytecode::OpCode;
     let mut c = chunk(
         vec![
-            OpCode::Const(0),
+            OpCode::Const(ConstIdx::new(0)),
             OpCode::Yield,
-            OpCode::Const(1),
+            OpCode::Const(ConstIdx::new(1)),
             OpCode::Yield,
-            OpCode::Const(2),
+            OpCode::Const(ConstIdx::new(2)),
             OpCode::Return,
         ],
         vec![
@@ -4873,9 +4874,12 @@ fn yield_1_2_return_3() -> bytecode::Chunk {
 /// `{ value, done }` result.
 fn drive_n_times(n: u32) -> bytecode::Chunk {
     use bytecode::OpCode;
-    let mut code = vec![OpCode::CallStatic(1, 0), OpCode::SetLocal(1)];
+    let mut code = vec![
+        OpCode::CallStatic(ChunkIdx::new(1), ArgCount::new(0)),
+        OpCode::SetLocal(Slot::new(1)),
+    ];
     for i in 0..n {
-        code.push(OpCode::GetLocal(1));
+        code.push(OpCode::GetLocal(Slot::new(1)));
         code.push(OpCode::Resume(1));
         if i + 1 < n {
             code.push(OpCode::Pop);
@@ -4893,7 +4897,7 @@ fn drive_n_times(n: u32) -> bytecode::Chunk {
 )])]
 #[case::in_a_called_chunk(vec![
     chunk(
-        vec![bytecode::OpCode::CallStatic(1, 0), bytecode::OpCode::Return],
+        vec![bytecode::OpCode::CallStatic(ChunkIdx::new(1), ArgCount::new(0)), bytecode::OpCode::Return],
         Vec::new(),
         1,
     ),
@@ -4944,10 +4948,10 @@ fn next_after_failure_reraises_the_same_error() {
     use bytecode::OpCode;
     let mut failing_generator = chunk(
         vec![
-            OpCode::Const(0),
+            OpCode::Const(ConstIdx::new(0)),
             OpCode::Yield,
-            OpCode::Const(0),
-            OpCode::Const(1),
+            OpCode::Const(ConstIdx::new(0)),
+            OpCode::Const(ConstIdx::new(1)),
             OpCode::Div,
             OpCode::Return,
         ],
@@ -4964,7 +4968,7 @@ fn cloning_a_coroutine_shares_its_progress() {
     use bytecode::OpCode;
     let main = chunk(
         vec![
-            OpCode::CallStatic(1, 0),
+            OpCode::CallStatic(ChunkIdx::new(1), ArgCount::new(0)),
             OpCode::Dup,
             OpCode::Resume(1),
             OpCode::Pop,
@@ -4986,9 +4990,9 @@ fn reentrant_next_on_a_running_coroutine_errors() {
     use bytecode::{OpCode, UpvalueSource};
     let mut generator = chunk(
         vec![
-            OpCode::Const(0),
+            OpCode::Const(ConstIdx::new(0)),
             OpCode::Yield,
-            OpCode::GetUpvalue(0),
+            OpCode::GetUpvalue(UpvalueIdx::new(0)),
             OpCode::Resume(1),
             OpCode::Return,
         ],
@@ -5001,13 +5005,13 @@ fn reentrant_next_on_a_running_coroutine_errors() {
     let mut main = chunk(
         vec![
             OpCode::PushNone,
-            OpCode::SetLocal(1),
-            OpCode::MakeClosure(Box::new((1, vec![UpvalueSource::Local(1)]))),
-            OpCode::CallValue(0),
-            OpCode::TeeLocal(1),
+            OpCode::SetLocal(Slot::new(1)),
+            OpCode::MakeClosure(Box::new((ChunkIdx::new(1), vec![UpvalueSource::Local(Slot::new(1))]))),
+            OpCode::CallValue(ArgCount::new(0)),
+            OpCode::TeeLocal(Slot::new(1)),
             OpCode::Resume(1),
             OpCode::Pop,
-            OpCode::GetLocal(1),
+            OpCode::GetLocal(Slot::new(1)),
             OpCode::Resume(1),
             OpCode::Return,
         ],

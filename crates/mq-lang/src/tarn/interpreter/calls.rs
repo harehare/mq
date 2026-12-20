@@ -8,7 +8,8 @@ use crate::runtime::builtin::{self, Args};
 use crate::runtime::host::{HostFunctionError, HostFunctions, panic_message};
 use crate::runtime::runtime_value::{ResumeBuiltin, RuntimeValue};
 use crate::tarn::VmEnv;
-use crate::tarn::bytecode::{Chunk, ParamBinding, ParamShape, SELF_SLOT, UpvalueSource};
+use crate::tarn::bytecode::{Chunk, ParamBinding, ParamShape, UpvalueSource};
+use crate::tarn::index::{ArgCount, ChunkIdx, Slot};
 use crate::tarn::value::new_cell;
 use crate::tarn::value::{Cell, Closure, Locals, StackValue};
 use crate::{Ident, Shared, TokenArena};
@@ -25,32 +26,32 @@ pub(super) struct CallSite<'a> {
 /// Static properties of a direct fixed-arity closure call.
 pub(super) struct FixedClosureCall<'a> {
     pub(super) closure: &'a Closure,
-    pub(super) argc: u16,
+    pub(super) argc: ArgCount,
     pub(super) remove_callee: bool,
 }
 
 /// Resolved target metadata shared by closure and static fixed-arity calls.
 struct FixedChunkCall {
-    chunk_index: u16,
+    chunk_index: ChunkIdx,
     upvalues: Option<Shared<Vec<Cell>>>,
-    argc: u16,
+    argc: ArgCount,
     remove_callee: bool,
 }
 
 /// Metadata embedded in an exact or implicit-self direct-call opcode.
 pub(super) struct KnownFixedChunkCall {
-    pub(super) chunk_index: u16,
+    pub(super) chunk_index: ChunkIdx,
     pub(super) upvalues: Option<Shared<Vec<Cell>>>,
-    pub(super) argc: u16,
+    pub(super) argc: ArgCount,
     pub(super) uses_implicit_self: bool,
     pub(super) remove_callee: bool,
 }
 
 /// Metadata already available to a direct exact-call opcode or its active self frame.
 pub(super) struct ExactCallTarget<'a> {
-    pub(super) chunk_index: u16,
+    pub(super) chunk_index: ChunkIdx,
     pub(super) local_count: u16,
-    pub(super) captured_local_slots: &'a [u16],
+    pub(super) captured_local_slots: &'a [Slot],
 }
 
 /// Chunk/pool access shared by parameter binding and default-value evaluation.
@@ -62,7 +63,7 @@ struct ParameterContext<'chunks, 'execution> {
 
 /// The closure a frame is executing: its chunk and captured cells.
 pub(super) struct SelfClosure<'a> {
-    pub(super) chunk_index: u16,
+    pub(super) chunk_index: ChunkIdx,
     pub(super) chunk: &'a Chunk,
     pub(super) upvalues: &'a Option<Shared<Vec<Cell>>>,
 }
@@ -73,7 +74,7 @@ pub(super) fn capture_upvalues(sources: &[UpvalueSource], locals: &Locals, curre
         .iter()
         .map(|source| match source {
             UpvalueSource::Local(slot) => Shared::clone(locals.cell(*slot)),
-            UpvalueSource::Upvalue(idx) => Shared::clone(&upvalues[*idx as usize]),
+            UpvalueSource::Upvalue(idx) => Shared::clone(&upvalues[idx.index()]),
             UpvalueSource::SelfClosure => match current.upvalues {
                 Some(_) => new_cell(StackValue::Closure(Shared::new(Closure {
                     chunk_index: current.chunk_index,
@@ -99,7 +100,7 @@ pub(super) enum CallStep {
 
 /// A generator call binds arguments like any other call but never executes the body.
 pub(super) fn frame_or_coroutine(frame: Frame, chunk_pool: &Shared<Vec<Chunk>>, token_arena: &TokenArena) -> CallStep {
-    if chunk_pool[frame.chunk_index as usize].is_generator {
+    if chunk_pool[frame.chunk_index.index()].is_generator {
         CallStep::Value(generator_coroutine(frame, chunk_pool, token_arena))
     } else {
         CallStep::Enter(frame)
@@ -120,14 +121,14 @@ pub(super) fn generator_coroutine(
 #[inline(always)]
 pub(super) fn call_with_stack_args_inline<const CHECK_TIMEOUT: bool>(
     callee: Option<StackValue>,
-    argc: u16,
+    argc: ArgCount,
     stack: &mut Vec<StackValue>,
     call_site: CallSite<'_>,
     chunks: &Shared<Vec<Chunk>>,
     execution: &mut ExecutionContext<'_>,
     #[cfg(feature = "debugger")] debug: &mut super::DebugRuntime<'_>,
 ) -> VmResult<Option<Frame>> {
-    let Some(start) = stack.len().checked_sub(argc as usize) else {
+    let Some(start) = stack.len().checked_sub(argc.index()) else {
         return Err(locate(
             call_site.chunk,
             call_site.ip,
@@ -167,7 +168,7 @@ pub(super) fn call_with_stack_args_inline<const CHECK_TIMEOUT: bool>(
 #[inline(never)]
 pub(super) fn call_with_stack_args<const CHECK_TIMEOUT: bool>(
     callee: Option<StackValue>,
-    argc: u16,
+    argc: ArgCount,
     stack: &mut Vec<StackValue>,
     call_site: CallSite<'_>,
     chunks: &Shared<Vec<Chunk>>,
@@ -326,17 +327,17 @@ pub(super) fn call_stack_value<const CHECK_TIMEOUT: bool>(
             return Err(locate(call_site.chunk, call_site.ip, VmError::not_callable(&value)));
         }
     };
-    let callee_chunk = &callee_chunks[callee_chunk_index as usize];
+    let callee_chunk = &callee_chunks[callee_chunk_index.index()];
     let mut callee_locals = execution
         .limits
         .take_locals(callee_chunk.local_count, callee_chunk.captured_local_slots());
-    let mut self_value = call_site.locals.get(SELF_SLOT);
+    let mut self_value = call_site.locals.get(Slot::SELF);
     if !Shared::ptr_eq(callee_chunks, chunks)
         && let StackValue::Closure(closure) = self_value
     {
         self_value = StackValue::Value(into_runtime_value(StackValue::Closure(closure), chunks));
     }
-    callee_locals.set(SELF_SLOT, self_value);
+    callee_locals.set(Slot::SELF, self_value);
 
     let frame = bind_params(
         &callee_chunk.param_shape,
@@ -387,7 +388,7 @@ pub(super) fn call_fixed_closure_from_local(
     chunks: &Shared<Vec<Chunk>>,
     execution: &mut ExecutionContext<'_>,
 ) -> VmResult<Frame> {
-    let callee_chunk = &chunks[closure.chunk_index as usize];
+    let callee_chunk = &chunks[closure.chunk_index.index()];
     let Some(arity) = callee_chunk.param_shape.fixed_required_arity() else {
         return Err(locate(
             call_site.chunk,
@@ -405,13 +406,13 @@ pub(super) fn call_fixed_closure_from_local(
     let mut callee_locals = execution
         .limits
         .take_locals(callee_chunk.local_count, callee_chunk.captured_local_slots());
-    let self_value = call_site.locals.get(SELF_SLOT);
-    callee_locals.set(SELF_SLOT, self_value.clone());
+    let self_value = call_site.locals.get(Slot::SELF);
+    callee_locals.set(Slot::SELF, self_value.clone());
     if arity == 2 {
-        callee_locals.set(SELF_SLOT + 1, self_value);
-        callee_locals.set(SELF_SLOT + 2, argument);
+        callee_locals.set(Slot::SELF.next(), self_value);
+        callee_locals.set(Slot::SELF.offset(2), argument);
     } else {
-        callee_locals.set(SELF_SLOT + 1, argument);
+        callee_locals.set(Slot::SELF.next(), argument);
     }
     Ok(Frame::new(
         closure.chunk_index,
@@ -426,8 +427,8 @@ pub(super) fn call_fixed_closure_from_local(
 /// Builds a frame for a capture-free fixed-arity chunk. `CallStatic` uses this path so it does
 /// not need to load or clone the closure stored in the defining local slot.
 pub(super) fn call_static_chunk_from_stack(
-    chunk_index: u16,
-    argc: u16,
+    chunk_index: ChunkIdx,
+    argc: ArgCount,
     stack: &mut Vec<StackValue>,
     call_site: CallSite<'_>,
     chunks: &Shared<Vec<Chunk>>,
@@ -449,9 +450,9 @@ pub(super) fn call_static_chunk_from_stack(
 
 /// Builds a recursive frame using the current frame's captured environment directly.
 pub(super) fn call_self_chunk_from_stack(
-    chunk_index: u16,
+    chunk_index: ChunkIdx,
     upvalues: Option<Shared<Vec<Cell>>>,
-    argc: u16,
+    argc: ArgCount,
     stack: &mut Vec<StackValue>,
     call_site: CallSite<'_>,
     chunks: &Shared<Vec<Chunk>>,
@@ -479,7 +480,7 @@ fn call_fixed_chunk_from_stack(
     chunks: &Shared<Vec<Chunk>>,
     execution: &mut ExecutionContext<'_>,
 ) -> VmResult<Frame> {
-    let callee_chunk = &chunks[call.chunk_index as usize];
+    let callee_chunk = &chunks[call.chunk_index.index()];
     let Some(arity) = callee_chunk.param_shape.fixed_required_arity() else {
         return Err(locate(
             call_site.chunk,
@@ -487,7 +488,7 @@ fn call_fixed_chunk_from_stack(
             VmError::Corrupt("fixed call has non-fixed parameters"),
         ));
     };
-    let argc = call.argc as usize;
+    let argc = call.argc.index();
     let uses_implicit_self = arity > 0 && argc + 1 == arity;
     if argc != arity && !uses_implicit_self {
         return Err(locate(
@@ -528,8 +529,8 @@ pub(super) fn call_known_fixed_chunk_from_stack(
     chunks: &Shared<Vec<Chunk>>,
     execution: &mut ExecutionContext<'_>,
 ) -> VmResult<Frame> {
-    let callee_chunk = &chunks[call.chunk_index as usize];
-    let argc = call.argc as usize;
+    let callee_chunk = &chunks[call.chunk_index.index()];
+    let argc = call.argc.index();
     if stack.len() < argc + usize::from(call.remove_callee) {
         return Err(locate(
             call_site.chunk,
@@ -541,14 +542,14 @@ pub(super) fn call_known_fixed_chunk_from_stack(
     let mut callee_locals = execution
         .limits
         .take_locals(callee_chunk.local_count, callee_chunk.captured_local_slots());
-    let self_value = call_site.locals.get(SELF_SLOT);
+    let self_value = call_site.locals.get(Slot::SELF);
     let first_arg_slot = if call.uses_implicit_self {
-        callee_locals.set(SELF_SLOT, self_value.clone());
-        callee_locals.set(SELF_SLOT + 1, self_value);
-        SELF_SLOT as usize + 2
+        callee_locals.set(Slot::SELF, self_value.clone());
+        callee_locals.set(Slot::SELF.next(), self_value);
+        Slot::SELF.offset(2)
     } else {
-        callee_locals.set(SELF_SLOT, self_value);
-        SELF_SLOT as usize + 1
+        callee_locals.set(Slot::SELF, self_value);
+        Slot::SELF.next()
     };
     for offset in (0..argc).rev() {
         let Some(value) = stack.pop() else {
@@ -559,7 +560,7 @@ pub(super) fn call_known_fixed_chunk_from_stack(
                 VmError::Corrupt("stack underflow while binding fixed-call arguments"),
             ));
         };
-        callee_locals.set((first_arg_slot + offset) as u16, value);
+        callee_locals.set(first_arg_slot.offset(offset), value);
     }
     if call.remove_callee && stack.pop().is_none() {
         recycle_locals_if_possible(execution.limits, callee_locals, callee_chunk.captures_local_slots());
@@ -590,7 +591,7 @@ pub(super) fn call_exact_fixed_chunk_0(
     let mut callee_locals = execution
         .limits
         .take_locals(target.local_count, target.captured_local_slots);
-    callee_locals.set(SELF_SLOT, call_site.locals.get(SELF_SLOT));
+    callee_locals.set(Slot::SELF, call_site.locals.get(Slot::SELF));
     exact_fixed_frame(target, call_site.frame_chunks.clone(), callee_locals, upvalues)
 }
 
@@ -612,8 +613,8 @@ pub(super) fn call_exact_fixed_chunk_1(
     let mut callee_locals = execution
         .limits
         .take_locals(target.local_count, target.captured_local_slots);
-    callee_locals.set(SELF_SLOT, call_site.locals.get(SELF_SLOT));
-    callee_locals.set(SELF_SLOT + 1, argument);
+    callee_locals.set(Slot::SELF, call_site.locals.get(Slot::SELF));
+    callee_locals.set(Slot::SELF.next(), argument);
     Ok(exact_fixed_frame(
         target,
         call_site.frame_chunks.clone(),
@@ -648,9 +649,9 @@ pub(super) fn call_exact_fixed_chunk_2(
     let mut callee_locals = execution
         .limits
         .take_locals(target.local_count, target.captured_local_slots);
-    callee_locals.set(SELF_SLOT, call_site.locals.get(SELF_SLOT));
-    callee_locals.set(SELF_SLOT + 1, first_argument);
-    callee_locals.set(SELF_SLOT + 2, second_argument);
+    callee_locals.set(Slot::SELF, call_site.locals.get(Slot::SELF));
+    callee_locals.set(Slot::SELF.next(), first_argument);
+    callee_locals.set(Slot::SELF.offset(2), second_argument);
     Ok(exact_fixed_frame(
         target,
         call_site.frame_chunks.clone(),
@@ -682,7 +683,7 @@ fn bind_params(
     args: &mut Vec<StackValue>,
     mut callee_locals: Locals,
     callee_upvalues: Option<Shared<Vec<Cell>>>,
-    callee_chunk_index: u16,
+    callee_chunk_index: ChunkIdx,
     context: &mut ParameterContext<'_, '_>,
 ) -> VmResult<Frame> {
     if let Some(arity) = shape.fixed_required_arity() {
@@ -691,7 +692,7 @@ fn bind_params(
             args,
             &mut callee_locals,
             context.chunks,
-            context.chunks[callee_chunk_index as usize].function_name,
+            context.chunks[callee_chunk_index.index()].function_name,
         )?;
         return Ok(build_callee_frame(
             callee_locals,
@@ -704,7 +705,7 @@ fn bind_params(
     let arg_count = args.len();
     let param_count = shape.bindings.len();
     let use_self_param = parameter_uses_implicit_self(shape, arg_count)
-        .map_err(|e| e.with_arity_name(context.chunks[callee_chunk_index as usize].function_name))?;
+        .map_err(|e| e.with_arity_name(context.chunks[callee_chunk_index.index()].function_name))?;
 
     // `VecDeque::from(Vec)` transfers the caller's pooled allocation without reallocating.
     let remaining_args = VecDeque::from(std::mem::take(args));
@@ -749,7 +750,7 @@ pub(super) fn apply_pending(
         arg_count,
         param_count,
     } = pending;
-    let shape = &callee_chunks[callee_chunk_index as usize].param_shape;
+    let shape = &callee_chunks[callee_chunk_index.index()].param_shape;
     let mut context = ParameterContext {
         chunks: &callee_chunks,
         frame_chunks: Some(Shared::clone(&callee_chunks)),
@@ -775,7 +776,7 @@ struct BindingState {
     remaining_args: VecDeque<StackValue>,
     callee_locals: Locals,
     callee_upvalues: Option<Shared<Vec<Cell>>>,
-    callee_chunk_index: u16,
+    callee_chunk_index: ChunkIdx,
     /// Index into `shape.bindings` of the next parameter to bind.
     next_index: usize,
     arg_count: usize,
@@ -809,7 +810,7 @@ fn resume_bind_params(
             ParamBinding::Required(slot) => {
                 let Some(value) = remaining_args.pop_front() else {
                     return Err(VmError::arity_mismatch(
-                        context.chunks[callee_chunk_index as usize].function_name,
+                        context.chunks[callee_chunk_index.index()].function_name,
                         param_count,
                         arg_count,
                     ));
@@ -825,16 +826,16 @@ fn resume_bind_params(
                         &callee_locals,
                         SelfClosure {
                             chunk_index: callee_chunk_index,
-                            chunk: &context.chunks[callee_chunk_index as usize],
+                            chunk: &context.chunks[callee_chunk_index.index()],
                             upvalues: &callee_upvalues,
                         },
                     );
-                    let default_chunk_ref = &context.chunks[*default_chunk as usize];
+                    let default_chunk_ref = &context.chunks[default_chunk.index()];
                     let mut default_locals = context
                         .limits
                         .take_locals(default_chunk_ref.local_count, default_chunk_ref.captured_local_slots());
-                    default_locals.set(SELF_SLOT, callee_locals.get(SELF_SLOT));
-                    let callee_locals_reusable = !context.chunks[callee_chunk_index as usize].captures_local_slots();
+                    default_locals.set(Slot::SELF, callee_locals.get(Slot::SELF));
+                    let callee_locals_reusable = !context.chunks[callee_chunk_index.index()].captures_local_slots();
                     let pending = PendingCall {
                         callee_locals,
                         callee_locals_reusable,
@@ -868,10 +869,10 @@ fn resume_bind_params(
 fn build_callee_frame(
     callee_locals: Locals,
     callee_upvalues: Option<Shared<Vec<Cell>>>,
-    callee_chunk_index: u16,
+    callee_chunk_index: ChunkIdx,
     context: &mut ParameterContext<'_, '_>,
 ) -> Frame {
-    let reusable = !context.chunks[callee_chunk_index as usize].captures_local_slots();
+    let reusable = !context.chunks[callee_chunk_index.index()].captures_local_slots();
     Frame::new(
         callee_chunk_index,
         context.frame_chunks.take(),
@@ -889,11 +890,11 @@ fn recycle_locals_if_possible(limits: &mut super::frame::ExecutionLimits, locals
     }
 }
 
-fn fixed_first_arg_slot(arity: usize, arg_count: usize) -> Option<usize> {
+fn fixed_first_arg_slot(arity: usize, arg_count: usize) -> Option<Slot> {
     if arg_count == arity {
-        Some(SELF_SLOT as usize + 1)
+        Some(Slot::SELF.next())
     } else if arity > 0 && arg_count == arity - 1 {
-        Some(SELF_SLOT as usize + 2)
+        Some(Slot::SELF.offset(2))
     } else {
         None
     }
@@ -911,12 +912,15 @@ fn bind_fixed_required_params(
         return Err(VmError::arity_mismatch(name, arity, arg_count));
     };
     if arg_count != arity {
-        callee_locals.set(SELF_SLOT + 1, StackValue::Value(current_self(callee_locals, chunks)));
+        callee_locals.set(
+            Slot::SELF.next(),
+            StackValue::Value(current_self(callee_locals, chunks)),
+        );
     }
 
     // `drain` (rather than `into_iter`) leaves `args`'s allocation for the caller to recycle.
     for (offset, value) in args.drain(..).enumerate() {
-        callee_locals.set((first_arg_slot + offset) as u16, value);
+        callee_locals.set(first_arg_slot.offset(offset), value);
     }
     Ok(())
 }
@@ -1018,25 +1022,25 @@ mod proofs {
         }
     }
 
-    /// Every slot `bind_fixed_required_params` writes is below `local_count` and fits a `u16`.
+    /// Every slot `bind_fixed_required_params` writes is below `local_count` and fits a slot.
     #[kani::proof]
     fn fixed_param_slots_stay_in_the_frame() {
         let local_count: u16 = kani::any();
         let arity: usize = kani::any();
         let arg_count: usize = kani::any();
-        // `verify_frame_layout` puts the last parameter in slot `SELF_SLOT + arity`, and every binding
+        // `verify_frame_layout` puts the last parameter in slot `Slot::SELF + arity`, and every binding
         // slot is checked against `local_count`.
-        kani::assume(arity == 0 || usize::from(local_count) > usize::from(SELF_SLOT) + arity);
-        kani::assume(usize::from(local_count) > usize::from(SELF_SLOT));
+        kani::assume(arity == 0 || usize::from(local_count) > Slot::SELF.index() + arity);
+        kani::assume(usize::from(local_count) > Slot::SELF.index());
         let Some(first) = fixed_first_arg_slot(arity, arg_count) else {
             return;
         };
         if arg_count != arity {
-            assert!(usize::from(SELF_SLOT) + 1 < usize::from(local_count));
+            assert!(Slot::SELF.index() + 1 < usize::from(local_count));
         }
         let offset: usize = kani::any_where(|offset: &usize| *offset < arg_count);
-        let slot = first + offset;
+        let slot = first.index() + offset;
         assert!(slot < usize::from(local_count));
-        assert_eq!(slot as u16 as usize, slot);
+        assert_eq!(Slot::saturating_from_position(slot).index(), slot);
     }
 }
