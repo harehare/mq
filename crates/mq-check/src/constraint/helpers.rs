@@ -321,6 +321,25 @@ pub(super) fn resolve_builtin_call(
     result
 }
 
+/// Whether `+` or `add` takes two reads of the same immutable binding, which always hold the same value.
+pub(super) fn reads_same_binding(hir: &Hir, func_name: &str, children: &[SymbolId], arg_count: usize) -> bool {
+    let [lhs, rhs] = children else {
+        return false;
+    };
+    if !matches!(func_name, "+" | "add") || arg_count != 2 {
+        return false;
+    }
+    let definition = |id: SymbolId| {
+        hir.symbol(id)
+            .filter(|symbol| symbol.kind == SymbolKind::Ref)
+            .and_then(|_| hir.resolve_reference_symbol(id))
+    };
+    match (definition(*lhs), definition(*rhs)) {
+        (Some(left), Some(right)) => left == right && !hir.is_mutable_variable(left),
+        _ => false,
+    }
+}
+
 /// Resolves a builtin call, splitting off and chaining any trailing bracket-access
 /// keys (`first(xs)[:ident]`) via `DeferredCallReturnAccess`.
 pub(super) fn resolve_builtin_call_with_brackets(
@@ -346,6 +365,7 @@ pub(super) fn resolve_builtin_call_with_brackets(
     call.may_get_piped_input = might_receive_piped_input(hir, symbol_id);
     call.unsettled_piped = unsettled_piped;
     call.implicit_input = implicit_input;
+    call.same_operand = reads_same_binding(hir, func_name, children, arg_tys.len());
     let result_ty = resolve_builtin(ctx, &call).into_type();
     ctx.set_symbol_type(symbol_id, result_ty.clone());
     if trailing_bracket_count == 0 {

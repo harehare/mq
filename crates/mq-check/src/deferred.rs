@@ -567,6 +567,7 @@ fn check_union_members(
     ctx: &mut InferenceContext,
     op_name: &str,
     resolved_operands: &[types::Type],
+    same_operand: bool,
 ) -> UnionCheckResult {
     let mut unique_ret: Option<types::Type> = None;
     let mut other_rets: Vec<types::Type> = Vec::new();
@@ -610,7 +611,7 @@ fn check_union_members(
         && let [types::Type::Union(lhs), types::Type::Union(rhs)] = resolved_operands
     {
         for l in lhs {
-            for r in rhs {
+            for r in rhs.iter().filter(|r| !same_operand || *r == l) {
                 if ctx.resolve_overload(op_name, &[l.clone(), r.clone()]).is_none() {
                     return UnionCheckResult::MemberUnsupported(l.clone());
                 }
@@ -953,7 +954,7 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
                 // This handles patterns like `len(Union(Array(String), None))` where
                 // None-propagation (None → None) should be ignored when determining
                 // the consistent return type.
-                match check_union_members(ctx, &d.op_name, &resolved_operands) {
+                match check_union_members(ctx, &d.op_name, &resolved_operands, d.same_operand) {
                     UnionCheckResult::Consistent {
                         ret,
                         has_none_propagation,

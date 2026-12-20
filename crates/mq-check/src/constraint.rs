@@ -15,8 +15,9 @@ use categories::categorize_symbols;
 use helpers::{
     chain_bracket_accesses, collect_break_value_types, collect_pattern_variable_descendants, find_enclosing_function,
     find_lambda_function_child, get_post_loop_siblings, get_symbol_range, has_own_break, is_foreach_iterable_ref,
-    merge_loop_types, might_receive_piped_input, records_have_conflicting_fields, resolve_builtin_call,
-    resolve_builtin_call_with_brackets, resolve_pattern_type, resolve_whole_type_pattern, spread_element_type,
+    merge_loop_types, might_receive_piped_input, reads_same_binding, records_have_conflicting_fields,
+    resolve_builtin_call, resolve_builtin_call_with_brackets, resolve_pattern_type, resolve_whole_type_pattern,
+    spread_element_type,
 };
 use pipe::{
     for_each_operand_call, generate_block_constraints, generate_function_body_pipe_constraints, pipe_stage_output,
@@ -780,7 +781,8 @@ pub(super) fn generate_symbol_constraints(
                         let right_ty = ctx.get_or_create_symbol_type(children[1]);
                         let range = get_symbol_range(hir, symbol_id);
                         let args = [left_ty, right_ty];
-                        let call = BuiltinCall::new(symbol_id, op_name.as_str(), &args, range, CallKind::Operator);
+                        let mut call = BuiltinCall::new(symbol_id, op_name.as_str(), &args, range, CallKind::Operator);
+                        call.same_operand = reads_same_binding(hir, op_name, children, args.len());
                         let result = resolve_builtin(ctx, &call).into_type();
                         ctx.set_symbol_type(symbol_id, result);
                     } else {

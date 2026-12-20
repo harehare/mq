@@ -103,16 +103,11 @@ pub(crate) fn refine_signature(name: &str, args: &[Type]) -> Option<Type> {
             };
             answer(args, result)
         }
-        // Concatenating or appending values of other element types widens the element type.
+        // Concatenating arrays of other element types widens the element type.
         ("+" | "add", [Type::Array(left), Type::Array(right)]) if left != right && settled(&[left, right]) => answer(
             args,
             Type::array(Type::union(vec![(**left).clone(), (**right).clone()])),
         ),
-        ("+" | "add", [Type::Array(left), right])
-            if !matches!(right, Type::Array(_) | Type::Var(_)) && **left != *right && settled(&[left, right]) =>
-        {
-            answer(args, Type::array(Type::union(vec![(**left).clone(), right.clone()])))
-        }
         // A computed options dict has no known keys, so only its values are checked.
         ("system", [_, _, Type::Dict(..)]) => system_with_dict_options(),
         _ => None,

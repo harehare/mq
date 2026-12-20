@@ -1570,6 +1570,10 @@ fn test_join_bytes_returns_bytes() {
 )]
 #[case::none_array_right("let xs = [1] + none | len(xs)", false)]
 #[case::none_array_left("let xs = none + [1] | len(xs)", false)]
+#[case::none_array_right_element("let xs = [1] + none | xs[0] + 1", false)]
+#[case::none_array_left_element("let xs = none + [1] | xs[0] + 1", false)]
+#[case::same_binding_doubled(r#"let x = if (true): 1 else: "a"; | x + x"#, false)]
+#[case::independent_same_type(r#"let a = if (true): 1 else: "a"; | let b = if (true): 1 else: "a"; | a + b"#, true)]
 fn test_add_operand_pairs(#[case] code: &str, #[case] has_error: bool) {
     let result = check_types_with_builtins(code);
     assert_eq!(!result.is_empty(), has_error, "{code}: {result:?}");
