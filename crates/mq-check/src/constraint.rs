@@ -782,7 +782,7 @@ pub(super) fn generate_symbol_constraints(
                         let range = get_symbol_range(hir, symbol_id);
                         let args = [left_ty, right_ty];
                         let mut call = BuiltinCall::new(symbol_id, op_name.as_str(), &args, range, CallKind::Operator);
-                        call.same_operand = reads_same_binding(hir, op_name, children, args.len());
+                        call.same_operand = reads_same_binding(hir, children_index, op_name, children, args.len());
                         let result = resolve_builtin(ctx, &call).into_type();
                         ctx.set_symbol_type(symbol_id, result);
                     } else {
@@ -2405,13 +2405,21 @@ fn generate_call_constraints(
                         symbol_id,
                         func_name,
                         &explicit_arg_tys,
-                        &children,
+                        children_index,
                         range,
                     );
                 }
             } else {
                 // No HIR resolution - try builtin overload resolution
-                resolve_builtin_call_with_brackets(hir, ctx, symbol_id, func_name, &explicit_arg_tys, &children, range);
+                resolve_builtin_call_with_brackets(
+                    hir,
+                    ctx,
+                    symbol_id,
+                    func_name,
+                    &explicit_arg_tys,
+                    children_index,
+                    range,
+                );
             }
         } else {
             let ty_var = ctx.fresh_var();

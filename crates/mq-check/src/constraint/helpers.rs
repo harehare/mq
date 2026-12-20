@@ -321,8 +321,15 @@ pub(super) fn resolve_builtin_call(
     result
 }
 
-/// Whether `+` or `add` takes two reads of the same immutable binding, which always hold the same value.
-pub(super) fn reads_same_binding(hir: &Hir, func_name: &str, children: &[SymbolId], arg_count: usize) -> bool {
+/// Whether `+` or `add` takes two bare reads of the same immutable binding, which always hold the
+/// same value. A field access such as `r.a` is not bare: its selector picks its own value.
+pub(super) fn reads_same_binding(
+    hir: &Hir,
+    children_index: &ChildrenIndex,
+    func_name: &str,
+    children: &[SymbolId],
+    arg_count: usize,
+) -> bool {
     let [lhs, rhs] = children else {
         return false;
     };
@@ -332,6 +339,7 @@ pub(super) fn reads_same_binding(hir: &Hir, func_name: &str, children: &[SymbolI
     let definition = |id: SymbolId| {
         hir.symbol(id)
             .filter(|symbol| symbol.kind == SymbolKind::Ref)
+            .filter(|_| get_children(children_index, id).is_empty())
             .and_then(|_| hir.resolve_reference_symbol(id))
     };
     match (definition(*lhs), definition(*rhs)) {
@@ -348,9 +356,10 @@ pub(super) fn resolve_builtin_call_with_brackets(
     symbol_id: SymbolId,
     func_name: &str,
     explicit_arg_tys: &[Type],
-    children: &[SymbolId],
+    children_index: &ChildrenIndex,
     range: Option<mq_syntax::Range>,
 ) {
+    let children = get_non_keyword_children(hir, symbol_id, children_index);
     let trailing_bracket_count = hir.bracket_key_count(symbol_id).min(explicit_arg_tys.len());
     let real_arg_tys = &explicit_arg_tys[..explicit_arg_tys.len() - trailing_bracket_count];
     let (arg_tys, unsettled_piped, implicit_input) = if func_name == PARTIAL {
@@ -365,14 +374,14 @@ pub(super) fn resolve_builtin_call_with_brackets(
     call.may_get_piped_input = might_receive_piped_input(hir, symbol_id);
     call.unsettled_piped = unsettled_piped;
     call.implicit_input = implicit_input;
-    call.same_operand = reads_same_binding(hir, func_name, children, arg_tys.len());
+    call.same_operand = reads_same_binding(hir, children_index, func_name, &children, arg_tys.len());
     let result_ty = resolve_builtin(ctx, &call).into_type();
     ctx.set_symbol_type(symbol_id, result_ty.clone());
     if trailing_bracket_count == 0 {
         return;
     }
 
-    let current_ty = chain_bracket_accesses(hir, ctx, children, trailing_bracket_count, result_ty, range);
+    let current_ty = chain_bracket_accesses(hir, ctx, &children, trailing_bracket_count, result_ty, range);
     ctx.set_symbol_type(symbol_id, current_ty);
 }
 

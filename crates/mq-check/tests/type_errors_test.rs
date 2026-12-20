@@ -1574,6 +1574,14 @@ fn test_join_bytes_returns_bytes() {
 #[case::none_array_left_element("let xs = none + [1] | xs[0] + 1", false)]
 #[case::same_binding_doubled(r#"let x = if (true): 1 else: "a"; | x + x"#, false)]
 #[case::independent_same_type(r#"let a = if (true): 1 else: "a"; | let b = if (true): 1 else: "a"; | a + b"#, true)]
+#[case::field_pair_mixed(
+    r#"let r = {"depth": if (true): 1 else: "a", "value": if (false): 1 else: "a"}; | r.depth + r.value"#,
+    true
+)]
+#[case::doubled_array_elem(
+    r#"let x = if (true): ["a"] else: to_bytes("b"); | let y = x + x | to_bytes(y)"#,
+    true
+)]
 fn test_add_operand_pairs(#[case] code: &str, #[case] has_error: bool) {
     let result = check_types_with_builtins(code);
     assert_eq!(!result.is_empty(), has_error, "{code}: {result:?}");

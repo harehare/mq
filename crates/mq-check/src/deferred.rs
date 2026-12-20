@@ -569,6 +569,10 @@ fn check_union_members(
     resolved_operands: &[types::Type],
     same_operand: bool,
 ) -> UnionCheckResult {
+    if same_operand && let [types::Type::Union(members), _] = resolved_operands {
+        return check_doubled_members(ctx, op_name, members);
+    }
+
     let mut unique_ret: Option<types::Type> = None;
     let mut other_rets: Vec<types::Type> = Vec::new();
     let mut has_none_propagation = false;
@@ -611,7 +615,7 @@ fn check_union_members(
         && let [types::Type::Union(lhs), types::Type::Union(rhs)] = resolved_operands
     {
         for l in lhs {
-            for r in rhs.iter().filter(|r| !same_operand || *r == l) {
+            for r in rhs.iter() {
                 if ctx.resolve_overload(op_name, &[l.clone(), r.clone()]).is_none() {
                     return UnionCheckResult::MemberUnsupported(l.clone());
                 }
@@ -635,6 +639,42 @@ fn check_union_members(
             ret: types::Type::None,
             has_none_propagation: false,
         },
+    }
+}
+
+/// Checks `x op x` for a union-typed `x`: each member is paired only with itself, and the
+/// result is the union of the matched overloads' returns, `none` included, with the overload's
+/// generic parameters bound to that member.
+fn check_doubled_members(ctx: &mut InferenceContext, op_name: &str, members: &[types::Type]) -> UnionCheckResult {
+    let mut rets: Vec<types::Type> = Vec::new();
+
+    for member in members {
+        if member.is_var() {
+            return UnionCheckResult::HasVarMember;
+        }
+        let pair = [member.clone(), member.clone()];
+        let Some(types::Type::Function(params, ret)) = ctx.resolve_overload(op_name, &pair) else {
+            return UnionCheckResult::MemberUnsupported(member.clone());
+        };
+        for param in &params {
+            unify::unify(ctx, param, member, None, &ConstraintOrigin::General);
+        }
+        let ret = ctx.resolve_type(&ret);
+        if !rets.contains(&ret) {
+            rets.push(ret);
+        }
+    }
+
+    match rets.len() {
+        0 => UnionCheckResult::Consistent {
+            ret: types::Type::None,
+            has_none_propagation: false,
+        },
+        1 => UnionCheckResult::Consistent {
+            ret: rets.remove(0),
+            has_none_propagation: false,
+        },
+        _ => UnionCheckResult::InconsistentReturn(rets),
     }
 }
 
