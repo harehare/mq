@@ -1578,14 +1578,12 @@ fn test_join_bytes_returns_bytes() {
     r#"let r = {"depth": if (true): 1 else: "a", "value": if (false): 1 else: "a"}; | r.depth + r.value"#,
     true
 )]
-#[case::same_field_doubled(
-    r#"let r = {"value": if (true): 1 else: "a"}; | r.value + r.value"#,
-    false
-)]
-#[case::indexed_add_piped_operand(
-    r#"let i = 0 | let xs = if (true): [1] else: "a"; | xs | add(i)[i]"#,
+#[case::aliased_selector_distinct_keys(
+    r#"let r = {"children": if (true): 1 else: "a", "cn": if (false): 1 else: "a"}; | r.children + r.cn"#,
     true
 )]
+#[case::same_field_doubled(r#"let r = {"value": if (true): 1 else: "a"}; | r.value + r.value"#, false)]
+#[case::indexed_add_piped_operand(r#"let i = 0 | let xs = if (true): [1] else: "a"; | xs | add(i)[i]"#, true)]
 #[case::doubled_array_elem(
     r#"let x = if (true): ["a"] else: to_bytes("b"); | let y = x + x | to_bytes(y)"#,
     true

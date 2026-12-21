@@ -322,7 +322,7 @@ pub(super) fn resolve_builtin_call(
 }
 
 /// Whether `+` or `add` takes two reads of the same immutable binding, which always hold the same
-/// value. Reads with selectors, such as `r.a`, match only when their selector chains are equal.
+/// value. Reads with selectors, such as `r.a`, match only when their selector chains are equal, including spelling (`.children` and `.cn` are distinct dictionary keys).
 pub(super) fn reads_same_binding(
     hir: &Hir,
     children_index: &ChildrenIndex,
@@ -346,7 +346,7 @@ pub(super) fn reads_same_binding(
             .map(|&child| {
                 let symbol = hir.symbol(child)?;
                 (matches!(symbol.kind, SymbolKind::Selector(_)) && get_children(children_index, child).is_empty())
-                    .then_some(&symbol.kind)
+                    .then_some((&symbol.kind, &symbol.value))
             })
             .collect::<Option<Vec<_>>>()?;
         Some((definition, selectors))
