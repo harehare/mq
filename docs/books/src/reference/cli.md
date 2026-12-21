@@ -74,7 +74,7 @@ Options:
       --slurpfile <NAME> <FILE>
           Sets a named argument from a JSON file. NAME is bound to an array of every JSON value found in FILE (jq --slurpfile compatible), so a file containing a single JSON value becomes a one-element array
       --stream
-          Enable streaming mode for processing large files line by line
+          Process large inputs piece by piece: Markdown block by block, MDX as a whole, others line by line. Markdown read from a pipe resolves references only to earlier definitions
       --section <TITLE>
           Runs the query only on the sections whose heading contains TITLE, subsections included, like `section::section(self, TITLE, true)`. Prefix `#`s (e.g. "## Install") to match one level. With -U it must match exactly one section, and the rest of the document is written unchanged
       --eval-all
