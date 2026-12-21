@@ -85,13 +85,13 @@ powershell -c "irm https://mqlang.org/install.ps1 | iex"
 
 ```sh
 # Install from Github
-cargo install --git https://github.com/harehare/mq.git mq-run --tag v0.11.1
+cargo install --git https://github.com/harehare/mq.git mq-run --tag v0.12.0
 # Latest Development Version
 cargo install --git https://github.com/harehare/mq.git mq-run --bin mq
 # Install the debugger
 cargo install --git https://github.com/harehare/mq.git mq-run --bin mq-dbg --features="debugger"
 # Install using binstall
-cargo binstall mq-run@0.11.1
+cargo binstall mq-run@0.12.0
 ```
 
 Pre-built binaries for macOS, Linux, and Windows are also available on the [GitHub releases page](https://github.com/harehare/mq/releases).
@@ -310,7 +310,7 @@ Options:
       --timeout <SECONDS>
           Maximum time in seconds allowed for query evaluation before aborting (e.g. 0.5, 5). Must be a finite positive number. No timeout by default
       --max-decompressed-size <BYTES>
-          Maximum decompressed size in bytes of a `.gz` input [default: 1073741824]
+          Maximum decompressed size in bytes of a `.gz` input [default: 0.12.0]
       --stack-trace
           Include VM frames in uncaught runtime errors
       --error-format <ERROR_FORMAT>
