@@ -321,8 +321,8 @@ pub(super) fn resolve_builtin_call(
     result
 }
 
-/// Whether `+` or `add` takes two bare reads of the same immutable binding, which always hold the
-/// same value. A field access such as `r.a` is not bare: its selector picks its own value.
+/// Whether `+` or `add` takes two reads of the same immutable binding, which always hold the same
+/// value. Reads with selectors, such as `r.a`, match only when their selector chains are equal.
 pub(super) fn reads_same_binding(
     hir: &Hir,
     children_index: &ChildrenIndex,
@@ -336,14 +336,25 @@ pub(super) fn reads_same_binding(
     if !matches!(func_name, "+" | "add") || arg_count != 2 {
         return false;
     }
-    let definition = |id: SymbolId| {
-        hir.symbol(id)
+    let read = |id: SymbolId| {
+        let definition = hir
+            .symbol(id)
             .filter(|symbol| symbol.kind == SymbolKind::Ref)
-            .filter(|_| get_children(children_index, id).is_empty())
-            .and_then(|_| hir.resolve_reference_symbol(id))
+            .and_then(|_| hir.resolve_reference_symbol(id))?;
+        let selectors = get_children(children_index, id)
+            .iter()
+            .map(|&child| {
+                let symbol = hir.symbol(child)?;
+                (matches!(symbol.kind, SymbolKind::Selector(_)) && get_children(children_index, child).is_empty())
+                    .then_some(&symbol.kind)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((definition, selectors))
     };
-    match (definition(*lhs), definition(*rhs)) {
-        (Some(left), Some(right)) => left == right && !hir.is_mutable_variable(left),
+    match (read(*lhs), read(*rhs)) {
+        (Some((left, left_selectors)), Some((right, right_selectors))) => {
+            left == right && left_selectors == right_selectors && !hir.is_mutable_variable(left)
+        }
         _ => false,
     }
 }
@@ -374,7 +385,14 @@ pub(super) fn resolve_builtin_call_with_brackets(
     call.may_get_piped_input = might_receive_piped_input(hir, symbol_id);
     call.unsettled_piped = unsettled_piped;
     call.implicit_input = implicit_input;
-    call.same_operand = reads_same_binding(hir, children_index, func_name, &children, arg_tys.len());
+    call.same_operand = !implicit_input
+        && reads_same_binding(
+            hir,
+            children_index,
+            func_name,
+            &children[..children.len() - trailing_bracket_count],
+            arg_tys.len(),
+        );
     let result_ty = resolve_builtin(ctx, &call).into_type();
     ctx.set_symbol_type(symbol_id, result_ty.clone());
     if trailing_bracket_count == 0 {
