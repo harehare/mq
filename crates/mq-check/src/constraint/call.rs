@@ -45,6 +45,8 @@ pub(super) struct BuiltinCall<'a> {
     pub unsettled_piped: Option<Type>,
     /// The first argument is the input of the query, which the call does not write
     pub implicit_input: bool,
+    /// Both arguments read the same immutable binding, so they hold the same value
+    pub same_operand: bool,
 }
 
 impl<'a> BuiltinCall<'a> {
@@ -65,6 +67,7 @@ impl<'a> BuiltinCall<'a> {
             report: true,
             unsettled_piped: None,
             implicit_input: false,
+            same_operand: false,
         }
     }
 }
@@ -175,6 +178,7 @@ pub(super) fn resolve_builtin(ctx: &mut InferenceContext, call: &BuiltinCall<'_>
             operand_tys: call.args.to_vec(),
             unsettled_piped: call.unsettled_piped.clone(),
             implicit_input: call.implicit_input,
+            same_operand: call.same_operand,
             range: call.range,
             result: result.clone(),
         });

@@ -113,7 +113,7 @@ def sections(md_nodes, depth = false):
       else:
         do
           let indices = do foreach (i, range(len(agg_nodes) - 1)): if (_md_heading_level(agg_nodes[i]) > 0): i; | compact();
-          | let indices_with_end = indices + len(agg_nodes)
+          | let indices_with_end = indices + [len(agg_nodes)]
           | let indices_len = len(indices)
           | var result = []
           | var i = 0
@@ -227,7 +227,7 @@ def split(md_nodes, level):
     else:
       do
         let indices = do foreach (i, range(len(agg_nodes) - 1)): if (_md_heading_level(agg_nodes[i]) == level): i; | compact();
-        | let indices_with_end = indices + len(agg_nodes)
+        | let indices_with_end = indices + [len(agg_nodes)]
         | let indices_len = len(indices)
         | var result = []
         | var i = 0
@@ -371,7 +371,7 @@ end
 def all_nodes(section):
   if (_is_section(section)):
     do
-      section[:header] + section[:children]
+      [section[:header]] + section[:children]
     end
   else:
     []

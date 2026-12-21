@@ -567,7 +567,12 @@ fn check_union_members(
     ctx: &mut InferenceContext,
     op_name: &str,
     resolved_operands: &[types::Type],
+    same_operand: bool,
 ) -> UnionCheckResult {
+    if same_operand && let [types::Type::Union(members), _] = resolved_operands {
+        return check_doubled_members(ctx, op_name, members);
+    }
+
     let mut unique_ret: Option<types::Type> = None;
     let mut other_rets: Vec<types::Type> = Vec::new();
     let mut has_none_propagation = false;
@@ -606,6 +611,18 @@ fn check_union_members(
         }
     }
 
+    if matches!(op_name, "+" | "add")
+        && let [types::Type::Union(lhs), types::Type::Union(rhs)] = resolved_operands
+    {
+        for l in lhs {
+            for r in rhs.iter() {
+                if ctx.resolve_overload(op_name, &[l.clone(), r.clone()]).is_none() {
+                    return UnionCheckResult::MemberUnsupported(l.clone());
+                }
+            }
+        }
+    }
+
     if let (Some(first), false) = (&unique_ret, other_rets.is_empty()) {
         let mut rets = vec![first.clone()];
         rets.extend(other_rets);
@@ -622,6 +639,42 @@ fn check_union_members(
             ret: types::Type::None,
             has_none_propagation: false,
         },
+    }
+}
+
+/// Checks `x op x` for a union-typed `x`: each member is paired only with itself, and the
+/// result is the union of the matched overloads' returns, `none` included, with the overload's
+/// generic parameters bound to that member.
+fn check_doubled_members(ctx: &mut InferenceContext, op_name: &str, members: &[types::Type]) -> UnionCheckResult {
+    let mut rets: Vec<types::Type> = Vec::new();
+
+    for member in members {
+        if member.is_var() {
+            return UnionCheckResult::HasVarMember;
+        }
+        let pair = [member.clone(), member.clone()];
+        let Some(types::Type::Function(params, ret)) = ctx.resolve_overload(op_name, &pair) else {
+            return UnionCheckResult::MemberUnsupported(member.clone());
+        };
+        for param in &params {
+            unify::unify(ctx, param, member, None, &ConstraintOrigin::General);
+        }
+        let ret = ctx.resolve_type(&ret);
+        if !rets.contains(&ret) {
+            rets.push(ret);
+        }
+    }
+
+    match rets.len() {
+        0 => UnionCheckResult::Consistent {
+            ret: types::Type::None,
+            has_none_propagation: false,
+        },
+        1 => UnionCheckResult::Consistent {
+            ret: rets.remove(0),
+            has_none_propagation: false,
+        },
+        _ => UnionCheckResult::InconsistentReturn(rets),
     }
 }
 
@@ -941,7 +994,7 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
                 // This handles patterns like `len(Union(Array(String), None))` where
                 // None-propagation (None → None) should be ignored when determining
                 // the consistent return type.
-                match check_union_members(ctx, &d.op_name, &resolved_operands) {
+                match check_union_members(ctx, &d.op_name, &resolved_operands, d.same_operand) {
                     UnionCheckResult::Consistent {
                         ret,
                         has_none_propagation,

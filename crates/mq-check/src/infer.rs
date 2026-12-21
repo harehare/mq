@@ -25,6 +25,8 @@ pub struct DeferredOverload {
     pub unsettled_piped: Option<Type>,
     /// The first operand is the input of the query, which the call does not write
     pub implicit_input: bool,
+    /// Both operands read the same immutable binding, so they hold the same value
+    pub same_operand: bool,
     /// The source range for error reporting
     pub range: Option<mq_syntax::Range>,
     /// The type given as the result until the operation is resolved

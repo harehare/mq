@@ -112,7 +112,7 @@ fn run_with_call_depth_limit(code: &str, limit: u32) -> Result<RuntimeValue, Box
 #[case::string_const(r#"let f = fn(a): a + "y"; | let s = "x" | [f(s), s]"#, r#"["xy", "x"]"#)]
 #[case::array_local("let f = fn(a, b): a + b; | let t = [1] | [f(t, [2]), t]", "[[1, 2], [1]]")]
 #[case::same_local_twice("let f = fn(a): a + a; | f([1])", "[1, 1]")]
-#[case::number_const("let f = fn(a): a + 2; | let t = [1] | [f(t), t]", "[[1, 2], [1]]")]
+#[case::array_const("let f = fn(a): a + [2]; | let t = [1] | [f(t), t]", "[[1, 2], [1]]")]
 #[case::dict(
     r#"let f = fn(a, b): a + b; | let t = {"a": 1} | [f(t, {"b": 2}), t]"#,
     r#"[{"a": 1, "b": 2}, {"a": 1}]"#
@@ -972,8 +972,8 @@ fn loops_without_break_keep_their_value(#[case] code: &str, #[case] expected: &s
 #[case::ge_equal("2 >= 2", "true")]
 #[case::int_float_eq("1 == 1.0", "true")]
 #[case::nested_operands("(1 + 2) * (3 - 1)", "6")]
-#[case::number_plus_string("1 + \"a\"", "1a")]
-#[case::string_plus_number("\"a\" + 1", "a1")]
+#[case::number_plus_none("1 + None", "1")]
+#[case::none_plus_number("None + 1", "1")]
 #[case::none_operand("None < 1", "false")]
 fn number_operands_on_the_stack(#[case] code: &str, #[case] expected: &str) {
     let value = run_result(code).unwrap_or_else(|error| panic!("{code}: {error:?}"));
@@ -1036,16 +1036,23 @@ fn numeric_local_constant_updates_preserve_results(#[case] operator: &str, #[cas
 #[rstest]
 #[case::const_suffix(r#"var s = "a" | s += "b" | s"#, "ab")]
 #[case::local_suffix(r#"var s = "a" | var t = "b" | s += t | s"#, "ab")]
-#[case::number_suffix(r#"var s = "a" | s += 1 | s"#, "a1")]
+#[case::number_suffix(r#"var s = "a" | s += to_string(1) | s"#, "a1")]
 #[case::self_suffix(r#"var s = "ab" | s += s | s"#, "abab")]
 #[case::repeated(r#"var s = "" | var i = 0 | while(i < 3): s += "x" | i += 1; | s"#, "xxx")]
-#[case::repeated_number_suffix(r#"var s = "" | var i = 0 | while(i < 3): s += 1 | i += 1; | s"#, "111")]
+#[case::repeated_number_suffix(r#"var s = "" | var i = 0 | while(i < 3): s += to_string(1) | i += 1; | s"#, "111")]
 #[case::alias_keeps_original(r#"var a = "x" | var b = a | b += "y" | a"#, "x")]
 #[case::alias_receives_suffix(r#"var a = "x" | var b = a | b += "y" | b"#, "xy")]
 #[case::array_element_unchanged(r#"var a = "x" | var xs = [a] | a += "y" | xs[0]"#, "x")]
 #[case::captured_local(r#"var s = "a" | def f(): s += "b"; | f() | s"#, "ab")]
 fn string_local_append_preserves_value_semantics(#[case] code: &str, #[case] expected: &str) {
     assert_eq!(run(code), RuntimeValue::from(expected));
+}
+
+#[rstest]
+#[case::const_number(r#"var s = "a" | s += 1 | s"#)]
+#[case::local_number(r#"var s = "a" | var n = 1 | s += n | s"#)]
+fn string_local_rejects_number_operand(#[case] code: &str) {
+    assert!(run_result(code).is_err(), "{code}");
 }
 
 #[rstest]
@@ -1198,8 +1205,8 @@ fn failed_index_assignment_keeps_local_intact() {
 #[case::nested_array_element("var a = [1] | a += [[2]] | a == [1, [2]]")]
 #[case::array_literal_spread("var a = [1] | a += [2, 3] | a == [1, 2, 3]")]
 #[case::computed_array("var a = [1] | var i = 2 | a += [i, i + 1] | a == [1, 2, 3]")]
-#[case::scalar_element("var a = [1] | a += 2 | a == [1, 2]")]
-#[case::none_element("var a = [1] | a += None | a == [1, None]")]
+#[case::scalar_element("var a = [1] | a += [2] | a == [1, 2]")]
+#[case::none_element("var a = [1] | a += None | a == [1]")]
 #[case::repeated("var a = [] | var i = 0 | while(i < 4): a += [i] | i += 1; | a == [0, 1, 2, 3]")]
 #[case::self_append("var a = [1, 2] | a += a | a == [1, 2, 1, 2]")]
 #[case::alias_keeps_original("var a = [1] | var b = a | b += [2] | a == [1]")]
@@ -1211,7 +1218,7 @@ fn failed_index_assignment_keeps_local_intact() {
 #[case::captured_dict(r#"var a = {"x": 1} | def f(): a += {"y": 2}; | f() | a == {"x": 1, "y": 2}"#)]
 #[case::string_from_expression(r#"var s = "a" | s += upcase("b") | s == "aB""#)]
 #[case::number_from_expression("var n = 1 | n += 2 * 3 | n == 7")]
-#[case::string_number_expression(r#"var s = "a" | s += 1 + 2 | s == "a3""#)]
+#[case::string_number_expression(r#"var s = "a" | s += to_string(1 + 2) | s == "a3""#)]
 #[case::unsupported_operands_fall_back("var n = None | n += 1 | n == 1")]
 fn add_assignment_appends_to_local_in_place_preserving_value_semantics(#[case] code: &str) {
     assert_eq!(run(code), RuntimeValue::from(true), "{code}");
@@ -1230,11 +1237,11 @@ fn add_assignment_appends_to_local_in_place_preserving_value_semantics(#[case] c
 #[case::argument_keeps_original("let a = [1] | def f(v): v + [9]; | let b = f(a) | a == [1] && b == [1, 9]")]
 #[case::closure_keeps_captured("let a = [1] | let f = fn(x): a + [x]; | f(2) == [1, 2] && f(3) == [1, 3] && a == [1]")]
 #[case::nested_keeps_original("let a = [1] | let xs = [a] | let b = xs[0] + [2] | xs == [[1]] && b == [1, 2]")]
-#[case::scalar_element("let a = [1] | a + 2 == [1, 2] && a == [1]")]
-#[case::none_element("[1] + None == [1, None]")]
-#[case::string_number(r#""n" + 1 == "n1""#)]
+#[case::scalar_element("let a = [1] | a + [2] == [1, 2] && a == [1]")]
+#[case::none_element("[1] + None == [1]")]
+#[case::string_number(r#""n" + to_string(1) == "n1""#)]
 #[case::self_append("let a = [1] | a + a == [1, 1]")]
-#[case::unsupported_falls_back(r#""a" + [1] == ["a", 1]"#)]
+#[case::unsupported_falls_back("None + 1 == 1")]
 fn binary_add_reuses_unshared_left_side_preserving_value_semantics(#[case] code: &str) {
     assert_eq!(run(code), RuntimeValue::from(true), "{code}");
 }
@@ -1262,7 +1269,7 @@ fn add_assignment_appends_to_captured_variable_preserving_value_semantics(#[case
 
 #[rstest]
 #[case::array_array("var a = range(0, 999999) | def f(): a += [1, 2]; | f() | len(a) == 1000002")]
-#[case::array_element("var a = range(0, 999999) | def f(): a += 1; | f() | len(a) == 1000001")]
+#[case::array_element("var a = range(0, 999999) | def f(): a += [1]; | f() | len(a) == 1000001")]
 fn add_assignment_to_captured_variable_grows_past_the_allocation_limit(#[case] code: &str) {
     assert_eq!(run(code), RuntimeValue::from(true), "{code}");
 }
@@ -1377,7 +1384,7 @@ fn printed_numbers_parse_back_to_the_same_value(#[case] code: &str) {
 
 #[rstest]
 #[case::array_array("var a = range(0, 999999) | a += [1, 2] | len(a) == 1000002")]
-#[case::array_element("var a = range(0, 999999) | a += 1 | len(a) == 1000001")]
+#[case::array_element("var a = range(0, 999999) | a += [1] | len(a) == 1000001")]
 fn add_assignment_grows_past_the_allocation_limit(#[case] code: &str) {
     assert_eq!(run(code), RuntimeValue::from(true), "{code}");
 }
@@ -1413,7 +1420,7 @@ fn add_assignment_grows_past_the_allocation_limit(#[case] code: &str) {
     "var a = [1, 1] | var b = [5, 6] | var i = 0 | a[i + 1] += b[i + 1] | a == [1, 7]"
 )]
 #[case::computed_index_past_the_end_extends("var a = [1] | var i = 0 | a[i + 2] += 1 | len(a) == 3 && a[2] == 1")]
-#[case::computed_index_number_plus_string("var a = [1] | var i = 0 | a[i + 0] += \"x\" | a == [\"1x\"]")]
+#[case::computed_index_string_plus_string("var a = [\"1\"] | var i = 0 | a[i + 0] += \"x\" | a == [\"1x\"]")]
 #[case::add_number_to_a_shared_copy_is_not_changed(
     "var a = [1, 2] | var b = a | var i = 0 | a[i + 1] += 1 | b == [1, 2] && a == [1, 3]"
 )]
@@ -1586,26 +1593,26 @@ fn numeric_local_constant_comparisons_preserve_results(#[case] operator: &str, #
 fn numeric_constant_opcodes_fall_back_to_generic_values() {
     let input = RuntimeValue::String(Shared::new("item".to_string()));
     assert_eq!(
-        run_with_input("var value = . | value += 1 | value", input.clone(),),
-        RuntimeValue::String(Shared::new("item1".to_string()))
+        run_with_input("var value = . | value *= 2 | value", input.clone(),),
+        RuntimeValue::String(Shared::new("itemitem".to_string()))
     );
     assert_eq!(
         run_with_input("var value = . | if (value == 1): \"wrong\" else: value", input.clone()),
         input
     );
     assert_eq!(
-        run("foreach(value, [\"item\"]): value + 1;"),
+        run("foreach(value, [\"item\"]): value * 2;"),
         RuntimeValue::Array(Shared::new(vec![RuntimeValue::String(Shared::new(
-            "item1".to_string()
+            "itemitem".to_string()
         ))]))
     );
     assert_eq!(
-        run_with_input("let add_one = fn(value): value + 1; | add_one(.)", input.clone()),
-        RuntimeValue::String(Shared::new("item1".to_string()))
+        run_with_input("let add_one = fn(value): value * 2; | add_one(.)", input.clone()),
+        RuntimeValue::String(Shared::new("itemitem".to_string()))
     );
     assert_eq!(
-        run_with_input("let value = . | let result = value + 1 | result", input),
-        RuntimeValue::String(Shared::new("item1".to_string()))
+        run_with_input("let value = . | let result = value * 2 | result", input),
+        RuntimeValue::String(Shared::new("itemitem".to_string()))
     );
 }
 
@@ -1692,10 +1699,10 @@ fn local_assignment_uses_local_update_opcode() {
 
 #[rstest]
 #[case::update_number("var x = 7 | var y = 2 | x %= y | x == 1")]
-#[case::update_string("var s = \"a\" | var n = 1 | s += n | s == \"a1\"")]
+#[case::update_string("var s = \"a\" | var n = \"1\" | s += n | s == \"a1\"")]
 #[case::update_array("var a = [1] | var b = [2] | a += b | a == [1, 2]")]
 #[case::local_local_arithmetic("def f(a, b): a * b + a - b; | f(3, 4) == 11")]
-#[case::local_local_mixed("def f(a, b): a + b; | f(\"x\", 1) == \"x1\"")]
+#[case::local_local_mixed("def f(a, b): a + b; | f(\"x\", None) == \"x\"")]
 #[case::local_const_arithmetic("def f(a): a * 1.5; | f(4) == 6")]
 #[case::captured_array_index("let a = [10, 20, 30] | let f = fn(i): a[i]; | [f(0), f(-1), f(5)] == [10, 30, None]")]
 #[case::captured_array_len("let a = [10, 20, 30] | let f = fn(): len(a); | f() == 3")]
@@ -1704,7 +1711,7 @@ fn local_assignment_uses_local_update_opcode() {
 #[case::captured_float("var c = 0.5 | let add = fn(n): c += n; | add(1.25) | add(2) | c == 3.75")]
 #[case::captured_local_update("var c = 1 | var d = 2 | let f = fn(): c = d | c += d; | f() | c == 4")]
 #[case::captured_string_append("var s = \"a\" | let f = fn(): s += \"b\"; | f() | f() | s == \"abb\"")]
-#[case::captured_number_then_string("var c = 1 | let f = fn(): c += \"x\"; | f() | c == \"1x\"")]
+#[case::captured_none_then_number("var c = None | let f = fn(): c += 1; | f() | c == 1")]
 #[case::stack_array_index("[10, 20, 30][1 + 1] == 30")]
 #[case::stack_array_negative_and_out_of_range("[[10, 20, 30][-1], [10, 20, 30][9]] == [30, None]")]
 #[case::stack_string_index("\"abc\"[1] == \"b\"")]
@@ -4448,7 +4455,7 @@ proptest! {
     ) {
         let elements = values.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
         let code = format!(
-            "var total = {initial} | foreach(value, [{elements}]): total += value * {scale}; | let finish = fn(extra): total + extra + {offset}; | finish(.)"
+            "var total = {initial} | foreach(value, [{elements}]): total += value * {scale}; | let finish = fn(extra): total + extra + {offset}; | finish({input})"
         );
         assert_vm_executes(&code, vec![RuntimeValue::Number(f64::from(input).into())]);
     }
@@ -5732,7 +5739,7 @@ fn generated_def_program(bodies: &[GeneratedDefBody], uses: &[GeneratedUse], let
             _ => ".".to_string(),
         })
         .collect::<Vec<_>>();
-    let base = if let_first { " + base" } else { "" };
+    let base = if let_first { " + [base]" } else { "" };
     parts.push(format!("[{}]{base}", uses.join(", ")));
     parts.join(" | ")
 }

@@ -92,10 +92,6 @@ fn register_arithmetic(ctx: &mut InferenceContext) {
     register_binary(ctx, "add", Type::String, Type::String, Type::String);
 
     for name in ["+", "add"] {
-        // Addition: string + number -> string (coercion)
-        register_binary(ctx, name, Type::String, Type::Number, Type::String);
-        register_binary(ctx, name, Type::Number, Type::String, Type::String);
-
         // Addition: [a] + [a] -> [a] (array concatenation)
         let a = ctx.fresh_var();
         register_binary(
@@ -115,18 +111,6 @@ fn register_arithmetic(ctx: &mut InferenceContext) {
     // Addition: markdown + markdown -> markdown
     register_binary(ctx, "+", Type::markdown(), Type::markdown(), Type::markdown());
     register_binary(ctx, "add", Type::markdown(), Type::markdown(), Type::markdown());
-
-    // Addition: [a] + a -> [a] (array element append)
-    for name in ["+", "add"] {
-        let a = ctx.fresh_var();
-        register_binary(
-            ctx,
-            name,
-            Type::array(Type::Var(a)),
-            Type::Var(a),
-            Type::array(Type::Var(a)),
-        );
-    }
 
     // Addition: markdown + string -> markdown
     register_binary(ctx, "+", Type::markdown(), Type::String, Type::markdown());
@@ -180,17 +164,7 @@ fn register_arithmetic(ctx: &mut InferenceContext) {
         Type::array(Type::union(vec![Type::Var(a), Type::Var(b)])),
     );
 
-    // A value joins the front of an array, and a number repeats an array.
-    for name in ["+", "add"] {
-        let (a, b) = (ctx.fresh_var(), ctx.fresh_var());
-        register_binary(
-            ctx,
-            name,
-            Type::Var(a),
-            Type::array(Type::Var(b)),
-            Type::array(Type::union(vec![Type::Var(a), Type::Var(b)])),
-        );
-    }
+    // A number repeats an array.
     for name in ["*", "mul"] {
         let a = ctx.fresh_var();
         register_binary(
@@ -211,6 +185,26 @@ fn register_arithmetic(ctx: &mut InferenceContext) {
         // bytes repeat: (bytes, number) and (number, bytes) -> bytes
         register_binary(ctx, name, Type::Bytes, Type::Number, Type::Bytes);
         register_binary(ctx, name, Type::Number, Type::Bytes, Type::Bytes);
+    }
+
+    // An array plus none is the array. Scalars stay strict so a nullable operand is reported.
+    for name in ["+", "add"] {
+        let a = ctx.fresh_var();
+        register_binary(
+            ctx,
+            name,
+            Type::None,
+            Type::array(Type::Var(a)),
+            Type::array(Type::Var(a)),
+        );
+        let a = ctx.fresh_var();
+        register_binary(
+            ctx,
+            name,
+            Type::array(Type::Var(a)),
+            Type::None,
+            Type::array(Type::Var(a)),
+        );
     }
 
     // None propagation: (none, none) -> none for all arithmetic operators
