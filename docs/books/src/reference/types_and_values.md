@@ -248,7 +248,29 @@ Strings can be indexed by Unicode scalar value. Negative indices count from the 
 # => "bc"
 ```
 
-Combining characters and emoji sequences span several scalar values. Use `graphemes` to split by user-perceived character.
+On strings, `len`, `slice` and `reverse` currently work with Unicode scalar values.
+`grapheme_len` counts grapheme clusters (user-perceived characters), such as a
+letter with a combining mark or the flag `🇬🇧`. The flag consists of two regional
+indicators, so `slice` can split the pair and `reverse` turns GB into BG.
+
+```mq
+"a🇬🇧b" | [len(), grapheme_len()]
+# => [4, 3]
+slice("a🇬🇧b", 0, 2)
+# => "a🇬"
+reverse("a🇬🇧b")
+# => "b🇧🇬a"
+```
+
+`graphemes` returns an array with one element per cluster. To reverse just the
+first two clusters, slice and reverse the array before joining it back into a string:
+
+```mq
+graphemes("a🇬🇧b")
+# => ["a", "🇬🇧", "b"]
+graphemes("a🇬🇧b") | slice(0, 2) | reverse() | join("")
+# => "🇬🇧a"
+```
 
 ### Spread Operator
 
