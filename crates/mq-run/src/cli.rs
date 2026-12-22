@@ -3802,14 +3802,13 @@ impl Cli {
 
     /// Recursively collects Markdown nodes from a `RuntimeValue`.
     fn collect_markdown_nodes(value: &mq_lang::RuntimeValue, nodes: &mut Vec<mq_markdown::Node>) {
-        match value {
-            mq_lang::RuntimeValue::Markdown(node, _) => nodes.push((**node).clone()),
-            mq_lang::RuntimeValue::Array(items) => {
-                for item in items.iter() {
-                    Self::collect_markdown_nodes(item, nodes);
-                }
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            match value {
+                mq_lang::RuntimeValue::Markdown(node, _) => nodes.push((**node).clone()),
+                mq_lang::RuntimeValue::Array(items) => pending.extend(items.iter().rev()),
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -3874,25 +3873,28 @@ impl Cli {
     }
 
     fn push_nodes_ref(runtime_value: &mq_lang::RuntimeValue, out: &mut Vec<mq_markdown::Node>) {
-        match runtime_value {
-            mq_lang::RuntimeValue::Markdown(node, _) => out.push((**node).clone()),
-            mq_lang::RuntimeValue::Dict(map) => match Self::expand_typed_dict(map) {
-                Some(nodes) => out.extend(nodes),
-                None => out.push(runtime_value.to_string().into()),
-            },
-            mq_lang::RuntimeValue::Array(items) => {
-                let has_expandable = items.iter().any(|v| match v {
-                    mq_lang::RuntimeValue::Markdown(_, _) => true,
-                    mq_lang::RuntimeValue::Dict(m) => Self::is_typed_dict(m),
-                    _ => false,
-                });
-                if has_expandable {
-                    items.iter().for_each(|item| Self::push_nodes_ref(item, out));
-                } else if !items.is_empty() {
-                    out.push(runtime_value.to_string().into());
+        let mut pending = vec![runtime_value];
+        while let Some(runtime_value) = pending.pop() {
+            match runtime_value {
+                mq_lang::RuntimeValue::Markdown(node, _) => out.push((**node).clone()),
+                mq_lang::RuntimeValue::Dict(map) => match Self::expand_typed_dict(map) {
+                    Some(nodes) => out.extend(nodes),
+                    None => out.push(runtime_value.to_string().into()),
+                },
+                mq_lang::RuntimeValue::Array(items) => {
+                    let has_expandable = items.iter().any(|v| match v {
+                        mq_lang::RuntimeValue::Markdown(_, _) => true,
+                        mq_lang::RuntimeValue::Dict(m) => Self::is_typed_dict(m),
+                        _ => false,
+                    });
+                    if has_expandable {
+                        pending.extend(items.iter().rev());
+                    } else if !items.is_empty() {
+                        out.push(runtime_value.to_string().into());
+                    }
                 }
+                _ => out.push(runtime_value.to_string().into()),
             }
-            _ => out.push(runtime_value.to_string().into()),
         }
     }
 
@@ -3954,6 +3956,7 @@ impl Cli {
         mdx: bool,
         eol: mq_markdown::LineEnding,
     ) -> miette::Result<Vec<u8>> {
+        self.ensure_serializable_depth(&runtime_values)?;
         let mut buf = Vec::new();
 
         match self.resolved_output_format() {
@@ -4048,6 +4051,26 @@ impl Cli {
         Ok(buf)
     }
 
+    /// Fails on values too deeply nested for the recursive serializers of structured formats.
+    fn ensure_serializable_depth(&self, values: &[mq_lang::RuntimeValue]) -> miette::Result<()> {
+        let is_text = matches!(
+            self.resolved_output_format(),
+            OutputFormat::Raw
+                | OutputFormat::Markdown
+                | OutputFormat::Html
+                | OutputFormat::Text
+                | OutputFormat::Grep
+                | OutputFormat::None
+        );
+        let limit = mq_lang::MAX_SERIALIZE_DEPTH;
+        if !is_text && values.iter().any(|value| value.nesting_exceeds(limit)) {
+            return Err(miette!(
+                "output value is nested deeper than {limit} levels; use a text output format such as `-F raw`"
+            ));
+        }
+        Ok(())
+    }
+
     /// Serializes `values` as `-F json` or `-F jsonl`.
     fn write_json_output<W: Write>(
         &self,
@@ -4106,6 +4129,7 @@ impl Cli {
         let colorize = self.use_color();
         if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) && !handle.may_be_shared()
         {
+            self.ensure_serializable_depth(&runtime_values)?;
             // Written as it is serialized: the text can be many times the size of the input.
             let mut writer = BufWriter::new(&mut handle);
             let written = self

@@ -3,12 +3,14 @@ use super::cycle;
 use super::index::{ChunkIdx, Slot};
 use crate::number::Number;
 use crate::runtime::builtin;
-use crate::runtime::runtime_value::{RuntimeValue, array_mut, dict_mut};
+use crate::runtime::runtime_value::{RuntimeValue, array_mut};
+use crate::runtime::traverse;
 use crate::tarn::interpreter::coroutine::{
     CoroutineHandle, CoroutineWeakHandle, coroutine_created, downgrade_handle, downgrade_self_references_before_resume,
     same_handle, upgrade_handle,
 };
 use crate::{Shared, SharedCell};
+use std::ops::ControlFlow;
 
 /// A shared VM value cell.
 pub(crate) type Cell = Shared<SharedCell<StackValue>>;
@@ -81,12 +83,10 @@ impl StackValue {
 
 /// Whether `value` holds `handle`'s own coroutine, directly or nested in an array/dict.
 fn value_contains_self_reference(value: &RuntimeValue, handle: &CoroutineHandle) -> bool {
-    match value {
-        RuntimeValue::Coroutine(v) => same_handle(v, handle),
-        RuntimeValue::Array(array) => array.iter().any(|item| value_contains_self_reference(item, handle)),
-        RuntimeValue::Dict(map) => map.values().any(|item| value_contains_self_reference(item, handle)),
-        _ => false,
-    }
+    traverse::any(
+        value,
+        |item| matches!(item, RuntimeValue::Coroutine(v) if same_handle(v, handle)),
+    )
 }
 
 /// Collects distinct coroutine handles nested in a value.
@@ -94,24 +94,14 @@ fn collect_coroutine_handles(value: &RuntimeValue, handles: &mut Vec<CoroutineHa
     if !coroutine_created() {
         return;
     }
-    match value {
-        RuntimeValue::Coroutine(handle) => {
-            if !handles.iter().any(|existing| same_handle(existing, handle)) {
-                handles.push(Shared::clone(handle));
-            }
+    let _ = traverse::walk(value, |item, _| {
+        if let RuntimeValue::Coroutine(handle) = item
+            && !handles.iter().any(|existing| same_handle(existing, handle))
+        {
+            handles.push(Shared::clone(handle));
         }
-        RuntimeValue::Array(array) => {
-            for item in array.iter() {
-                collect_coroutine_handles(item, handles);
-            }
-        }
-        RuntimeValue::Dict(map) => {
-            for item in map.values() {
-                collect_coroutine_handles(item, handles);
-            }
-        }
-        _ => {}
-    }
+        ControlFlow::<()>::Continue(())
+    });
 }
 
 /// Collects coroutine handles `value` strongly holds (a bare `WeakCoroutine`/`NestedWeakCoroutine`
@@ -143,49 +133,32 @@ fn downgrade_coroutine_handles(handles: Vec<CoroutineHandle>) {
 /// are handled separately (see [`StackValue::downgrade_coroutine_reference`] and
 /// [`weak_coroutine_cell`]).
 fn clear_self_reference(value: &mut RuntimeValue, handle: &CoroutineHandle) {
-    match value {
-        RuntimeValue::Array(array) if array.iter().any(|item| value_contains_self_reference(item, handle)) => {
-            for item in array_mut(array) {
-                clear_self_reference(item, handle);
-            }
-        }
-        RuntimeValue::Dict(map) if map.values().any(|item| value_contains_self_reference(item, handle)) => {
-            for item in dict_mut(map).values_mut() {
-                clear_self_reference(item, handle);
-            }
-        }
-        RuntimeValue::Coroutine(v) if same_handle(v, handle) => {
-            *value = RuntimeValue::WeakCoroutine(downgrade_handle(v));
-        }
-        _ => {}
+    if !value_contains_self_reference(value, handle) {
+        return;
     }
+    *value = traverse::map_leaves(std::mem::take(value), |item| match item {
+        RuntimeValue::Coroutine(v) if same_handle(&v, handle) => RuntimeValue::WeakCoroutine(downgrade_handle(&v)),
+        other => other,
+    });
 }
 
 /// Whether `value` holds a `WeakCoroutine` marker, directly or nested in an array/dict.
 fn contains_weak_coroutine(value: &RuntimeValue) -> bool {
-    match value {
-        RuntimeValue::WeakCoroutine(_) => true,
-        RuntimeValue::Array(array) => array.iter().any(contains_weak_coroutine),
-        RuntimeValue::Dict(map) => map.values().any(contains_weak_coroutine),
-        _ => false,
-    }
+    traverse::any(value, |item| matches!(item, RuntimeValue::WeakCoroutine(_)))
 }
 
 /// Resolves every `WeakCoroutine` marker in `value` back to `Coroutine` (or `None`, if the
 /// coroutine is truly gone), rebuilding containers only where a marker was actually found.
 pub(crate) fn resolve_weak_coroutines(value: &RuntimeValue) -> RuntimeValue {
-    match value {
-        RuntimeValue::WeakCoroutine(weak) => upgrade_handle(weak)
+    if !contains_weak_coroutine(value) {
+        return value.clone();
+    }
+    traverse::map_leaves(value.clone(), |item| match item {
+        RuntimeValue::WeakCoroutine(weak) => upgrade_handle(&weak)
             .map(RuntimeValue::Coroutine)
             .unwrap_or(RuntimeValue::None),
-        RuntimeValue::Array(array) if array.iter().any(contains_weak_coroutine) => {
-            RuntimeValue::Array(Shared::new(array.iter().map(resolve_weak_coroutines).collect()))
-        }
-        RuntimeValue::Dict(map) if map.values().any(contains_weak_coroutine) => RuntimeValue::Dict(Shared::new(
-            map.iter().map(|(k, v)| (*k, resolve_weak_coroutines(v))).collect(),
-        )),
-        _ => value.clone(),
-    }
+        other => other,
+    })
 }
 
 /// Detaches a frame-local reference to `cell` from `handle`'s own coroutine nested inside a

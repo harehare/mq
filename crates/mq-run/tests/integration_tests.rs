@@ -3975,3 +3975,23 @@ fn test_section_flag_on_update_diff_renders_other_formats_whole() {
         .collect();
     assert_eq!(added, String::from_utf8(json).unwrap().lines().collect::<Vec<_>>());
 }
+
+#[rstest]
+#[case::text("raw", "1023", true)]
+#[case::json_at_limit("json", "1023", true)]
+#[case::json_over_limit("json", "1024", false)]
+#[case::yaml_over_limit("yaml", "1024", false)]
+#[case::jsonl_over_limit("jsonl", "5000", false)]
+fn test_deeply_nested_output(#[case] format: &str, #[case] wraps: &str, #[case] succeeds: bool) {
+    let query = format!("var x = [] | var i = 0 | while (i < {wraps}): x = [x] | i += 1 | x end | x");
+    let assert = cargo::cargo_bin_cmd!("mq")
+        .args(["-I", "null", "-F", format, &query])
+        .assert();
+
+    if succeeds {
+        assert.success();
+    } else {
+        let output = assert.failure().get_output().stderr.clone();
+        assert!(String::from_utf8_lossy(&output).contains("nested deeper than"));
+    }
+}

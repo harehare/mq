@@ -3,6 +3,7 @@ use crate::runtime::reader_handle::ReaderHandle;
 use crate::{
     Ident, Shared,
     number::Number,
+    runtime::traverse,
     tarn::interpreter::coroutine::{CoroutineHandle, CoroutineWeakHandle},
     tarn::value::ClosureValue,
 };
@@ -10,10 +11,13 @@ use mq_markdown::Node;
 use std::{
     borrow::Cow,
     cmp::Ordering,
-    ops::{Index, IndexMut},
+    ops::{ControlFlow, Index, IndexMut},
 };
 
 pub use crate::runtime::dict::DictMap;
+
+/// Deepest array and dict nesting that is converted to another data format.
+pub const MAX_SERIALIZE_DEPTH: usize = 1024;
 
 /// Runtime selector for indexing into markdown nodes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,14 +136,12 @@ impl PartialEq for RuntimeValue {
             (RuntimeValue::Boolean(a), RuntimeValue::Boolean(b)) => a == b,
             (RuntimeValue::String(a), RuntimeValue::String(b)) => a == b,
             (RuntimeValue::Symbol(a), RuntimeValue::Symbol(b)) => a == b,
-            (RuntimeValue::Array(a), RuntimeValue::Array(b)) => a == b,
+            (RuntimeValue::Array(_), RuntimeValue::Array(_))
+            | (RuntimeValue::Dict(_), RuntimeValue::Dict(_))
+            | (RuntimeValue::Closure(_), RuntimeValue::Closure(_)) => traverse::eq(self, other),
             (RuntimeValue::Markdown(a, sa), RuntimeValue::Markdown(b, sb)) => a == b && sa == sb,
-            (RuntimeValue::Closure(a), RuntimeValue::Closure(b)) => {
-                Shared::ptr_eq(&a.chunks, &b.chunks) && a.chunk_index == b.chunk_index && a.bound_args == b.bound_args
-            }
             (RuntimeValue::NativeFunction(a), RuntimeValue::NativeFunction(b)) => a == b,
             (RuntimeValue::CoroutineBuiltin(a), RuntimeValue::CoroutineBuiltin(b)) => a == b,
-            (RuntimeValue::Dict(a), RuntimeValue::Dict(b)) => a == b,
             (RuntimeValue::Bytes(a), RuntimeValue::Bytes(b)) => a == b,
             (RuntimeValue::Coroutine(a), RuntimeValue::Coroutine(b)) => Shared::ptr_eq(a, b),
             (RuntimeValue::WeakCoroutine(a), RuntimeValue::WeakCoroutine(b)) => a.ptr_eq(b),
@@ -371,7 +373,7 @@ impl PartialOrd for RuntimeValue {
             (RuntimeValue::Boolean(a), RuntimeValue::Boolean(b)) => a.partial_cmp(b),
             (RuntimeValue::String(a), RuntimeValue::String(b)) => a.partial_cmp(b),
             (RuntimeValue::Symbol(a), RuntimeValue::Symbol(b)) => a.partial_cmp(b),
-            (RuntimeValue::Array(a), RuntimeValue::Array(b)) => a.partial_cmp(b),
+            (RuntimeValue::Array(a), RuntimeValue::Array(b)) => traverse::lexicographic(a, b, |x, y| x.partial_cmp(y)),
             (RuntimeValue::Markdown(a, _), RuntimeValue::Markdown(b, _)) => {
                 let options = mq_markdown::RenderOptions::default();
                 a.to_string_with(&options).partial_cmp(&b.to_string_with(&options))
@@ -404,12 +406,9 @@ impl RuntimeValue {
 
         match (self, other) {
             (RuntimeValue::Number(a), RuntimeValue::Number(b)) => a.cmp(b),
-            (RuntimeValue::Array(a), RuntimeValue::Array(b)) => a
-                .iter()
-                .zip(b.iter())
-                .map(|(x, y)| x.sort_cmp(y))
-                .find(|o| o.is_ne())
-                .unwrap_or_else(|| a.len().cmp(&b.len())),
+            (RuntimeValue::Array(a), RuntimeValue::Array(b)) => {
+                traverse::lexicographic(a, b, |x, y| Some(x.sort_cmp(y))).unwrap_or(Ordering::Equal)
+            }
             _ => match rank(self).cmp(&rank(other)) {
                 Ordering::Equal => self.partial_cmp(other).unwrap_or(Ordering::Equal),
                 o => o,
@@ -446,7 +445,7 @@ impl std::fmt::Debug for RuntimeValue {
         let v: Cow<'_, str> = match self {
             Self::None => Cow::Borrowed("None"),
             Self::String(s) => Cow::Owned(format!("{:?}", s)),
-            Self::Array(arr) => Cow::Owned(format!("{:?}", arr)),
+            Self::Array(_) => Cow::Owned(traverse::render(self, true)),
             Self::Bytes(b) => Cow::Owned(format!("bytes({})", bytes_to_hex(b))),
             a => a.string(),
         };
@@ -794,6 +793,28 @@ impl RuntimeValue {
         }
     }
 
+    /// Appends the text of a value that nests no others, as an array element.
+    pub(crate) fn write_scalar(&self, out: &mut String, debug: bool) {
+        match self {
+            Self::None if debug => out.push_str("None"),
+            Self::String(s) if debug => out.push_str(&format!("{s:?}")),
+            Self::Bytes(b) if debug => out.push_str(&format!("bytes({})", bytes_to_hex(b))),
+            value => out.push_str(&value.string()),
+        }
+    }
+
+    /// Whether arrays and dicts are nested more than `limit` levels deep.
+    pub fn nesting_exceeds(&self, limit: usize) -> bool {
+        traverse::walk(self, |value, depth| {
+            if depth >= limit && (value.is_array() || value.is_dict()) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
+    }
+
     #[inline(always)]
     fn string(&self) -> Cow<'_, str> {
         match self {
@@ -801,10 +822,7 @@ impl RuntimeValue {
             Self::Boolean(b) => Cow::Owned(b.to_string()),
             Self::String(s) => Cow::Owned(format!(r#""{}""#, s)),
             Self::Symbol(i) => Cow::Owned(format!(":{}", i)),
-            Self::Array(a) => Cow::Owned(format!(
-                "[{}]",
-                a.iter().map(|v| v.string()).collect::<Vec<Cow<str>>>().join(", ")
-            )),
+            Self::Array(_) | Self::Dict(_) => Cow::Owned(traverse::render(self, false)),
             Self::Markdown(m, ..) => Cow::Owned(m.to_string()),
             Self::None => Cow::Borrowed(""),
             Self::NativeFunction(_) => Cow::Borrowed("native_function"),
@@ -814,14 +832,6 @@ impl RuntimeValue {
             Self::Coroutine(_) | Self::WeakCoroutine(_) => Cow::Borrowed("coroutine"),
             #[cfg(any(feature = "file-io", feature = "http"))]
             Self::ReaderHandle(handle) => Cow::Borrowed(handle.kind().as_str()),
-            Self::Dict(map) => {
-                let items = map
-                    .iter()
-                    .map(|(k, v)| format!("\"{}\": {}", k, v.string()))
-                    .collect::<Vec<String>>()
-                    .join(", ");
-                Cow::Owned(format!("{{{}}}", items))
-            }
         }
     }
 
@@ -837,25 +847,16 @@ impl RuntimeValue {
 
     /// Replaces every non-finite number, including nested ones, with the result of `replace`.
     pub fn replace_non_finite(self, replace: &impl Fn(f64) -> RuntimeValue) -> RuntimeValue {
-        match self {
+        traverse::map_leaves(self, |value| match value {
             RuntimeValue::Number(n) if !n.is_finite() => replace(n.value()),
-            RuntimeValue::Array(arr) => RuntimeValue::Array(Shared::new(
-                Shared::unwrap_or_clone(arr)
-                    .into_iter()
-                    .map(|v| v.replace_non_finite(replace))
-                    .collect(),
-            )),
-            RuntimeValue::Dict(map) => RuntimeValue::Dict(Shared::new(
-                Shared::unwrap_or_clone(map)
-                    .into_iter()
-                    .map(|(k, v)| (k, v.replace_non_finite(replace)))
-                    .collect(),
-            )),
             other => other,
-        }
+        })
     }
 
     /// Converts the value to a JSON value; unrepresentable values become null.
+    ///
+    /// Recurses once per level of nesting, as does `serde_json`. Check
+    /// [`Self::nesting_exceeds`] with [`MAX_SERIALIZE_DEPTH`] first for untrusted values.
     pub fn to_json_value(self) -> serde_json::Value {
         use base64::Engine;
         match self {
@@ -898,6 +899,8 @@ impl RuntimeValue {
     }
 
     /// Converts the value to a CBOR value; unrepresentable values become null.
+    ///
+    /// Recurses once per level of nesting; see [`Self::to_json_value`].
     pub fn to_cbor_value(self) -> ciborium::Value {
         match self {
             RuntimeValue::None => ciborium::Value::Null,

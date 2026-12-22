@@ -3884,14 +3884,23 @@ fn node_from_runtime_value(value: &RuntimeValue) -> mq_markdown::Node {
     }
 }
 
+fn ensure_serializable_depth(value: &RuntimeValue) -> Result<(), Error> {
+    if value.nesting_exceeds(runtime_value::MAX_SERIALIZE_DEPTH) {
+        return Err(Error::Runtime(format!(
+            "value is nested deeper than {} levels",
+            runtime_value::MAX_SERIALIZE_DEPTH
+        )));
+    }
+    Ok(())
+}
+
 fn flatten_into_nodes(value: &RuntimeValue, out: &mut Vec<mq_markdown::Node>) {
-    match value {
-        RuntimeValue::Array(values) => {
-            for value in values.iter() {
-                flatten_into_nodes(value, out);
-            }
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            RuntimeValue::Array(values) => pending.extend(values.iter().rev()),
+            _ => out.push(node_from_runtime_value(value)),
         }
-        _ => out.push(node_from_runtime_value(value)),
     }
 }
 
@@ -4922,6 +4931,7 @@ fn _toon_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
 fn _toon_stringify_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [value] => {
+            ensure_serializable_depth(value)?;
             let json_value = std::mem::take(value)
                 .replace_non_finite(&|_| RuntimeValue::NONE)
                 .to_json_value();
@@ -5005,6 +5015,7 @@ fn _cbor_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
 fn _cbor_stringify_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [value] => {
+            ensure_serializable_depth(value)?;
             let cbor_value = std::mem::take(value).to_cbor_value();
             let mut buf = Vec::new();
             ciborium::into_writer(&cbor_value, &mut buf)
