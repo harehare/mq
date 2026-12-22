@@ -212,7 +212,8 @@ def toml_to_markdown_table(data):
     _create_simple_markdown_table(data)
 end
 
-# Converts a data structure to a TOML front matter string.
+# Converts a data structure to a TOML front matter node.
+# Use `to_string` to get it as text, e.g. to concatenate it with a body.
 #
 # Example:
 # ```
@@ -222,7 +223,7 @@ end
 # +++
 # ```
 #
-# Returns: string
+# Returns: markdown
 def to_frontmatter(data):
-  "+++\n" + toml_stringify(data) + "\n+++"
+  first(to_markdown("+++\n" + toml_stringify(data) + "\n+++"))
 end

@@ -43,7 +43,8 @@ end
 def test_to_frontmatter():
   let input = {title: "title", date: "2024-06-01", tags: ["test", "yaml"], draft: false}
   | let result = yaml::to_frontmatter(input)
-  | assert_eq(result, "---\ntitle: title\ndate: 2024-06-01\ntags:\n  - test\n  - yaml\ndraft: false\n---")
+  | assert(is_yaml(result))
+  | assert_eq(to_string(result), "---\ntitle: title\ndate: 2024-06-01\ntags:\n  - test\n  - yaml\ndraft: false\n---")
 end
 
 def test_yaml_stringify_no_trailing_space():
