@@ -7484,6 +7484,7 @@ fn repeat(value: &mut RuntimeValue, n: usize) -> Result<RuntimeValue, Error> {
             }
             Ok(RuntimeValue::Bytes(repeated.into()))
         }
+        RuntimeValue::None => Ok(RuntimeValue::NONE),
         _ => Err(Error::InvalidTypes(
             constants::builtins::MUL.to_string(),
             vec![std::mem::take(value), RuntimeValue::Number(n.into())],

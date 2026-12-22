@@ -1387,6 +1387,7 @@ fn arithmetic_does_not_convert_operands(#[case] code: &str) {
 #[case::div_none("is_none(None / 0)")]
 #[case::mod_none("is_none(5 % None)")]
 #[case::mul_repeat(r#"2 * "ab" == "abab""#)]
+#[case::repeat_none("is_none(repeat(None, 3))")]
 fn arithmetic_with_none_and_repetition(#[case] code: &str) {
     assert_eq!(run(code), RuntimeValue::from(true), "{code}");
 }
