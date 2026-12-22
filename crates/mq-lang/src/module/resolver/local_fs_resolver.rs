@@ -29,14 +29,14 @@ impl Default for LocalFsModuleResolver {
 
 impl ModuleResolver for LocalFsModuleResolver {
     fn resolve(&self, module_name: &str) -> Result<String, ModuleError> {
-        let file_path = self.search(module_name)?;
-        self.io
-            .read_to_string(&file_path)
-            .map_err(|e| ModuleError::IOError(Cow::Owned(e.to_string())))
+        match self.search(module_name)? {
+            (_, Some(content)) => Ok(content),
+            (path, None) => self.read(&path),
+        }
     }
 
     fn get_path(&self, module_name: &str) -> Result<String, ModuleError> {
-        let file_path = self.search(module_name)?;
+        let (file_path, _) = self.search(module_name)?;
         Ok(file_path.to_str().unwrap_or_default().to_string())
     }
 
@@ -112,7 +112,14 @@ impl LocalFsModuleResolver {
             .find(|p| self.io.exists(p).unwrap_or(false))
     }
 
-    fn search(&self, name: &str) -> Result<PathBuf, ModuleError> {
+    fn read(&self, path: &Path) -> Result<String, ModuleError> {
+        self.io
+            .read_to_string(path)
+            .map_err(|e| ModuleError::IOError(Cow::Owned(e.to_string())))
+    }
+
+    /// The module's path, with its contents if they were already read to check for shadowing.
+    fn search(&self, name: &str) -> Result<(PathBuf, Option<String>), ModuleError> {
         let found = self
             .find(name, &self.directories()?)
             .ok_or_else(|| ModuleError::NotFound(Cow::Owned(Self::module_file_name(name))))?;
@@ -121,27 +128,30 @@ impl LocalFsModuleResolver {
         if self.paths.is_none() {
             let vendor = self.expand([VENDOR_PATH])?;
             if vendor.iter().any(|dir| found.starts_with(dir)) {
-                self.check_shadowing(name, &found, &self.expand(USER_PATHS)?)?;
+                let content = self.check_shadowing(name, &found, &self.expand(USER_PATHS)?)?;
+                return Ok((found, content));
             }
         }
 
-        Ok(found)
+        Ok((found, None))
     }
 
     /// Fails if `user_dirs` have a module of the same name as `vendored` with different contents,
     /// so that the current directory cannot silently replace a user's module.
-    fn check_shadowing(&self, name: &str, vendored: &Path, user_dirs: &[PathBuf]) -> Result<(), ModuleError> {
+    /// Returns the compared contents of `vendored`, which the caller must use instead of rereading.
+    fn check_shadowing(
+        &self,
+        name: &str,
+        vendored: &Path,
+        user_dirs: &[PathBuf],
+    ) -> Result<Option<String>, ModuleError> {
         let Some(user) = self.find(name, user_dirs) else {
-            return Ok(());
-        };
-        let read = |path: &Path| {
-            self.io
-                .read_to_string(path)
-                .map_err(|e| ModuleError::IOError(Cow::Owned(e.to_string())))
+            return Ok(None);
         };
 
-        if read(vendored)? == read(&user)? {
-            return Ok(());
+        let content = self.read(vendored)?;
+        if content == self.read(&user)? {
+            return Ok(Some(content));
         }
 
         Err(ModuleError::Ambiguous {
@@ -285,7 +295,13 @@ mod tests {
         }
 
         let result = LocalFsModuleResolver::default().check_shadowing("a", &vendored, &[user.path().to_path_buf()]);
-        assert_eq!(matches!(result, Err(ModuleError::Ambiguous { .. })), ambiguous);
+        match result {
+            Ok(content) => {
+                assert!(!ambiguous);
+                assert_eq!(content, user_content.map(|_| "def a(): 1;".to_string()));
+            }
+            Err(e) => assert!(ambiguous && matches!(e, ModuleError::Ambiguous { .. })),
+        }
     }
 
     #[test]
