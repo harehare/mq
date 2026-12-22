@@ -5,6 +5,7 @@ use crate::{
     ast::{constants, parser::MAX_PARSE_DEPTH},
     cst::node::{ArgList, BinaryOp, Elifs, UnaryOp},
     selector::{Selector, postfix_key},
+    tree_height::{Enclosing, TreeHeight},
 };
 use smol_str::SmolStr;
 use thin_vec::thin_vec;
@@ -149,8 +150,8 @@ pub struct Parser<'a> {
     /// Set while parsing the selector that follows an attribute selector, which ends the chain.
     in_selector_tail: bool,
     depth: usize,
-    /// Deepest tree level of the expression being parsed.
-    height: usize,
+    /// Height of the tree built so far; see [`TreeHeight`].
+    tree_height: TreeHeight,
 }
 
 impl<'a> Parser<'a> {
@@ -163,7 +164,7 @@ impl<'a> Parser<'a> {
             errors: ErrorReporter::new(100),
             in_selector_tail: false,
             depth: 0,
-            height: 0,
+            tree_height: TreeHeight::new(0),
         }
     }
 
@@ -478,7 +479,7 @@ impl<'a> Parser<'a> {
             let operator_token = self.advance_or_eof()?;
             let binary_op = Self::token_kind_to_binary_op(&operator_token.kind)
                 .ok_or_else(|| ParseError::UnexpectedToken(self.shared(operator_token)))?;
-            let lhs_height = std::mem::replace(&mut self.height, self.depth);
+            let lhs_height = self.tree_height.begin(self.depth);
             let is_assignment = binary_op.is_assignment();
             let op_trailing_trivia = self.parse_trailing_trivia();
 
@@ -537,10 +538,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_equality_expr(&mut self, leading_trivia: TriviaList, root: bool) -> Result<Shared<Node>, ParseError> {
-        let outer_height = std::mem::replace(&mut self.height, self.depth);
+        let outer = self.tree_height.begin(self.depth);
         let lhs = self.parse_primary_expr(leading_trivia, root)?;
         let lhs = self.parse_binary_expr(lhs, 0, root)?;
-        self.height = self.height.max(outer_height);
+        self.tree_height.end(outer);
 
         if self.try_next_token(|kind| matches!(kind, TokenKind::As)) {
             let as_leading_trivia = self.parse_leading_trivia();
@@ -586,17 +587,16 @@ impl<'a> Parser<'a> {
             return Err(ParseError::TooDeeplyNested(token, MAX_PARSE_DEPTH));
         }
         self.depth += 1;
-        let outer_height = std::mem::replace(&mut self.height, self.depth);
+        let outer = self.tree_height.begin(self.depth);
         let result = parse(self);
-        self.height = self.height.max(outer_height);
+        self.tree_height.end(outer);
         self.depth -= 1;
         result
     }
 
-    /// Accounts for a node placed above the current expression and its sibling of `sibling_height`.
-    fn grow(&mut self, sibling_height: usize, token: &Token) -> Result<(), ParseError> {
-        self.height = self.height.max(sibling_height) + 1;
-        if self.height > MAX_PARSE_DEPTH {
+    /// Accounts for a node placed above the current expression and its `sibling`.
+    fn grow(&mut self, sibling: Enclosing, token: &Token) -> Result<(), ParseError> {
+        if !self.tree_height.wrap(sibling) {
             return Err(ParseError::TooDeeplyNested(self.shared(token), MAX_PARSE_DEPTH));
         }
         Ok(())
@@ -604,7 +604,10 @@ impl<'a> Parser<'a> {
 
     fn grow_at_cursor(&mut self) -> Result<(), ParseError> {
         match self.tokens.get(self.pos.saturating_sub(1)) {
-            Some(token) => self.grow(self.depth, token),
+            Some(token) if !self.tree_height.wrap_at(self.depth) => {
+                Err(ParseError::TooDeeplyNested(self.shared(token), MAX_PARSE_DEPTH))
+            }
+            Some(_) => Ok(()),
             None => Ok(()),
         }
     }

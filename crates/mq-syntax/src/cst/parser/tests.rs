@@ -8694,7 +8694,8 @@ fn test_suppress_error_after_call_on_result(#[case] code: &str) {
 fn test_too_deep_tree_reports_error(#[case] source: String) {
     // Debug frames are much larger than release ones, so debug builds get more room.
     let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
-    let errors = std::thread::Builder::new()
+    // `ParseError` holds `Rc` tokens, so inspect it inside the thread.
+    let (too_deep, first_error) = std::thread::Builder::new()
         .stack_size(stack_size)
         .spawn(move || {
             let tokens = Lexer::new(crate::lexer::Options {
@@ -8703,16 +8704,16 @@ fn test_too_deep_tree_reports_error(#[case] source: String) {
             })
             .tokenize(&source, TOP_LEVEL_MODULE_ID)
             .unwrap();
-            Parser::new(&tokens).parse().1.to_vec()
+            let errors = Parser::new(&tokens).parse().1.to_vec();
+            (
+                errors
+                    .iter()
+                    .any(|error| matches!(error, ParseError::TooDeeplyNested(..))),
+                format!("{:?}", errors.first()),
+            )
         })
         .unwrap()
         .join()
         .expect("parser must not overflow the stack");
-    assert!(
-        errors
-            .iter()
-            .any(|error| matches!(error, ParseError::TooDeeplyNested(..))),
-        "{:?}",
-        errors.first()
-    );
+    assert!(too_deep, "{first_error}");
 }
