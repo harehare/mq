@@ -23,7 +23,7 @@ use crate::atomic_output::{AtomicOutput, ClobberMode, OutputSink, OutputState};
 use crate::grep;
 use crate::output::csv::{runtime_values_to_csv, runtime_values_to_tsv};
 use crate::output::is_unmatched;
-use crate::terminal::{Filter, TerminalWriter};
+use crate::terminal::{Filter, TerminalWriter, stdout_is_terminal};
 use exit_status::{ExitReason, HAD_RESULT, ReadFailure};
 use mq_help as help;
 use stream::{BlockGap, StreamBlocks};
@@ -3812,7 +3812,7 @@ impl Cli {
             ColorChoice::Always => true,
             ColorChoice::Auto => {
                 self.output.output_file.is_none()
-                    && io::stdout().is_terminal()
+                    && stdout_is_terminal()
                     && std::env::var("TERM").map_or(true, |t| t != "dumb")
             }
         }

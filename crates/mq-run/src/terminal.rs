@@ -10,6 +10,12 @@ const ESC: u8 = 0x1b;
 /// Lead byte of the UTF-8 encoding of U+0080 to U+00BF.
 const C1_LEAD: u8 = 0xc2;
 
+/// Cached, as `--stream` asks for every result.
+pub(crate) fn stdout_is_terminal() -> bool {
+    static IS_TERMINAL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| io::stdout().is_terminal());
+    *IS_TERMINAL
+}
+
 /// How text bound for a stream is treated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filter {
@@ -24,7 +30,7 @@ pub(crate) enum Filter {
 impl Filter {
     /// `Off` unless stdout is a terminal.
     pub(crate) fn stdout(raw: bool, color: bool) -> Self {
-        Self::new(raw, io::stdout().is_terminal(), color)
+        Self::new(raw, stdout_is_terminal(), color)
     }
 
     /// `Off` unless stderr is a terminal.
