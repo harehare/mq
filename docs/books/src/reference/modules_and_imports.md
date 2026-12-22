@@ -72,11 +72,14 @@ The import directive searches for .mq files in the following locations:
 
 - `$ORIGIN/vendor` - Vendored modules in the current directory
 - `$HOME/.mq` - User's home directory mq folder
-- `$ORIGIN/../lib/mq` - Library directory relative to the source file
-- `$ORIGIN/../lib` - Parent lib directory relative to the source file
-- `$ORIGIN` - Current directory relative to the source file
+- `$HOME/.config/mq` - Modules saved with `mq module add --global`
+- `$ORIGIN` - The current directory
 
 In each directory, `import "name"` resolves `name.mq` first, then `name/name.mq`.
+
+If a module in `./vendor` and one of the same name in `~/.mq` or `~/.config/mq` have different contents,
+the import fails, so that a directory you run `mq` in cannot silently replace your module.
+Choose one with `-L`, which replaces the default locations: `-L vendor` or `-L ~/.config/mq`.
 
 ```mq
 import "module_name"
@@ -549,7 +552,7 @@ Import a saved module by name:
 import "kdl"
 ```
 
-`./vendor` is searched before `~/.config/mq`, so a project can pin a version that differs from the global one.
+To use a project's version that differs from the global one, pass `-L vendor`.
 Prefer `./vendor` with a committed `mq.lock` for anything a team must reproduce. Imports of global modules are
 not checked against `~/.config/mq/mq.lock` at run time; use `mq module check --global`.
 
