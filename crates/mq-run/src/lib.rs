@@ -59,6 +59,7 @@ pub mod cli;
 pub(crate) mod grep;
 pub(crate) mod os_sandbox;
 pub(crate) mod output;
+pub(crate) mod terminal;
 
 #[cfg(feature = "debugger")]
 /// Interactive debugger.

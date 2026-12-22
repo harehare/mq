@@ -1,5 +1,6 @@
 //! `mq module search`: query the published module index.
 use super::Cli;
+use crate::terminal::Filter;
 use colored::Colorize;
 use miette::{IntoDiagnostic, WrapErr, bail, miette};
 use mq_lang::UreqFetcher;
@@ -208,13 +209,15 @@ impl Cli {
             .map(|e| index.category_label(&e.category).chars().count())
             .max()
             .unwrap_or(0);
+        // The index is third-party text.
+        let terminal = Filter::stdout(false, false);
         for entry in found {
             let label = index.category_label(&entry.category);
             println!(
                 "{}  {}  {}",
                 format!("{:<repo_width$}", entry.repo).bold().cyan(),
                 format!("{label:<label_width$}").dimmed(),
-                plain_text(&entry.description)
+                terminal.apply(&plain_text(&entry.description))
             );
         }
         Ok(())
