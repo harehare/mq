@@ -7776,6 +7776,22 @@ fn test_error_reporter_error_ranges() {
     assert_eq!(ranges[2].1.end.column, 6);
 }
 
+#[rstest]
+#[case::trailing_newline("let x = 1 +\n", 1, 11)]
+#[case::trailing_blank_line("let x = 1 +\n\n", 2, 1)]
+#[case::multibyte_utf8("let x = \"\u{00e9}\" +\n", 1, 13)]
+#[case::leading_bom("\u{feff}let x = 1 +\n", 1, 11)]
+#[case::empty("", 1, 1)]
+fn test_error_reporter_eof_fallback_range(#[case] text: &str, #[case] line: u32, #[case] column: u32) {
+    let mut reporter = ErrorReporter::new(100);
+    reporter.report(ParseError::UnexpectedEOFDetected);
+
+    let ranges = reporter.error_ranges(text);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].1.start, Position { line, column });
+    assert_eq!(ranges[0].1.end, Position { line, column });
+}
+
 #[test]
 fn test_error_reporter_diagnostics_carries_hints_and_ranges() {
     let text = "def foo():\n bar()\n";

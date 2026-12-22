@@ -115,9 +115,16 @@ impl ErrorReporter {
     /// Range of `error`, falling back to the end of `text` for end-of-input errors.
     fn error_range(error: &ParseError, text: &str) -> Range {
         error.range().unwrap_or_else(|| {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            let mut line_count = 0u32;
+            let mut last_line = "";
+            for line in text.lines() {
+                line_count += 1;
+                last_line = line;
+            }
             let end = Position {
-                line: text.lines().count() as u32,
-                column: text.lines().last().map(|line| line.len() as u32).unwrap_or(0),
+                line: line_count.max(1),
+                column: (last_line.chars().count() as u32).max(1),
             };
             Range { start: end, end }
         })
