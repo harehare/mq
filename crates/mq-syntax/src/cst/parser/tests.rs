@@ -1,6 +1,6 @@
 use std::vec;
 
-use crate::{lexer::token::StringSegment, range::Range};
+use crate::{Lexer, TOP_LEVEL_MODULE_ID, lexer::token::StringSegment, range::Range};
 
 use super::*;
 use crate::cst::node::BinaryOp;
@@ -8680,5 +8680,39 @@ fn test_suppress_error_after_call_on_result(#[case] code: &str) {
     assert!(
         matches!(last.token.as_ref().map(|t| &t.kind), Some(TokenKind::Question)),
         "{code}"
+    );
+}
+
+#[rstest]
+#[case::add(format!("1{}", " + 1".repeat(100_000)))]
+#[case::and(format!("true{}", " && true".repeat(100_000)))]
+#[case::dynamic_call(format!("(f){}", "()".repeat(100_000)))]
+#[case::paren(format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000)))]
+#[case::array_pattern(format!("let {}x{} = 1", "[".repeat(100_000), "]".repeat(100_000)))]
+#[case::index(format!("a{}", "[0]".repeat(100_000)))]
+#[case::interpolation(format!("s\"${{{}1{}}}\"", "(".repeat(100_000), ")".repeat(100_000)))]
+fn test_too_deep_tree_reports_error(#[case] source: String) {
+    // Debug frames are much larger than release ones, so debug builds get more room.
+    let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
+    let errors = std::thread::Builder::new()
+        .stack_size(stack_size)
+        .spawn(move || {
+            let tokens = Lexer::new(crate::lexer::Options {
+                ignore_errors: true,
+                include_spaces: true,
+            })
+            .tokenize(&source, TOP_LEVEL_MODULE_ID)
+            .unwrap();
+            Parser::new(&tokens).parse().1.to_vec()
+        })
+        .unwrap()
+        .join()
+        .expect("parser must not overflow the stack");
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error, ParseError::TooDeeplyNested(..))),
+        "{:?}",
+        errors.first()
     );
 }

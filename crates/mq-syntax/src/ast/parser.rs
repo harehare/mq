@@ -18,7 +18,8 @@ use super::{Program, TokenId};
 
 type IfExpr = (Option<Shared<Node>>, Shared<Node>);
 
-/// Maximum expression nesting depth accepted by the parser.
+/// Maximum syntax tree height accepted by the parser. Nesting and operator or call chains
+/// both add to it, which bounds the recursion of everything that walks the tree.
 pub(crate) const MAX_PARSE_DEPTH: usize = 512;
 
 /// How a program ends.
@@ -47,6 +48,8 @@ pub struct Parser<'a, 'alloc> {
     token_arena: &'alloc mut Arena<Token>,
     module_id: ModuleId,
     depth: usize,
+    /// Deepest tree level of the expression being parsed.
+    height: usize,
 }
 
 impl<'a, 'alloc> Parser<'a, 'alloc> {
@@ -65,6 +68,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             token_arena,
             module_id,
             depth: 0,
+            height: 0,
         }
     }
 
@@ -390,6 +394,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
 
             let operator_token = parser.next_or_eof()?;
             let operator_token_id = parser.alloc_token(operator_token);
+            let lhs_height = std::mem::replace(&mut parser.height, parser.depth);
 
             let rhs_token = match parser.tokens.next() {
                 Some(t) if t.kind == TokenKind::Eof => {
@@ -412,6 +417,8 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                     break;
                 }
             }
+
+            parser.grow(lhs_height, operator_token)?;
 
             lhs = match kind {
                 TokenKind::Equal => parser.create_assign(&lhs, rhs, operator_token_id)?,
@@ -496,8 +503,10 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
     }
 
     fn parse_equality_expr(&mut self, initial_token: &Token) -> Result<Shared<Node>, SyntaxError> {
+        let outer_height = std::mem::replace(&mut self.height, self.depth);
         let lhs = self.parse_primary_expr(initial_token)?;
         let lhs = Self::parse_binary_op(self, 0, lhs)?;
+        self.height = self.height.max(outer_height);
 
         if let Some(token) = self.tokens.peek()
             && matches!(token.kind, TokenKind::As)
@@ -531,13 +540,33 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
 
     /// Every recursive path in the grammar goes through here, so the depth limit is enforced once.
     fn parse_primary_expr(&mut self, token: &Token) -> Result<Shared<Node>, SyntaxError> {
+        self.nested(token, |parser| parser.parse_primary_expr_inner(token))
+    }
+
+    /// Runs `parse` one nesting level down.
+    fn nested<T>(
+        &mut self,
+        token: &Token,
+        parse: impl FnOnce(&mut Self) -> Result<T, SyntaxError>,
+    ) -> Result<T, SyntaxError> {
         if self.depth >= MAX_PARSE_DEPTH {
             return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
         }
         self.depth += 1;
-        let result = self.parse_primary_expr_inner(token);
+        let outer_height = std::mem::replace(&mut self.height, self.depth);
+        let result = parse(self);
+        self.height = self.height.max(outer_height);
         self.depth -= 1;
         result
+    }
+
+    /// Accounts for a node placed above the current expression and its sibling of `sibling_height`.
+    fn grow(&mut self, sibling_height: usize, token: &Token) -> Result<(), SyntaxError> {
+        self.height = self.height.max(sibling_height) + 1;
+        if self.height > MAX_PARSE_DEPTH {
+            return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
+        }
+        Ok(())
     }
 
     fn parse_primary_expr_inner(&mut self, token: &Token) -> Result<Shared<Node>, SyntaxError> {
@@ -1424,13 +1453,9 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
         target_node: Shared<Node>,
         original_token: &Token,
     ) -> Result<Shared<Node>, SyntaxError> {
-        if self.depth >= MAX_PARSE_DEPTH {
-            return Err(SyntaxError::TooDeeplyNested(original_token.clone(), MAX_PARSE_DEPTH));
-        }
-        self.depth += 1;
-        let result = self.parse_bracket_access_inner(target_node, original_token);
-        self.depth -= 1;
-        result
+        self.nested(original_token, |parser| {
+            parser.parse_bracket_access_inner(target_node, original_token)
+        })
     }
 
     fn parse_bracket_access_inner(
@@ -1642,6 +1667,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
         loop {
             if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LParen)) {
                 let args = self.parse_args()?;
+                self.grow(self.depth, original_token)?;
                 current = Shared::new(Node {
                     token_id: self.alloc_token(original_token),
                     expr: Expr::CallDynamic(current, args),
@@ -1649,6 +1675,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             } else if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LBracket)) {
                 current = self.parse_bracket_access(current, original_token)?;
             } else if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::Selector(s)) if s.len() > 1) {
+                self.grow(self.depth, original_token)?;
                 current = self.parse_attribute_access(current)?;
             } else {
                 break;
@@ -2057,13 +2084,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             Some(t) => t,
             None => return Err(SyntaxError::UnexpectedEOFDetected(self.module_id)),
         };
-        if self.depth >= MAX_PARSE_DEPTH {
-            return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
-        }
-        self.depth += 1;
-        let result = self.parse_single_pattern_inner(token);
-        self.depth -= 1;
-        result
+        self.nested(token, |parser| parser.parse_single_pattern_inner(token))
     }
 
     fn parse_single_pattern_inner(&mut self, token: &Token) -> Result<Pattern, SyntaxError> {
@@ -2429,7 +2450,9 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
 
                             let mut parser = Parser::new(tokens.iter(), self.token_arena, token.module_id);
                             parser.depth = self.depth;
+                            parser.height = self.depth;
                             let expr_node = parser.parse_expr_from_tokens()?;
+                            self.height = self.height.max(parser.height);
                             // Nothing may follow the expression or pipeline.
                             if let Some(rest) = parser.tokens.peek()
                                 && rest.kind != TokenKind::Eof

@@ -6898,6 +6898,40 @@ fn test_long_index_chain_returns_error() {
     );
 }
 
+fn chain(head: &str, link: &str, links: usize) -> String {
+    format!("{head}{}", link.repeat(links))
+}
+
+#[rstest]
+#[case::add("1", " + 1")]
+#[case::and("true", " && true")]
+#[case::or("true", " || true")]
+#[case::coalesce("1", " ?? 1")]
+#[case::mixed_precedence("1", " + 1 * 1")]
+#[case::dynamic_call("(f)", "()")]
+#[case::attr("[1]", ".value")]
+fn test_chain_length_is_limited(#[case] head: &str, #[case] link: &str) {
+    let within = chain(head, link, MAX_PARSE_DEPTH / 2);
+    let beyond = chain(head, link, MAX_PARSE_DEPTH * 100);
+    let (within_result, beyond_result) =
+        on_small_stack(move || (parse_source(&within).map(|_| ()), parse_source(&beyond).map(|_| ())));
+    assert!(within_result.is_ok(), "{within_result:?}");
+    assert!(
+        matches!(beyond_result, Err(SyntaxError::TooDeeplyNested(_, MAX_PARSE_DEPTH))),
+        "expected TooDeeplyNested, got {beyond_result:?}"
+    );
+}
+
+#[rstest]
+#[case::sibling_chains(format!("[{}]", vec![chain("1", " + 1", 300); 4].join(", ")), true)]
+#[case::sibling_operands(chain("1 + 1", " + 1 * 1", MAX_PARSE_DEPTH - 10), true)]
+#[case::grouped_chains((0..4).fold("1".to_string(), |inner, _| format!("({})", chain(&inner, " + 1", 200))), false)]
+#[case::chain_in_right_operand(format!("1 + ({}) + 1", chain("1", " + 1", MAX_PARSE_DEPTH)), false)]
+fn test_tree_height_is_limited(#[case] source: String, #[case] accepted: bool) {
+    let result = on_small_stack(move || parse_source(&source).map(|_| ()));
+    assert_eq!(result.is_ok(), accepted, "{result:?}");
+}
+
 #[test]
 fn test_interpolated_expr_nesting_reports_nesting_error() {
     let n = MAX_PARSE_DEPTH * 2;

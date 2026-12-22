@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, fmt::Display};
 
 use crate::{
     Position, Range, Shared, Token, TokenKind,
-    ast::constants,
+    ast::{constants, parser::MAX_PARSE_DEPTH},
     cst::node::{ArgList, BinaryOp, Elifs, UnaryOp},
     selector::{Selector, postfix_key},
 };
@@ -148,6 +148,9 @@ pub struct Parser<'a> {
     errors: ErrorReporter,
     /// Set while parsing the selector that follows an attribute selector, which ends the chain.
     in_selector_tail: bool,
+    depth: usize,
+    /// Deepest tree level of the expression being parsed.
+    height: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -159,6 +162,8 @@ impl<'a> Parser<'a> {
             pos: 0,
             errors: ErrorReporter::new(100),
             in_selector_tail: false,
+            depth: 0,
+            height: 0,
         }
     }
 
@@ -473,6 +478,7 @@ impl<'a> Parser<'a> {
             let operator_token = self.advance_or_eof()?;
             let binary_op = Self::token_kind_to_binary_op(&operator_token.kind)
                 .ok_or_else(|| ParseError::UnexpectedToken(self.shared(operator_token)))?;
+            let lhs_height = std::mem::replace(&mut self.height, self.depth);
             let is_assignment = binary_op.is_assignment();
             let op_trailing_trivia = self.parse_trailing_trivia();
 
@@ -503,6 +509,8 @@ impl<'a> Parser<'a> {
                 }
             }
 
+            self.grow(lhs_height, operator_token)?;
+
             let node_kind = if is_assignment {
                 NodeKind::Assign {
                     op: binary_op,
@@ -529,8 +537,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_equality_expr(&mut self, leading_trivia: TriviaList, root: bool) -> Result<Shared<Node>, ParseError> {
+        let outer_height = std::mem::replace(&mut self.height, self.depth);
         let lhs = self.parse_primary_expr(leading_trivia, root)?;
         let lhs = self.parse_binary_expr(lhs, 0, root)?;
+        self.height = self.height.max(outer_height);
 
         if self.try_next_token(|kind| matches!(kind, TokenKind::As)) {
             let as_leading_trivia = self.parse_leading_trivia();
@@ -566,6 +576,40 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_primary_expr(&mut self, leading_trivia: TriviaList, root: bool) -> Result<Shared<Node>, ParseError> {
+        self.nested(|parser| parser.parse_primary_expr_inner(leading_trivia, root))
+    }
+
+    /// Runs `parse` one nesting level down.
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T, ParseError>) -> Result<T, ParseError> {
+        if self.depth >= MAX_PARSE_DEPTH {
+            let token = self.shared(self.peek_token()?);
+            return Err(ParseError::TooDeeplyNested(token, MAX_PARSE_DEPTH));
+        }
+        self.depth += 1;
+        let outer_height = std::mem::replace(&mut self.height, self.depth);
+        let result = parse(self);
+        self.height = self.height.max(outer_height);
+        self.depth -= 1;
+        result
+    }
+
+    /// Accounts for a node placed above the current expression and its sibling of `sibling_height`.
+    fn grow(&mut self, sibling_height: usize, token: &Token) -> Result<(), ParseError> {
+        self.height = self.height.max(sibling_height) + 1;
+        if self.height > MAX_PARSE_DEPTH {
+            return Err(ParseError::TooDeeplyNested(self.shared(token), MAX_PARSE_DEPTH));
+        }
+        Ok(())
+    }
+
+    fn grow_at_cursor(&mut self) -> Result<(), ParseError> {
+        match self.tokens.get(self.pos.saturating_sub(1)) {
+            Some(token) => self.grow(self.depth, token),
+            None => Ok(()),
+        }
+    }
+
+    fn parse_primary_expr_inner(&mut self, leading_trivia: TriviaList, root: bool) -> Result<Shared<Node>, ParseError> {
         let token = self.peek().ok_or(ParseError::UnexpectedEOFDetected)?;
 
         match &token.kind {
@@ -829,7 +873,11 @@ impl<'a> Parser<'a> {
     }
 
     // Parses bracket access operations recursively to handle nested access like arr[0][1][2]
-    fn parse_bracket_access(&mut self, mut node: Node) -> Result<Shared<Node>, ParseError> {
+    fn parse_bracket_access(&mut self, node: Node) -> Result<Shared<Node>, ParseError> {
+        self.nested(|parser| parser.parse_bracket_access_inner(node))
+    }
+
+    fn parse_bracket_access_inner(&mut self, mut node: Node) -> Result<Shared<Node>, ParseError> {
         // A qualified access (`module::func()[0]`) stays whole as the first child of a nameless
         // `Call`, as in `parse_postfix_chain`. Merging its items into the `Call` would turn
         // `module` into a call name and lose the `module::member` structure that name
@@ -939,6 +987,7 @@ impl<'a> Parser<'a> {
                 let leading_trivia = current.leading_trivia.clone();
                 let args = self.parse_args()?;
                 let token = Self::open_paren_token(&args);
+                self.grow_at_cursor()?;
                 current = Shared::new(Node {
                     kind: NodeKind::CallDynamic { callee: current, args },
                     token,
@@ -947,6 +996,7 @@ impl<'a> Parser<'a> {
                 });
             } else if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LBracket)) {
                 // Wrap current as first child of a new Call node, then parse bracket access
+                self.grow_at_cursor()?;
                 let wrapper = Node {
                     kind: NodeKind::Call {
                         args: std::iter::once(current).collect(),
@@ -958,6 +1008,7 @@ impl<'a> Parser<'a> {
                 current = self.parse_bracket_access(wrapper)?;
             } else if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::Selector(s)) if s.len() > 1) {
                 // Attribute access on the expression: `[1].row`, `{"a": 1}.attr`.
+                self.grow_at_cursor()?;
                 let mut wrapper = Node {
                     kind: NodeKind::Call {
                         args: std::iter::once(current).collect(),
@@ -1916,7 +1967,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
 
-            let (nodes, errors) = Parser::new(&tokens).parse();
+            let mut parser = Parser::new(&tokens);
+            parser.depth = self.depth;
+            let (nodes, errors) = parser.parse();
             for error in errors.to_vec() {
                 self.errors.report(error);
             }
@@ -2375,6 +2428,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_single_pattern(&mut self, leading_trivia: TriviaList) -> Result<Shared<Node>, ParseError> {
+        self.nested(|parser| parser.parse_single_pattern_inner(leading_trivia))
+    }
+
+    fn parse_single_pattern_inner(&mut self, leading_trivia: TriviaList) -> Result<Shared<Node>, ParseError> {
         let token = self.shared(self.peek_token()?);
 
         match &token.kind {

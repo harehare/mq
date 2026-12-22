@@ -372,10 +372,10 @@ impl Diagnostic for Error {
                 "An expression was expected here. Check for incomplete expressions after operators or keywords.",
             )),
             InnerError::Syntax(SyntaxError::TooDeeplyNested(_, _)) => Some(Cow::Borrowed(
-                "Reduce the nesting of parentheses, brackets, or blocks in this expression.",
+                "Reduce the nesting of parentheses, brackets, or blocks, or split long operator chains.",
             )),
             InnerError::Module(ModuleError::SyntaxError(SyntaxError::TooDeeplyNested(_, _))) => Some(Cow::Borrowed(
-                "Reduce the nesting of parentheses, brackets, or blocks in this expression.",
+                "Reduce the nesting of parentheses, brackets, or blocks, or split long operator chains.",
             )),
             InnerError::Syntax(SyntaxError::UnmatchedEnd(_)) => Some(Cow::Borrowed(UNMATCHED_END_HELP)),
             InnerError::Runtime(RuntimeError::UserDefined { .. }) => {
