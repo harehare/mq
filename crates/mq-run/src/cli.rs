@@ -3480,6 +3480,7 @@ impl Cli {
 
             if let Some(blocks) = &mut blocks
                 && StreamBlocks::can_reread(file.as_deref())
+                && Self::may_define_references(reader_file.as_ref())?
             {
                 Self::read_lines(reader_file.as_ref(), |_, line| {
                     blocks.scan(&line);
@@ -3568,11 +3569,29 @@ impl Cli {
         Ok(())
     }
 
+    /// Every definition has `]:`, so a file without it has no references to collect up front.
+    fn may_define_references(file: Option<&PathBuf>) -> miette::Result<bool> {
+        for line in Self::open_lines(file)? {
+            if line?.contains("]:") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn read_lines<F>(file: Option<&PathBuf>, mut process: F) -> miette::Result<()>
     where
         F: FnMut(usize, String) -> miette::Result<()>,
     {
-        let wrap = |e: miette::Report| match file {
+        for (i, line) in Self::open_lines(file)?.enumerate() {
+            process(i + 1, line?)?;
+        }
+        Ok(())
+    }
+
+    /// The decoded lines of `file`, or of stdin.
+    fn open_lines(file: Option<&PathBuf>) -> miette::Result<impl Iterator<Item = miette::Result<String>> + '_> {
+        let wrap = move |e: miette::Report| match file {
             Some(f) => e.wrap_err(ReadFailure(f.clone())),
             None => e,
         };
@@ -3584,10 +3603,9 @@ impl Cli {
             )),
             None => Box::new(io::stdin().lock()),
         };
-        for (i, line) in text_input::lines(reader).map_err(wrap)?.enumerate() {
-            process(i + 1, line.map_err(wrap)?)?;
-        }
-        Ok(())
+        Ok(text_input::lines(reader)
+            .map_err(wrap)?
+            .map(move |line| line.map_err(wrap)))
     }
 
     fn is_binary_format(&self) -> bool {

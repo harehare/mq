@@ -2974,6 +2974,23 @@ fn test_stream_utf16_bom_is_decoded(#[case] bom: &[u8], #[case] to_bytes: fn(u16
         .stdout("# あ\n# い\n");
 }
 
+#[rstest]
+#[case::link("link", "[a]\n\n# h\n\n[a]: /u\n", "[a]\n")]
+#[case::quoted("link_quoted", "[a]\n\n# h\n\n> [a]: /u\n", "[a]\n")]
+#[case::multiline_label("link_multiline", "[a b]\n\n# h\n\n[a\nb]: /u\n", "[a b]\n")]
+fn test_stream_resolves_later_definitions(#[case] name: &str, #[case] input: &str, #[case] expected: &str) {
+    let path = std::env::temp_dir().join(format!("stream_later_definition_{name}.md"));
+    std::fs::write(&path, input).expect("Failed to write temp file");
+    defer! { std::fs::remove_file(&path).ok(); }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["--stream", ".link_ref"])
+        .arg(&path)
+        .assert()
+        .success()
+        .stdout(expected.to_string());
+}
+
 #[test]
 fn test_stream_utf8_bom_is_removed() {
     let mut cmd = cargo::cargo_bin_cmd!("mq");
