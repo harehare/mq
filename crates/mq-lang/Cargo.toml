@@ -62,6 +62,9 @@ ureq = { workspace = true, optional = true }
 uuid = {workspace = true, features = ["v4", "v7"]}
 ammonia = {workspace = true}
 
+[target.'cfg(unix)'.dependencies]
+nix = {workspace = true, features = ["signal"], optional = true}
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["console"] }
 uuid = {workspace = true, features = ["js"]}
@@ -88,7 +91,7 @@ default = ["html-to-markdown", "mdast"]
 file-io = ["dep:ignore"]
 html-to-markdown = ["mq-markdown/html-to-markdown"]
 mdast = ["mq-markdown/mdast"]
-process-io = []
+process-io = ["dep:nix"]
 sync = ["mq-syntax/sync"]
 http-import = []
 http = ["dep:ureq"]

@@ -63,7 +63,7 @@ $ mq -I null --allow-run=git 'let r = system("git", ["diff", "--quiet"], {check:
 
 The child does not inherit mq's environment. It receives only `PATH`, `HOME`, `LANG` and a few similar variables, the variables permitted by `--allow-env`, and the `env` option.
 
-A timeout kills the child and is always a runtime error. `status` is `none` when the process was ended by a signal.
+A timeout kills the child and is always a runtime error. On Linux and macOS it also kills the processes the child started, unless they moved to another process group. A child run with `timeout` is in its own process group, so it does not receive Ctrl-C and cannot read from the terminal. `status` is `none` when the process was ended by a signal.
 
 ## Detect the command automatically
 
