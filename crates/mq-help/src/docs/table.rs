@@ -2182,6 +2182,20 @@ key: 1
         kind: DocKind::Function,
     },
     BuiltinDoc {
+        name: "grapheme_reverse",
+        aliases: &[],
+        description: "Reverses the string by extended grapheme cluster, keeping combining marks and multi-codepoint emoji intact.",
+        params: &["input"],
+        param_types: &["string"],
+        returns: "string",
+        examples: &[BuiltinExample {
+            code: r#"grapheme_reverse("a🇬🇧b")"#,
+            expected: r#"b🇬🇧a"#,
+        }],
+        capability: None,
+        kind: DocKind::Function,
+    },
+    BuiltinDoc {
         name: "graphemes",
         aliases: &[],
         description: "Splits the string into extended grapheme clusters (user-perceived characters), keeping combining marks and multi-codepoint emoji together.",

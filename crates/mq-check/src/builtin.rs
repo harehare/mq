@@ -480,6 +480,9 @@ fn register_string(ctx: &mut InferenceContext) {
     register_unary(ctx, "casefold", Type::String, Type::String);
     register_unary(ctx, "casefold", Type::markdown(), Type::markdown());
     register_unary(ctx, "casefold", Type::None, Type::None);
+    register_unary(ctx, "grapheme_reverse", Type::String, Type::String);
+    register_unary(ctx, "grapheme_reverse", Type::markdown(), Type::markdown());
+    register_unary(ctx, "grapheme_reverse", Type::None, Type::None);
     // unicode_normalize: (string | markdown | none, form) -> same
     register_binary(ctx, "unicode_normalize", Type::String, Type::String, Type::String);
     register_binary(

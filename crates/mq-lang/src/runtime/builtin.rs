@@ -2562,6 +2562,20 @@ fn grapheme_len_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> 
     }
 }
 
+/// Reverses by extended grapheme cluster, unlike `reverse`'s per-codepoint order.
+#[mq_macros::mq_fn(name = "grapheme_reverse", params = Fixed(1))]
+fn grapheme_reverse_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    let reverse = |s: &str| s.graphemes(true).rev().collect::<String>();
+    match args.as_slice() {
+        [node @ RuntimeValue::Markdown(_, _)] => node
+            .markdown_node()
+            .map(|md| Ok(map_node_text(node, md, reverse)))
+            .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
+        [RuntimeValue::String(s)] => Ok(reverse(s).into()),
+        _ => Ok(RuntimeValue::NONE),
+    }
+}
+
 /// Counts (or, with the `tiktoken` Cargo feature, exactly counts) the LLM tokens `text` would
 /// consume. `model` is optional: without it, `text` is always run through the heuristic
 /// estimate, regardless of the `tiktoken` feature. See [`tokenizer`] for the heuristic/exact
@@ -6552,6 +6566,7 @@ mq_macros::builtin_dispatch! {
     UTF8BYTELEN,
     GRAPHEMES,
     GRAPHEME_LEN,
+    GRAPHEME_REVERSE,
     TOKEN_COUNT,
     TOKEN_COMPRESS,
     RINDEX,
