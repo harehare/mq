@@ -216,7 +216,8 @@ def yaml_to_json(data):
     "\"" + to_string(data) + "\""
 end
 
-# Converts a data structure to a YAML front matter string.
+# Converts a data structure to a YAML front matter node.
+# Use `to_string` to get it as text, e.g. to concatenate it with a body.
 #
 # Example:
 # ```
@@ -226,7 +227,7 @@ end
 # ---
 # ```
 #
-# Returns: string
+# Returns: markdown
 def to_frontmatter(data):
-  "---\n" + yaml_stringify(data) + "\n---"
+  first(to_markdown("---\n" + yaml_stringify(data) + "\n---"))
 end

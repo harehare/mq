@@ -139,7 +139,9 @@ end
 
 # @parametrize([[{"title": "title", "draft": false}], [{"count": 3}]])
 def test_toml_to_frontmatter(input):
-  let result = toml::to_frontmatter(input)
+  let node = toml::to_frontmatter(input)
+  | assert(is_toml(node))
+  | let result = to_string(node)
   | assert(starts_with(result, "+++\n"))
   | assert(ends_with(result, "\n+++"))
   | let body = result[4:len(result) - 4]
