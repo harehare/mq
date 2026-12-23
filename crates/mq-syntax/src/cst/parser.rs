@@ -1086,13 +1086,24 @@ impl<'a> Parser<'a> {
             return Err(ParseError::UnexpectedToken(token));
         }
 
-        let expr = self.parse_expr(leading_trivia, false)?;
-        self.parse_implicit_pipeline(expr)
+        self.parse_pipeline_expr(leading_trivia)
+    }
+
+    /// Parses an expression that may continue as an implicit pipeline.
+    fn parse_pipeline_expr(&mut self, leading_trivia: TriviaList) -> Result<Shared<Node>, ParseError> {
+        // Measured apart from sibling expressions, which the implicit block does not contain.
+        let outer = self.tree_height.begin(self.depth);
+        let result = self
+            .parse_expr(leading_trivia, false)
+            .and_then(|first| self.parse_implicit_pipeline(first));
+        self.tree_height.end(outer);
+        result
     }
 
     /// If the next token is `|`, collects remaining pipeline steps and wraps them
     /// together with `first_expr` in an implicit `Block` node (no `do`/`end` tokens).
     /// This allows `foo(a | b)` as a shorthand for `foo(do a | b end)`.
+    #[inline(never)]
     fn parse_implicit_pipeline(&mut self, first_expr: Shared<Node>) -> Result<Shared<Node>, ParseError> {
         if !self.try_next_token(|kind| matches!(kind, TokenKind::Pipe)) {
             return Ok(first_expr);
@@ -1116,6 +1127,7 @@ impl<'a> Parser<'a> {
             let next_expr = self.parse_expr(next_leading_trivia, false)?;
             children.push(next_expr);
         }
+        self.grow_at_cursor()?;
 
         Ok(Shared::new(Node {
             kind: NodeKind::Block { program: children },
@@ -1852,8 +1864,7 @@ impl<'a> Parser<'a> {
                 if matches!(parser.peek_token()?.kind, TokenKind::DotDotDot) {
                     parser.parse_spread(leading_trivia)
                 } else {
-                    let expr = parser.parse_expr(leading_trivia, false)?;
-                    parser.parse_implicit_pipeline(expr)
+                    parser.parse_pipeline_expr(leading_trivia)
                 }
             },
         );
@@ -1910,8 +1921,7 @@ impl<'a> Parser<'a> {
                 let key = parser.parse_dict_key(TriviaList::new())?;
                 let colon = parser.next_node(|token_kind| matches!(token_kind, TokenKind::Colon), NodeKind::Token)?;
                 let value_leading_trivia = parser.parse_leading_trivia();
-                let value = parser.parse_expr(value_leading_trivia, false)?;
-                let value = parser.parse_implicit_pipeline(value)?;
+                let value = parser.parse_pipeline_expr(value_leading_trivia)?;
 
                 Ok(Shared::new(Node {
                     kind: NodeKind::DictEntry { key, colon, value },

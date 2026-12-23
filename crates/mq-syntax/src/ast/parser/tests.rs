@@ -6929,6 +6929,11 @@ fn grouped_index(rounds: usize, links: usize) -> String {
     (0..rounds).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(links)))
 }
 
+/// Nests a pipeline argument, which adds both the outer node and an implicit block per round.
+fn nested_pipeline(open: &str, close: &str, rounds: usize) -> String {
+    (0..rounds).fold("1".to_string(), |inner, _| format!("{open}{inner} | 1{close}"))
+}
+
 #[rstest]
 #[case::sibling_chains(format!("[{}]", vec![chain("1", " + 1", 300); 4].join(", ")), true)]
 #[case::sibling_operands(chain("1 + 1", " + 1 * 1", MAX_PARSE_DEPTH - 10), true)]
@@ -6941,6 +6946,14 @@ fn grouped_index(rounds: usize, links: usize) -> String {
 #[case::deep_argument_after_index(format!("a[0]({})", chain("1", " + 1", MAX_PARSE_DEPTH - 2)), true)]
 #[case::deep_index_operand(format!("a[{}]", chain("1", " + 1", MAX_PARSE_DEPTH - 2)), true)]
 #[case::calls_after_index(chain("a", "[0]()", MAX_PARSE_DEPTH), false)]
+#[case::pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2 - 1), true)]
+#[case::too_deep_pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_in_dynamic_call(nested_pipeline("f()(", ")", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_after_index(nested_pipeline("a[0](", ")", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_in_array(nested_pipeline("[", "]", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_in_dict(nested_pipeline("{\"a\": ", "}", MAX_PARSE_DEPTH / 2), false)]
+#[case::sibling_pipelines(format!("[{}]", vec!["1 | 1"; MAX_PARSE_DEPTH].join(", ")), true)]
+#[case::pipeline_beside_deep_sibling(format!("g({}, 1 | 1)", chain("1", " + 1", MAX_PARSE_DEPTH - 2)), true)]
 fn test_tree_height_is_limited(#[case] source: String, #[case] accepted: bool) {
     let result = on_small_stack(move || parse_source(&source).map(|_| ()));
     assert_eq!(result.is_ok(), accepted, "{result:?}");

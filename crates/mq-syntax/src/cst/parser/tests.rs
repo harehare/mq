@@ -8683,6 +8683,11 @@ fn test_suppress_error_after_call_on_result(#[case] code: &str) {
     );
 }
 
+/// Nests a pipeline argument, which adds both the outer node and an implicit block per round.
+fn nested_pipeline(open: &str, close: &str, rounds: usize) -> String {
+    (0..rounds).fold("1".to_string(), |inner, _| format!("{open}{inner} | 1{close}"))
+}
+
 #[rstest]
 #[case::add(format!("1{}", " + 1".repeat(100_000)))]
 #[case::and(format!("true{}", " && true".repeat(100_000)))]
@@ -8693,6 +8698,11 @@ fn test_suppress_error_after_call_on_result(#[case] code: &str) {
 #[case::interpolation(format!("s\"${{{}1{}}}\"", "(".repeat(100_000), ")".repeat(100_000)))]
 #[case::grouped_index((0..3).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(200))))]
 #[case::calls_after_index(format!("a{}", "[0]()".repeat(MAX_PARSE_DEPTH)))]
+#[case::pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_in_dynamic_call(nested_pipeline("f()(", ")", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_after_index(nested_pipeline("a[0](", ")", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_in_array(nested_pipeline("[", "]", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_in_dict(nested_pipeline("{\"a\": ", "}", MAX_PARSE_DEPTH / 2))]
 fn test_too_deep_tree_reports_error(#[case] source: String) {
     // Debug frames are much larger than release ones, so debug builds get more room.
     let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
@@ -8724,6 +8734,9 @@ fn test_too_deep_tree_reports_error(#[case] source: String) {
 #[case::grouped_index((0..2).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(200))))]
 #[case::deep_dynamic_call_argument(format!("f()(1{})", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
 #[case::deep_argument_after_index(format!("a[0](1{})", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
+#[case::pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2 - 1))]
+#[case::sibling_pipelines(format!("[{}]", vec!["1 | 1"; MAX_PARSE_DEPTH].join(", ")))]
+#[case::pipeline_beside_deep_sibling(format!("g(1{}, 1 | 1)", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
 fn test_tree_within_limit_is_accepted(#[case] source: String) {
     let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
     let errors = std::thread::Builder::new()

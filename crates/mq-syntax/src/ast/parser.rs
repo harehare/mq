@@ -2696,15 +2696,26 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
     // This typically involves a recursive call to `parse_expr`.
     #[inline(always)]
     fn parse_arg_expr(&mut self, token: &Token) -> Result<Shared<Node>, SyntaxError> {
-        let first = self.parse_expr(token)?;
+        // Measured apart from sibling arguments, which the implicit block does not contain.
+        let outer = self.tree_height.begin(self.depth);
+        let result = self.parse_expr(token).and_then(|first| self.parse_arg_pipeline(first));
+        self.tree_height.end(outer);
+        result
+    }
+
+    /// Wraps `first` and any following `| ...` steps in an implicit block.
+    #[inline(never)]
+    fn parse_arg_pipeline(&mut self, first: Shared<Node>) -> Result<Shared<Node>, SyntaxError> {
         if !self.is_next_token(|kind| matches!(kind, TokenKind::Pipe)) {
             return Ok(first);
         }
 
         let token_id = first.token_id;
         let mut program = thin_vec![first];
+        let mut last_pipe = None;
         while self.is_next_token(|kind| matches!(kind, TokenKind::Pipe)) {
             let pipe_token = self.next_or_eof()?;
+            last_pipe = Some(pipe_token);
             let next_token = match self.tokens.next() {
                 Some(token) if token.kind == TokenKind::Eof => {
                     return Err(SyntaxError::UnexpectedEOFAfterToken(pipe_token.clone()));
@@ -2713,6 +2724,9 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                 None => return Err(SyntaxError::UnexpectedEOFAfterToken(pipe_token.clone())),
             };
             program.push(self.parse_expr(next_token)?);
+        }
+        if let Some(pipe_token) = last_pipe {
+            self.grow_at_depth(pipe_token)?;
         }
 
         Ok(Shared::new(Node {
