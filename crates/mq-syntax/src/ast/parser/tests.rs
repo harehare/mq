@@ -6830,6 +6830,7 @@ fn on_small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 #[case::if_else("if (true): ", "1", " else: 2")]
 #[case::fn_body("fn(): ", "1", "; ")]
 #[case::call("f(", "1", ")")]
+#[case::index_operand("a[", "0", "]")]
 fn test_nesting_within_limit_is_accepted(#[case] open: &str, #[case] core: &str, #[case] close: &str) {
     let source = format!(
         "{}{}{}",
@@ -6855,6 +6856,7 @@ fn test_nesting_within_limit_is_accepted(#[case] open: &str, #[case] core: &str,
 #[case::if_else("if (true): ", "1", " else: 2")]
 #[case::fn_body("fn(): ", "1", "; ")]
 #[case::call("f(", "1", ")")]
+#[case::index_operand("a[", "0", "]")]
 fn test_nesting_beyond_limit_returns_error(#[case] open: &str, #[case] core: &str, #[case] close: &str) {
     let n = MAX_PARSE_DEPTH * 2;
     let source = format!("{}{}{}", open.repeat(n), core, close.repeat(n));
@@ -6896,6 +6898,65 @@ fn test_long_index_chain_returns_error() {
         "expected TooDeeplyNested, got {:?}",
         result
     );
+}
+
+fn chain(head: &str, link: &str, links: usize) -> String {
+    format!("{head}{}", link.repeat(links))
+}
+
+#[rstest]
+#[case::add("1", " + 1")]
+#[case::and("true", " && true")]
+#[case::or("true", " || true")]
+#[case::coalesce("1", " ?? 1")]
+#[case::mixed_precedence("1", " + 1 * 1")]
+#[case::dynamic_call("(f)", "()")]
+#[case::attr("[1]", ".value")]
+fn test_chain_length_is_limited(#[case] head: &str, #[case] link: &str) {
+    let within = chain(head, link, MAX_PARSE_DEPTH / 2);
+    let beyond = chain(head, link, MAX_PARSE_DEPTH * 100);
+    let (within_result, beyond_result) =
+        on_small_stack(move || (parse_source(&within).map(|_| ()), parse_source(&beyond).map(|_| ())));
+    assert!(within_result.is_ok(), "{within_result:?}");
+    assert!(
+        matches!(beyond_result, Err(SyntaxError::TooDeeplyNested(_, MAX_PARSE_DEPTH))),
+        "expected TooDeeplyNested, got {beyond_result:?}"
+    );
+}
+
+/// Indexes a parenthesized expression repeatedly; no single chain is long, but the tree is.
+fn grouped_index(rounds: usize, links: usize) -> String {
+    (0..rounds).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(links)))
+}
+
+/// Nests a pipeline argument, which adds both the outer node and an implicit block per round.
+fn nested_pipeline(open: &str, close: &str, rounds: usize) -> String {
+    (0..rounds).fold("1".to_string(), |inner, _| format!("{open}{inner} | 1{close}"))
+}
+
+#[rstest]
+#[case::sibling_chains(format!("[{}]", vec![chain("1", " + 1", 300); 4].join(", ")), true)]
+#[case::sibling_operands(chain("1 + 1", " + 1 * 1", MAX_PARSE_DEPTH - 10), true)]
+#[case::grouped_chains((0..4).fold("1".to_string(), |inner, _| format!("({})", chain(&inner, " + 1", 200))), false)]
+#[case::chain_in_right_operand(format!("1 + ({}) + 1", chain("1", " + 1", MAX_PARSE_DEPTH)), false)]
+#[case::grouped_index(grouped_index(3, 200), false)]
+#[case::grouped_index_within(grouped_index(2, 200), true)]
+#[case::deep_dynamic_call_argument(format!("f()({})", chain("1", " + 1", MAX_PARSE_DEPTH - 2)), true)]
+#[case::too_deep_dynamic_call_argument(format!("f()({})", chain("1", " + 1", MAX_PARSE_DEPTH - 1)), false)]
+#[case::deep_argument_after_index(format!("a[0]({})", chain("1", " + 1", MAX_PARSE_DEPTH - 2)), true)]
+#[case::deep_index_operand(format!("a[{}]", chain("1", " + 1", MAX_PARSE_DEPTH - 2)), true)]
+#[case::calls_after_index(chain("a", "[0]()", MAX_PARSE_DEPTH), false)]
+#[case::pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2 - 1), true)]
+#[case::too_deep_pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_in_dynamic_call(nested_pipeline("f()(", ")", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_after_index(nested_pipeline("a[0](", ")", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_in_array(nested_pipeline("[", "]", MAX_PARSE_DEPTH / 2), false)]
+#[case::too_deep_pipeline_in_dict(nested_pipeline("{\"a\": ", "}", MAX_PARSE_DEPTH / 2), false)]
+#[case::sibling_pipelines(format!("[{}]", vec!["1 | 1"; MAX_PARSE_DEPTH].join(", ")), true)]
+#[case::pipeline_beside_deep_sibling(format!("g({}, 1 | 1)", chain("1", " + 1", MAX_PARSE_DEPTH - 2)), true)]
+fn test_tree_height_is_limited(#[case] source: String, #[case] accepted: bool) {
+    let result = on_small_stack(move || parse_source(&source).map(|_| ()));
+    assert_eq!(result.is_ok(), accepted, "{result:?}");
 }
 
 #[test]

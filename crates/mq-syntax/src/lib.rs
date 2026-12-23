@@ -43,6 +43,7 @@ pub mod range;
 pub mod selector;
 /// "Did you mean" suggestions.
 pub mod suggest;
+mod tree_height;
 
 #[cfg(not(feature = "sync"))]
 use std::cell::RefCell;

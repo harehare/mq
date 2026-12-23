@@ -29,6 +29,8 @@ pub enum ParseError {
         expected: &'static str,
         found: Shared<Token>,
     },
+    #[error("Expression nesting is too deep (maximum depth is {1})")]
+    TooDeeplyNested(Shared<Token>, usize),
 }
 
 impl ParseError {
@@ -42,7 +44,8 @@ impl ParseError {
             | ParseError::ParameterWithoutDefaultAfterDefault(token)
             | ParseError::VariadicParameterMustBeLast(token)
             | ParseError::MultipleVariadicParameters(token)
-            | ParseError::Missing { found: token, .. } => Some(token.range),
+            | ParseError::Missing { found: token, .. }
+            | ParseError::TooDeeplyNested(token, _) => Some(token.range),
             ParseError::UnknownSelector(selector::UnknownSelector(token)) => Some(token.range),
             ParseError::UnexpectedEOFDetected => None,
         }
@@ -83,6 +86,9 @@ impl ParseError {
                 Some("A token is missing here. Check for unclosed brackets, parentheses, or blocks.".to_string())
             }
             ParseError::UnmatchedEnd(_) => Some(crate::error::UNMATCHED_END_HELP.to_string()),
+            ParseError::TooDeeplyNested(..) => {
+                Some("Split the expression into variables, or build long chains with `fold`.".to_string())
+            }
         }
     }
 }

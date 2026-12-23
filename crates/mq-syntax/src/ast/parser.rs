@@ -15,10 +15,12 @@ use thin_vec::{ThinVec, thin_vec};
 use super::constants;
 use super::node::{AccessTarget, Args, BinaryOp, Branches, Expr, Literal, Node, Param, Params, UnaryOp};
 use super::{Program, TokenId};
+use crate::tree_height::{Enclosing, TreeHeight};
 
 type IfExpr = (Option<Shared<Node>>, Shared<Node>);
 
-/// Maximum expression nesting depth accepted by the parser.
+/// Maximum syntax tree height accepted by the parser. Nesting and operator or call chains
+/// both add to it, which bounds the recursion of everything that walks the tree.
 pub(crate) const MAX_PARSE_DEPTH: usize = 512;
 
 /// How a program ends.
@@ -47,6 +49,8 @@ pub struct Parser<'a, 'alloc> {
     token_arena: &'alloc mut Arena<Token>,
     module_id: ModuleId,
     depth: usize,
+    /// Height of the tree built so far; see [`TreeHeight`].
+    tree_height: TreeHeight,
 }
 
 impl<'a, 'alloc> Parser<'a, 'alloc> {
@@ -65,6 +69,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             token_arena,
             module_id,
             depth: 0,
+            tree_height: TreeHeight::new(0),
         }
     }
 
@@ -390,6 +395,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
 
             let operator_token = parser.next_or_eof()?;
             let operator_token_id = parser.alloc_token(operator_token);
+            let lhs_height = parser.tree_height.begin(parser.depth);
 
             let rhs_token = match parser.tokens.next() {
                 Some(t) if t.kind == TokenKind::Eof => {
@@ -412,6 +418,8 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                     break;
                 }
             }
+
+            parser.grow(lhs_height, operator_token)?;
 
             lhs = match kind {
                 TokenKind::Equal => parser.create_assign(&lhs, rhs, operator_token_id)?,
@@ -496,8 +504,10 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
     }
 
     fn parse_equality_expr(&mut self, initial_token: &Token) -> Result<Shared<Node>, SyntaxError> {
+        let outer = self.tree_height.begin(self.depth);
         let lhs = self.parse_primary_expr(initial_token)?;
         let lhs = Self::parse_binary_op(self, 0, lhs)?;
+        self.tree_height.end(outer);
 
         if let Some(token) = self.tokens.peek()
             && matches!(token.kind, TokenKind::As)
@@ -531,13 +541,48 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
 
     /// Every recursive path in the grammar goes through here, so the depth limit is enforced once.
     fn parse_primary_expr(&mut self, token: &Token) -> Result<Shared<Node>, SyntaxError> {
+        self.nested(token, |parser| parser.parse_primary_expr_inner(token))
+    }
+
+    /// Runs `parse` one nesting level down.
+    fn nested<T>(
+        &mut self,
+        token: &Token,
+        parse: impl FnOnce(&mut Self) -> Result<T, SyntaxError>,
+    ) -> Result<T, SyntaxError> {
         if self.depth >= MAX_PARSE_DEPTH {
             return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
         }
         self.depth += 1;
-        let result = self.parse_primary_expr_inner(token);
+        let outer = self.tree_height.begin(self.depth);
+        let result = parse(self);
+        self.tree_height.end(outer);
         self.depth -= 1;
         result
+    }
+
+    /// Accounts for a node placed above the current expression and its `sibling`.
+    fn grow(&mut self, sibling: Enclosing, token: &Token) -> Result<(), SyntaxError> {
+        if !self.tree_height.wrap(sibling) {
+            return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
+        }
+        Ok(())
+    }
+
+    /// Accounts for a node placed above `child` whose other operands were parsed one level down.
+    fn grow_over(&mut self, child: Enclosing, token: &Token) -> Result<(), SyntaxError> {
+        if !self.tree_height.wrap_over(child) {
+            return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
+        }
+        Ok(())
+    }
+
+    /// Accounts for a postfix node placed above the current expression.
+    fn grow_at_depth(&mut self, token: &Token) -> Result<(), SyntaxError> {
+        if !self.tree_height.wrap_at(self.depth) {
+            return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
+        }
+        Ok(())
     }
 
     fn parse_primary_expr_inner(&mut self, token: &Token) -> Result<Shared<Node>, SyntaxError> {
@@ -1417,23 +1462,40 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
         }
     }
 
-    // Parses bracket access operations recursively to handle nested access like arr[0][1][2]
-    /// Chained accesses (`a[0][1]...`) recurse here, so each link counts toward the depth limit.
+    /// Parses chained accesses (`a[0][1]...`) and a dynamic call that follows them.
     fn parse_bracket_access(
         &mut self,
         target_node: Shared<Node>,
         original_token: &Token,
     ) -> Result<Shared<Node>, SyntaxError> {
-        if self.depth >= MAX_PARSE_DEPTH {
-            return Err(SyntaxError::TooDeeplyNested(original_token.clone(), MAX_PARSE_DEPTH));
+        let mut current = target_node;
+        loop {
+            let target = self.tree_height.begin(self.depth);
+            current = self.parse_bracket_link(current, original_token)?;
+            self.grow_over(target, original_token)?;
+            if !self.is_next_token(|kind| matches!(kind, TokenKind::LBracket)) {
+                break;
+            }
         }
-        self.depth += 1;
-        let result = self.parse_bracket_access_inner(target_node, original_token);
-        self.depth -= 1;
-        result
+
+        // Function call after bracket access (e.g., arr[0]() or arr[0][1]()),
+        // followed by further postfix operations (e.g., arr[0]()[1])
+        if self.is_next_token(|kind| matches!(kind, TokenKind::LParen)) {
+            let callee = self.tree_height.begin(self.depth);
+            let args = self.parse_args()?;
+            self.grow_over(callee, original_token)?;
+            let call_dynamic = Shared::new(Node {
+                token_id: self.alloc_token(original_token),
+                expr: Expr::CallDynamic(current, args),
+            });
+            self.parse_postfix_ops(call_dynamic, original_token)
+        } else {
+            Ok(current)
+        }
     }
 
-    fn parse_bracket_access_inner(
+    /// Parses a single `[...]` index or slice applied to `target_node`.
+    fn parse_bracket_link(
         &mut self,
         target_node: Shared<Node>,
         original_token: &Token,
@@ -1494,12 +1556,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                 None => return Err(SyntaxError::UnexpectedEOFDetected(self.module_id)),
             };
 
-            let final_result = if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LBracket)) {
-                self.parse_bracket_access(result_node, original_token)?
-            } else {
-                result_node
-            };
-            return Ok(final_result);
+            return Ok(result_node);
         }
 
         // Parse the first expression
@@ -1585,25 +1642,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             })
         };
 
-        // Check for additional bracket access (nested indexing)
-        let final_result = if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LBracket)) {
-            self.parse_bracket_access(result_node, original_token)?
-        } else {
-            result_node
-        };
-
-        // Check for function call after bracket access (e.g., arr[0]() or arr[0][1]())
-        // and handle further postfix operations (e.g., arr[0]()[1])
-        if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LParen)) {
-            let args = self.parse_args()?;
-            let call_dynamic = Shared::new(Node {
-                token_id: self.alloc_token(original_token),
-                expr: Expr::CallDynamic(final_result, args),
-            });
-            self.parse_postfix_ops(call_dynamic, original_token)
-        } else {
-            Ok(final_result)
-        }
+        Ok(result_node)
     }
 
     /// Consumes the `?` that follows `expr` and wraps it in a `try` that yields `None` on error.
@@ -1641,7 +1680,9 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
     ) -> Result<Shared<Node>, SyntaxError> {
         loop {
             if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LParen)) {
+                let callee = self.tree_height.begin(self.depth);
                 let args = self.parse_args()?;
+                self.grow_over(callee, original_token)?;
                 current = Shared::new(Node {
                     token_id: self.alloc_token(original_token),
                     expr: Expr::CallDynamic(current, args),
@@ -1649,6 +1690,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             } else if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LBracket)) {
                 current = self.parse_bracket_access(current, original_token)?;
             } else if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::Selector(s)) if s.len() > 1) {
+                self.grow_at_depth(original_token)?;
                 current = self.parse_attribute_access(current)?;
             } else {
                 break;
@@ -2057,13 +2099,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             Some(t) => t,
             None => return Err(SyntaxError::UnexpectedEOFDetected(self.module_id)),
         };
-        if self.depth >= MAX_PARSE_DEPTH {
-            return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
-        }
-        self.depth += 1;
-        let result = self.parse_single_pattern_inner(token);
-        self.depth -= 1;
-        result
+        self.nested(token, |parser| parser.parse_single_pattern_inner(token))
     }
 
     fn parse_single_pattern_inner(&mut self, token: &Token) -> Result<Pattern, SyntaxError> {
@@ -2429,7 +2465,9 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
 
                             let mut parser = Parser::new(tokens.iter(), self.token_arena, token.module_id);
                             parser.depth = self.depth;
+                            parser.tree_height = TreeHeight::new(self.depth);
                             let expr_node = parser.parse_expr_from_tokens()?;
+                            self.tree_height.absorb(parser.tree_height);
                             // Nothing may follow the expression or pipeline.
                             if let Some(rest) = parser.tokens.peek()
                                 && rest.kind != TokenKind::Eof
@@ -2658,15 +2696,26 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
     // This typically involves a recursive call to `parse_expr`.
     #[inline(always)]
     fn parse_arg_expr(&mut self, token: &Token) -> Result<Shared<Node>, SyntaxError> {
-        let first = self.parse_expr(token)?;
+        // Measured apart from sibling arguments, which the implicit block does not contain.
+        let outer = self.tree_height.begin(self.depth);
+        let result = self.parse_expr(token).and_then(|first| self.parse_arg_pipeline(first));
+        self.tree_height.end(outer);
+        result
+    }
+
+    /// Wraps `first` and any following `| ...` steps in an implicit block.
+    #[inline(never)]
+    fn parse_arg_pipeline(&mut self, first: Shared<Node>) -> Result<Shared<Node>, SyntaxError> {
         if !self.is_next_token(|kind| matches!(kind, TokenKind::Pipe)) {
             return Ok(first);
         }
 
         let token_id = first.token_id;
         let mut program = thin_vec![first];
+        let mut last_pipe = None;
         while self.is_next_token(|kind| matches!(kind, TokenKind::Pipe)) {
             let pipe_token = self.next_or_eof()?;
+            last_pipe = Some(pipe_token);
             let next_token = match self.tokens.next() {
                 Some(token) if token.kind == TokenKind::Eof => {
                     return Err(SyntaxError::UnexpectedEOFAfterToken(pipe_token.clone()));
@@ -2675,6 +2724,9 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                 None => return Err(SyntaxError::UnexpectedEOFAfterToken(pipe_token.clone())),
             };
             program.push(self.parse_expr(next_token)?);
+        }
+        if let Some(pipe_token) = last_pipe {
+            self.grow_at_depth(pipe_token)?;
         }
 
         Ok(Shared::new(Node {

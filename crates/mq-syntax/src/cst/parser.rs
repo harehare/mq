@@ -2,9 +2,10 @@ use std::{collections::BTreeSet, fmt::Display};
 
 use crate::{
     Position, Range, Shared, Token, TokenKind,
-    ast::constants,
+    ast::{constants, parser::MAX_PARSE_DEPTH},
     cst::node::{ArgList, BinaryOp, Elifs, UnaryOp},
     selector::{Selector, postfix_key},
+    tree_height::{Enclosing, TreeHeight},
 };
 use smol_str::SmolStr;
 use thin_vec::thin_vec;
@@ -155,6 +156,9 @@ pub struct Parser<'a> {
     errors: ErrorReporter,
     /// Set while parsing the selector that follows an attribute selector, which ends the chain.
     in_selector_tail: bool,
+    depth: usize,
+    /// Height of the tree built so far; see [`TreeHeight`].
+    tree_height: TreeHeight,
 }
 
 impl<'a> Parser<'a> {
@@ -166,6 +170,8 @@ impl<'a> Parser<'a> {
             pos: 0,
             errors: ErrorReporter::new(100),
             in_selector_tail: false,
+            depth: 0,
+            tree_height: TreeHeight::new(0),
         }
     }
 
@@ -480,6 +486,7 @@ impl<'a> Parser<'a> {
             let operator_token = self.advance_or_eof()?;
             let binary_op = Self::token_kind_to_binary_op(&operator_token.kind)
                 .ok_or_else(|| ParseError::UnexpectedToken(self.shared(operator_token)))?;
+            let lhs_height = self.tree_height.begin(self.depth);
             let is_assignment = binary_op.is_assignment();
             let op_trailing_trivia = self.parse_trailing_trivia();
 
@@ -510,6 +517,8 @@ impl<'a> Parser<'a> {
                 }
             }
 
+            self.grow(lhs_height, operator_token)?;
+
             let node_kind = if is_assignment {
                 NodeKind::Assign {
                     op: binary_op,
@@ -536,8 +545,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_equality_expr(&mut self, leading_trivia: TriviaList, root: bool) -> Result<Shared<Node>, ParseError> {
+        let outer = self.tree_height.begin(self.depth);
         let lhs = self.parse_primary_expr(leading_trivia, root)?;
         let lhs = self.parse_binary_expr(lhs, 0, root)?;
+        self.tree_height.end(outer);
 
         if self.try_next_token(|kind| matches!(kind, TokenKind::As)) {
             let as_leading_trivia = self.parse_leading_trivia();
@@ -573,6 +584,52 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_primary_expr(&mut self, leading_trivia: TriviaList, root: bool) -> Result<Shared<Node>, ParseError> {
+        self.nested(|parser| parser.parse_primary_expr_inner(leading_trivia, root))
+    }
+
+    /// Runs `parse` one nesting level down.
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T, ParseError>) -> Result<T, ParseError> {
+        if self.depth >= MAX_PARSE_DEPTH {
+            let token = self.shared(self.peek_token()?);
+            return Err(ParseError::TooDeeplyNested(token, MAX_PARSE_DEPTH));
+        }
+        self.depth += 1;
+        let outer = self.tree_height.begin(self.depth);
+        let result = parse(self);
+        self.tree_height.end(outer);
+        self.depth -= 1;
+        result
+    }
+
+    /// Accounts for a node placed above the current expression and its `sibling`.
+    fn grow(&mut self, sibling: Enclosing, token: &Token) -> Result<(), ParseError> {
+        if !self.tree_height.wrap(sibling) {
+            return Err(ParseError::TooDeeplyNested(self.shared(token), MAX_PARSE_DEPTH));
+        }
+        Ok(())
+    }
+
+    /// Accounts for a node placed above `child` whose other operands were parsed one level down.
+    fn grow_over(&mut self, child: Enclosing) -> Result<(), ParseError> {
+        if !self.tree_height.wrap_over(child)
+            && let Some(token) = self.tokens.get(self.pos.saturating_sub(1))
+        {
+            return Err(ParseError::TooDeeplyNested(self.shared(token), MAX_PARSE_DEPTH));
+        }
+        Ok(())
+    }
+
+    fn grow_at_cursor(&mut self) -> Result<(), ParseError> {
+        match self.tokens.get(self.pos.saturating_sub(1)) {
+            Some(token) if !self.tree_height.wrap_at(self.depth) => {
+                Err(ParseError::TooDeeplyNested(self.shared(token), MAX_PARSE_DEPTH))
+            }
+            Some(_) => Ok(()),
+            None => Ok(()),
+        }
+    }
+
+    fn parse_primary_expr_inner(&mut self, leading_trivia: TriviaList, root: bool) -> Result<Shared<Node>, ParseError> {
         let token = self.peek().ok_or(ParseError::UnexpectedEOFDetected)?;
 
         match &token.kind {
@@ -835,16 +892,57 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Parses bracket access operations recursively to handle nested access like arr[0][1][2]
+    /// Parses chained accesses (`a[0][1]...`) and a dynamic call that follows them.
     fn parse_bracket_access(&mut self, mut node: Node) -> Result<Shared<Node>, ParseError> {
+        loop {
+            let target = self.tree_height.begin(self.depth);
+            self.parse_bracket_link(&mut node)?;
+            self.grow_over(target)?;
+
+            // Attribute access after indexing (`arr[0].attr`), possibly followed by more postfix operations.
+            if let Some(with_attr) = self.try_parse_attribute_access(&mut node)? {
+                self.grow_at_cursor()?;
+                return self.parse_postfix_chain(with_attr);
+            }
+
+            if !matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LBracket)) {
+                break;
+            }
+        }
+        let final_node = Shared::new(node);
+
+        // Function call after bracket access (e.g., arr[0]()),
+        // followed by further postfix operations (e.g., arr[0]()[1])
+        if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LParen)) {
+            let leading_trivia = final_node.leading_trivia.clone();
+            let callee = self.tree_height.begin(self.depth);
+            let args = self.parse_args()?;
+            self.grow_over(callee)?;
+            let dynamic_call_node = Node {
+                token: Self::open_paren_token(&args),
+                leading_trivia,
+                trailing_trivia: TriviaList::new(),
+                kind: NodeKind::CallDynamic {
+                    callee: final_node,
+                    args,
+                },
+            };
+            self.parse_postfix_chain(Shared::new(dynamic_call_node))
+        } else {
+            Ok(final_node)
+        }
+    }
+
+    /// Appends a single `[...]` index or slice to `node`.
+    fn parse_bracket_link(&mut self, node: &mut Node) -> Result<(), ParseError> {
         // A qualified access (`module::func()[0]`) stays whole as the first child of a nameless
         // `Call`, as in `parse_postfix_chain`. Merging its items into the `Call` would turn
         // `module` into a call name and lose the `module::member` structure that name
         // resolution relies on.
         if matches!(node.kind, NodeKind::QualifiedAccess { .. }) {
-            node = Node {
+            *node = Node {
                 kind: NodeKind::Call {
-                    args: std::iter::once(Shared::new(node)).collect(),
+                    args: std::iter::once(Shared::new(std::mem::take(node))).collect(),
                 },
                 token: None,
                 leading_trivia: TriviaList::new(),
@@ -899,36 +997,7 @@ impl<'a> Parser<'a> {
 
         node.kind = NodeKind::Call { args: children };
 
-        // Attribute access after indexing (`arr[0].attr`), possibly followed by more postfix operations.
-        if let Some(with_attr) = self.try_parse_attribute_access(&mut node)? {
-            return self.parse_postfix_chain(with_attr);
-        }
-
-        // Check for additional bracket access (nested indexing)
-        let final_node = if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LBracket)) {
-            self.parse_bracket_access(node)?
-        } else {
-            Shared::new(node)
-        };
-
-        // Check for function call after bracket access (e.g., arr[0]())
-        // and handle further postfix operations (e.g., arr[0]()[1])
-        if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LParen)) {
-            let leading_trivia = final_node.leading_trivia.clone();
-            let args = self.parse_args()?;
-            let dynamic_call_node = Node {
-                token: Self::open_paren_token(&args),
-                leading_trivia,
-                trailing_trivia: TriviaList::new(),
-                kind: NodeKind::CallDynamic {
-                    callee: final_node,
-                    args,
-                },
-            };
-            self.parse_postfix_chain(Shared::new(dynamic_call_node))
-        } else {
-            Ok(final_node)
-        }
+        Ok(())
     }
 
     /// The `(` that opens an argument list. A dynamic call uses it as its own token so that
@@ -944,7 +1013,9 @@ impl<'a> Parser<'a> {
         loop {
             if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LParen)) {
                 let leading_trivia = current.leading_trivia.clone();
+                let callee = self.tree_height.begin(self.depth);
                 let args = self.parse_args()?;
+                self.grow_over(callee)?;
                 let token = Self::open_paren_token(&args);
                 current = Shared::new(Node {
                     kind: NodeKind::CallDynamic { callee: current, args },
@@ -965,6 +1036,7 @@ impl<'a> Parser<'a> {
                 current = self.parse_bracket_access(wrapper)?;
             } else if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::Selector(s)) if s.len() > 1) {
                 // Attribute access on the expression: `[1].row`, `{"a": 1}.attr`.
+                self.grow_at_cursor()?;
                 let mut wrapper = Node {
                     kind: NodeKind::Call {
                         args: std::iter::once(current).collect(),
@@ -1021,13 +1093,24 @@ impl<'a> Parser<'a> {
             return Err(ParseError::UnexpectedToken(token));
         }
 
-        let expr = self.parse_expr(leading_trivia, false)?;
-        self.parse_implicit_pipeline(expr)
+        self.parse_pipeline_expr(leading_trivia)
+    }
+
+    /// Parses an expression that may continue as an implicit pipeline.
+    fn parse_pipeline_expr(&mut self, leading_trivia: TriviaList) -> Result<Shared<Node>, ParseError> {
+        // Measured apart from sibling expressions, which the implicit block does not contain.
+        let outer = self.tree_height.begin(self.depth);
+        let result = self
+            .parse_expr(leading_trivia, false)
+            .and_then(|first| self.parse_implicit_pipeline(first));
+        self.tree_height.end(outer);
+        result
     }
 
     /// If the next token is `|`, collects remaining pipeline steps and wraps them
     /// together with `first_expr` in an implicit `Block` node (no `do`/`end` tokens).
     /// This allows `foo(a | b)` as a shorthand for `foo(do a | b end)`.
+    #[inline(never)]
     fn parse_implicit_pipeline(&mut self, first_expr: Shared<Node>) -> Result<Shared<Node>, ParseError> {
         if !self.try_next_token(|kind| matches!(kind, TokenKind::Pipe)) {
             return Ok(first_expr);
@@ -1051,6 +1134,7 @@ impl<'a> Parser<'a> {
             let next_expr = self.parse_expr(next_leading_trivia, false)?;
             children.push(next_expr);
         }
+        self.grow_at_cursor()?;
 
         Ok(Shared::new(Node {
             kind: NodeKind::Block { program: children },
@@ -1787,8 +1871,7 @@ impl<'a> Parser<'a> {
                 if matches!(parser.peek_token()?.kind, TokenKind::DotDotDot) {
                     parser.parse_spread(leading_trivia)
                 } else {
-                    let expr = parser.parse_expr(leading_trivia, false)?;
-                    parser.parse_implicit_pipeline(expr)
+                    parser.parse_pipeline_expr(leading_trivia)
                 }
             },
         );
@@ -1845,8 +1928,7 @@ impl<'a> Parser<'a> {
                 let key = parser.parse_dict_key(TriviaList::new())?;
                 let colon = parser.next_node(|token_kind| matches!(token_kind, TokenKind::Colon), NodeKind::Token)?;
                 let value_leading_trivia = parser.parse_leading_trivia();
-                let value = parser.parse_expr(value_leading_trivia, false)?;
-                let value = parser.parse_implicit_pipeline(value)?;
+                let value = parser.parse_pipeline_expr(value_leading_trivia)?;
 
                 Ok(Shared::new(Node {
                     kind: NodeKind::DictEntry { key, colon, value },
@@ -1923,7 +2005,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
 
-            let (nodes, errors) = Parser::new(&tokens).parse();
+            let mut parser = Parser::new(&tokens);
+            parser.depth = self.depth;
+            let (nodes, errors) = parser.parse();
             for error in errors.to_vec() {
                 self.errors.report(error);
             }
@@ -2382,6 +2466,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_single_pattern(&mut self, leading_trivia: TriviaList) -> Result<Shared<Node>, ParseError> {
+        self.nested(|parser| parser.parse_single_pattern_inner(leading_trivia))
+    }
+
+    fn parse_single_pattern_inner(&mut self, leading_trivia: TriviaList) -> Result<Shared<Node>, ParseError> {
         let token = self.shared(self.peek_token()?);
 
         match &token.kind {

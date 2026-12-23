@@ -1,6 +1,6 @@
 use std::vec;
 
-use crate::{lexer::token::StringSegment, range::Range};
+use crate::{Lexer, TOP_LEVEL_MODULE_ID, lexer::token::StringSegment, range::Range};
 
 use super::*;
 use crate::cst::node::BinaryOp;
@@ -8697,4 +8697,77 @@ fn test_suppress_error_after_call_on_result(#[case] code: &str) {
         matches!(last.token.as_ref().map(|t| &t.kind), Some(TokenKind::Question)),
         "{code}"
     );
+}
+
+/// Nests a pipeline argument, which adds both the outer node and an implicit block per round.
+fn nested_pipeline(open: &str, close: &str, rounds: usize) -> String {
+    (0..rounds).fold("1".to_string(), |inner, _| format!("{open}{inner} | 1{close}"))
+}
+
+#[rstest]
+#[case::add(format!("1{}", " + 1".repeat(100_000)))]
+#[case::and(format!("true{}", " && true".repeat(100_000)))]
+#[case::dynamic_call(format!("(f){}", "()".repeat(100_000)))]
+#[case::paren(format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000)))]
+#[case::array_pattern(format!("let {}x{} = 1", "[".repeat(100_000), "]".repeat(100_000)))]
+#[case::index(format!("a{}", "[0]".repeat(100_000)))]
+#[case::interpolation(format!("s\"${{{}1{}}}\"", "(".repeat(100_000), ")".repeat(100_000)))]
+#[case::grouped_index((0..3).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(200))))]
+#[case::calls_after_index(format!("a{}", "[0]()".repeat(MAX_PARSE_DEPTH)))]
+#[case::pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_in_dynamic_call(nested_pipeline("f()(", ")", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_after_index(nested_pipeline("a[0](", ")", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_in_array(nested_pipeline("[", "]", MAX_PARSE_DEPTH / 2))]
+#[case::pipeline_in_dict(nested_pipeline("{\"a\": ", "}", MAX_PARSE_DEPTH / 2))]
+fn test_too_deep_tree_reports_error(#[case] source: String) {
+    // Debug frames are much larger than release ones, so debug builds get more room.
+    let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
+    // `ParseError` holds `Rc` tokens, so inspect it inside the thread.
+    let (too_deep, first_error) = std::thread::Builder::new()
+        .stack_size(stack_size)
+        .spawn(move || {
+            let tokens = Lexer::new(crate::lexer::Options {
+                ignore_errors: true,
+                include_spaces: true,
+            })
+            .tokenize(&source, TOP_LEVEL_MODULE_ID)
+            .unwrap();
+            let errors = Parser::new(&tokens).parse().1.to_vec();
+            (
+                errors
+                    .iter()
+                    .any(|error| matches!(error, ParseError::TooDeeplyNested(..))),
+                format!("{:?}", errors.first()),
+            )
+        })
+        .unwrap()
+        .join()
+        .expect("parser must not overflow the stack");
+    assert!(too_deep, "{first_error}");
+}
+
+#[rstest]
+#[case::grouped_index((0..2).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(200))))]
+#[case::deep_dynamic_call_argument(format!("f()(1{})", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
+#[case::deep_argument_after_index(format!("a[0](1{})", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
+#[case::pipeline_in_call(nested_pipeline("g(", ")", MAX_PARSE_DEPTH / 2 - 1))]
+#[case::sibling_pipelines(format!("[{}]", vec!["1 | 1"; MAX_PARSE_DEPTH].join(", ")))]
+#[case::pipeline_beside_deep_sibling(format!("g(1{}, 1 | 1)", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
+fn test_tree_within_limit_is_accepted(#[case] source: String) {
+    let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
+    let errors = std::thread::Builder::new()
+        .stack_size(stack_size)
+        .spawn(move || {
+            let tokens = Lexer::new(crate::lexer::Options {
+                ignore_errors: true,
+                include_spaces: true,
+            })
+            .tokenize(&source, TOP_LEVEL_MODULE_ID)
+            .unwrap();
+            format!("{:?}", Parser::new(&tokens).parse().1.to_vec())
+        })
+        .unwrap()
+        .join()
+        .expect("parser must not overflow the stack");
+    assert_eq!(errors, "[]");
 }
