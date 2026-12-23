@@ -262,6 +262,13 @@ reverse("a🇬🇧b")
 # => "b🇧🇬a"
 ```
 
+`grapheme_reverse` reverses a string without breaking clusters apart:
+
+```mq
+grapheme_reverse("a🇬🇧b")
+# => "b🇬🇧a"
+```
+
 `graphemes` returns an array with one element per cluster. To reverse just the
 first two clusters, slice and reverse the array before joining it back into a string:
 

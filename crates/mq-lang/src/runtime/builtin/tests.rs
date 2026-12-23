@@ -43,6 +43,8 @@ use super::*;
 #[case("graphemes", vec![RuntimeValue::String(Shared::new("👨\u{200d}👩\u{200d}👧".into()))].into(), Ok(RuntimeValue::Array(Shared::new(vec![RuntimeValue::String(Shared::new("👨\u{200d}👩\u{200d}👧".into()))]))))]
 #[case("grapheme_len", vec![RuntimeValue::String(Shared::new("e\u{0301}f".into()))].into(), Ok(RuntimeValue::Number(2.into())))]
 #[case("grapheme_len", vec![RuntimeValue::String(Shared::new("👨\u{200d}👩\u{200d}👧".into()))].into(), Ok(RuntimeValue::Number(1.into())))]
+#[case("grapheme_reverse", vec![RuntimeValue::String(Shared::new("e\u{0301}f".into()))].into(), Ok(RuntimeValue::String(Shared::new("fe\u{0301}".into()))))]
+#[case("grapheme_reverse", vec![RuntimeValue::String(Shared::new("a👨\u{200d}👩\u{200d}👧b".into()))].into(), Ok(RuntimeValue::String(Shared::new("b👨\u{200d}👩\u{200d}👧a".into()))))]
 #[case("token_count", vec![RuntimeValue::String(Shared::new("Hello, world!".into())), RuntimeValue::String(Shared::new("gpt-4".into()))].into(), Ok(RuntimeValue::Number(4.into())))]
 #[case("token_count", vec![RuntimeValue::String(Shared::new("".into())), RuntimeValue::String(Shared::new("gpt-4".into()))].into(), Ok(RuntimeValue::Number(0.into())))]
 #[case("token_count", vec![RuntimeValue::String(Shared::new("Hello, world!".into()))].into(), Ok(RuntimeValue::Number(4.into())))]
