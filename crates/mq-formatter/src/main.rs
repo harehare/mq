@@ -75,7 +75,7 @@ fn main() -> miette::Result<()> {
 
         let formatted = formatter
             .format(&content)
-            .map_err(|e| miette!("{}", format_syntax_errors("<stdin>", &e)))?;
+            .map_err(|e| miette!("{}", format_syntax_errors("<stdin>", &content, &e)))?;
 
         if cli.check {
             return if formatted != content {
@@ -104,7 +104,7 @@ fn main() -> miette::Result<()> {
         let content = fs::read_to_string(file).into_diagnostic()?;
         let formatted = formatter
             .format(&content)
-            .map_err(|e| miette!("{}", format_syntax_errors(&file.display().to_string(), &e)))?;
+            .map_err(|e| miette!("{}", format_syntax_errors(&file.display().to_string(), &content, &e)))?;
 
         if cli.check && formatted != content {
             return Err(miette!("The input is not formatted: {}", file.display()));
@@ -116,16 +116,24 @@ fn main() -> miette::Result<()> {
     Ok(())
 }
 
-fn format_syntax_errors(path: &str, errors: &mq_syntax::CstErrorReporter) -> String {
-    errors
-        .to_vec()
-        .into_iter()
-        .map(|err| match err.range() {
-            Some(range) => format!("{path}:{}:{}: {err}", range.start.line, range.start.column),
-            None => format!("{path}: {err}"),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn format_syntax_errors(path: &str, content: &str, errors: &mq_syntax::CstErrorReporter) -> String {
+    let all = errors.to_vec();
+    if all.iter().any(|err| err.range().is_some()) {
+        all.into_iter()
+            .filter_map(|err| {
+                let range = err.range()?;
+                Some(format!("{path}:{}:{}: {err}", range.start.line, range.start.column))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        errors
+            .error_ranges(content)
+            .into_iter()
+            .map(|(message, range)| format!("{path}:{}:{}: {message}", range.start.line, range.start.column))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 #[cfg(test)]
@@ -135,14 +143,41 @@ mod tests {
     #[test]
     fn test_format_syntax_errors_includes_locations_and_newlines() {
         let mut formatter = mq_formatter::Formatter::default();
-        let err = formatter.format("def foo(:\nend\n").unwrap_err();
-        let formatted = format_syntax_errors("example.mq", &err);
+        let content = "def foo(:\nend\n";
+        let err = formatter.format(content).unwrap_err();
+        let formatted = format_syntax_errors("example.mq", content, &err);
         let lines: Vec<&str> = formatted.lines().collect();
 
         assert!(!lines.is_empty());
         assert!(lines[0].starts_with("example.mq:1:"));
         for line in &lines {
             assert!(line.starts_with("example.mq:"));
+        }
+    }
+
+    #[test]
+    fn test_format_syntax_errors_reports_eof_with_position() {
+        let mut formatter = mq_formatter::Formatter::default();
+        let content = "let x = 1 +\n";
+        let err = formatter.format(content).unwrap_err();
+        assert_eq!(
+            format_syntax_errors("bad.mq", content, &err),
+            "bad.mq:1:11: unexpected end of input"
+        );
+    }
+
+    #[test]
+    fn test_format_syntax_errors_drops_trailing_eof_after_positioned_errors() {
+        let mut formatter = mq_formatter::Formatter::default();
+        let content = "def f(: 1";
+        let err = formatter.format(content).unwrap_err();
+        let formatted = format_syntax_errors("bad.mq", content, &err);
+        let lines: Vec<&str> = formatted.lines().collect();
+
+        assert!(!lines.is_empty());
+        assert!(!lines.iter().any(|line| line.ends_with("unexpected end of input")));
+        for line in &lines {
+            assert!(line.starts_with("bad.mq:1:"));
         }
     }
 }
