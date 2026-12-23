@@ -14,7 +14,7 @@
 [![ci](https://img.shields.io/github/actions/workflow/status/harehare/mq/ci.yml?style=flat-square&labelColor=162032&logo=github-actions&label=ci&color=498eb6)](https://github.com/harehare/mq/actions/workflows/ci.yml)
 [![audit](https://img.shields.io/github/actions/workflow/status/harehare/mq/audit.yml?style=flat-square&labelColor=162032&logo=github-actions&label=audit&color=498eb6)](https://github.com/harehare/mq/actions/workflows/audit.yml)
 [![crates.io](https://img.shields.io/crates/v/mq-markdown?logo=rust&style=flat-square&labelColor=162032&color=498eb6)](https://crates.io/crates/mq-markdown)
-[![codecov](https://img.shields.io/codecov/c/github/harehare/mq?logo=codecov&style=flat-square&labelColor=162032&color=498eb6)](https://codecov.io/gh/harehare/mq)
+[![codecov](https://img.shields.io/codecov/c/github/harehare/mq?logo=codecov&style=flat-square&labelColor=162032&color=498eb6)](https://app.codecov.io/gh/harehare/mq)
 [![codspeed badge](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json&style=flat-square&labelColor=162032&color=498eb6)](https://codspeed.io/harehare/mq)
 [![LICENCE](https://img.shields.io/badge/license-MIT-498eb6.svg?style=flat-square&labelColor=162032)](LICENSE)
 
@@ -108,7 +108,7 @@ Pre-built binaries for macOS, Linux, and Windows are also available on the [GitH
 | Zed            | [![Zed README](https://img.shields.io/badge/zed-README-498eb6?style=flat-square&labelColor=162032&logo=zed&logoColor=white)](https://github.com/harehare/mq/blob/main/editors/zed/README.md)                                                                                                                                                                                                                                                 |
 | JetBrains IDEs | [![JetBrains README](https://img.shields.io/badge/jetbrains-README-498eb6?style=flat-square&labelColor=162032&logo=jetbrains&logoColor=white)](https://plugins.jetbrains.com/plugin/33547-mq--jq-like-tool-for-markdown-processing)                                                                                                                                                                                                          |
 | Obsidian       | [![Obsidian Plugin](https://img.shields.io/badge/obsidian-plugin-498eb6?style=flat-square&labelColor=162032&logo=obsidian&logoColor=white)](https://community.obsidian.md/plugins/mq)                                                                                                                                                                                                                                                        |
-| Helix          | [![Helix Setup](https://img.shields.io/badge/helix-languages.toml-498eb6?style=flat-square&labelColor=162032&logo=helix&logoColor=white)](https://mqlang.org/book/start/syntax-highlighting.html#helix)                                                                                                                                                                                                                                      |
+| Helix          | [![Helix Setup](https://img.shields.io/badge/helix-languages.toml-498eb6?style=flat-square&labelColor=162032&logo=helix&logoColor=white)](https://mqlang.org/book/start/syntax-highlighting#helix)                                                                                                                                                                                                                                      |
 | GitHub Actions | [![Setup mq](https://img.shields.io/badge/marketplace-Setup%20mq-498eb6?style=flat-square&labelColor=162032&logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/setup-mq)                                                                                                                                                                                                                                            |
 
 ```yaml
@@ -156,7 +156,7 @@ curl --data-binary @doc.md https://api.mqlang.org/.h1
 
 ## Language Bindings
 
-Language bindings are available for Elixir, Python, Ruby, Java, and Go. See the [Language Bindings documentation](https://mqlang.org/book/start/language_bindings.html) for details.
+Language bindings are available for Elixir, Python, Ruby, Java, and Go. See the [Language Bindings documentation](https://mqlang.org/book/start/language_bindings) for details.
 
 ## Usage
 
