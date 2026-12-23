@@ -142,6 +142,18 @@ fn map_concurrent<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) ->
     results
 }
 
+/// Kills and reaps `child`. On Unix this includes its process group, which `child` must lead.
+#[cfg(feature = "process-io")]
+fn kill_with_descendants(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        use nix::sys::signal::{Signal, killpg};
+        let _ = killpg(nix::unistd::Pid::from_raw(pid), Signal::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl Io for NativeIo {
     fn read_to_string(&self, path: &Path) -> Result<String, IoError> {
         std::fs::read_to_string(path).map_err(|e| io_err(e, path))
@@ -362,6 +374,11 @@ impl Io for NativeIo {
             cmd.envs(std::env::vars_os().filter(|(name, _)| options.inherit_env.permits(name)));
         }
         cmd.envs(options.env.iter().map(|(k, v)| (k, v)));
+        // Only with a timeout: a separate group no longer gets Ctrl-C or reads from the terminal.
+        #[cfg(unix)]
+        if options.timeout.is_some() {
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        }
         let mut child = cmd.spawn().map_err(failed)?;
 
         // Drain the pipes on their own threads so a full pipe cannot block the child.
@@ -390,38 +407,26 @@ impl Io for NativeIo {
                 options.timeout.unwrap_or_default().as_secs_f64()
             )))
         };
-        let poll = || std::thread::sleep(std::time::Duration::from_millis(5));
-
+        // A background process started by the child can keep the pipes open after it exits, so
+        // wait for them too. The child is reaped last: until then its process group ID cannot be
+        // reused, so the kill below cannot hit an unrelated group.
         let status = match deadline {
             None => child.wait().map_err(failed)?,
             Some(deadline) => loop {
-                if let Some(status) = child.try_wait().map_err(failed)? {
+                let pipes_done = stdout_thread.is_finished()
+                    && stderr_thread.is_finished()
+                    && stdin_thread.as_ref().is_none_or(|t| t.is_finished());
+                if pipes_done && let Some(status) = child.try_wait().map_err(failed)? {
                     break status;
                 }
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_with_descendants(&mut child);
                     return Err(timed_out());
                 }
-                poll();
+                std::thread::sleep(std::time::Duration::from_millis(5));
             },
         };
 
-        // A background process started by the child can keep the pipes open after it exits.
-        // Wait for the input to be fully written and the output fully read, within the deadline.
-        if let Some(deadline) = deadline {
-            let pending = || {
-                !stdout_thread.is_finished()
-                    || !stderr_thread.is_finished()
-                    || stdin_thread.as_ref().is_some_and(|t| !t.is_finished())
-            };
-            while pending() {
-                if Instant::now() >= deadline {
-                    return Err(timed_out());
-                }
-                poll();
-            }
-        }
         if let Some(thread) = stdin_thread {
             let _ = thread.join();
         }
@@ -848,6 +853,24 @@ mod tests {
         let err = sh(&NativeIo::default(), script, &options).unwrap_err();
         assert!(err.to_string().contains("timed out"), "{err}");
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    }
+
+    #[cfg(all(feature = "process-io", unix))]
+    #[rstest::rstest]
+    #[case::child_still_running("(sleep 1; echo x > \"$MARKER\") & wait")]
+    #[case::child_exited("(sleep 1; echo x > \"$MARKER\") &")]
+    fn test_execute_timeout_kills_descendants(#[case] script: &str) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let marker = dir.path().join("marker");
+        let options = ExecOptions {
+            timeout: Some(std::time::Duration::from_millis(200)),
+            env: vec![("MARKER".to_string(), marker.display().to_string())],
+            ..Default::default()
+        };
+        let err = sh(&NativeIo::default(), script, &options).unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(!marker.exists());
     }
 
     #[cfg(feature = "process-io")]
