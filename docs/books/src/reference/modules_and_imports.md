@@ -622,7 +622,7 @@ bodies in the same order. Each request is a dict with a required `url` and optio
 mq --allow-net 'http_all([{"url": "https://example.com/a"}, {"url": "https://example.com/b", "method": "post", "body": "{}", "headers": {"Content-Type": "application/json"}}])'
 ```
 
-Requests in the batch run concurrently when the runtime supports it, so fanning out to multiple endpoints is faster than calling `http()` in a loop. The same URL/domain policy applies as for `http()`: HTTPS only, and `--allow-net` (with or without a domain allowlist) is required.
+Requests in the batch run concurrently, up to 16 at a time, when the runtime supports it, so fanning out to multiple endpoints is faster than calling `http()` in a loop. The same URL/domain policy applies as for `http()`: HTTPS only, and `--allow-net` (with or without a domain allowlist) is required.
 
 > **Security note:** `http` only accepts `https://` URLs and is routed through the same
 > SSRF-hardened client used for HTTP imports (no automatic redirects), and DNS results are
