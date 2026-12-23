@@ -709,6 +709,22 @@ fn caught_error_from_a_dict_literal_does_not_corrupt_the_enclosing_dict() {
     );
 }
 
+#[rstest]
+#[case::array_break_value(r#"loop [...(break: "s")] end"#, "s")]
+#[case::dict_break_value(r#"loop {...(break: "s")} end"#, "s")]
+#[case::array_break_with_later_element(
+    r#"var n = 0 | while (n < 3): n += 1 | [...(if (n == 2): break: "s" else: [n]), 1] end"#,
+    "s"
+)]
+#[case::array_continue(
+    "var n = 0 | while (n < 3): n += 1 | [...(if (n == 3): continue else: [n]), 1] end",
+    "[2, 1]"
+)]
+#[case::spread_error_before_later_break(r#"loop try: [...1, break: "s"] catch: break: "caught" end"#, "caught")]
+fn loop_flow_inside_a_spread(#[case] code: &str, #[case] expected: &str) {
+    assert_eq!(run(code).to_string(), expected);
+}
+
 fn run_with_prelude(code: &str) -> RuntimeValue {
     let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
     let program = crate::parse(code, Shared::clone(&token_arena)).unwrap();

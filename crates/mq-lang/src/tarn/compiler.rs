@@ -1305,16 +1305,23 @@ fn map_operands(expr: &Expr, f: &mut impl FnMut(&Shared<Node>) -> Shared<Node>) 
     Some(match expr {
         Expr::Call(ident, args) => Expr::Call(ident.clone(), map_args(args, f)),
         Expr::SelectorCall(selector, args) => Expr::SelectorCall(selector.clone(), map_args(args, f)),
-        Expr::Array(args) => Expr::Array(args.iter().map(|arg| map_arg(arg, Some(Expr::Array), f)).collect()),
-        Expr::Dict(entries) => Expr::Dict(
-            entries
-                .iter()
-                .map(|entry| match &entry.expr {
-                    Expr::Array(pair) => with_expr(entry, Expr::Array(map_args(pair, f))),
-                    _ => map_arg(entry, Some(Expr::Dict), f),
-                })
-                .collect(),
-        ),
+        Expr::Array(args) => {
+            // A lone spread has no later operand to run first, and wrapping it again would never end.
+            let wrap: Option<fn(ast::Args) -> Expr> = (args.len() > 1).then_some(Expr::Array);
+            Expr::Array(args.iter().map(|arg| map_arg(arg, wrap, f)).collect())
+        }
+        Expr::Dict(entries) => {
+            let wrap: Option<fn(ast::Args) -> Expr> = (entries.len() > 1).then_some(Expr::Dict);
+            Expr::Dict(
+                entries
+                    .iter()
+                    .map(|entry| match &entry.expr {
+                        Expr::Array(pair) => with_expr(entry, Expr::Array(map_args(pair, f))),
+                        _ => map_arg(entry, wrap, f),
+                    })
+                    .collect(),
+            )
+        }
         Expr::CallDynamic(callee, args) => {
             let callee = f(callee);
             Expr::CallDynamic(callee, map_args(args, f))
