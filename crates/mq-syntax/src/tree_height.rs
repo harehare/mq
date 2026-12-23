@@ -44,6 +44,14 @@ impl TreeHeight {
         self.0 <= MAX_PARSE_DEPTH
     }
 
+    /// Puts a new node above `child`, the expression set aside by [`begin`](Self::begin). The
+    /// subtrees measured since then are its other children, whose height already counts the node.
+    #[must_use]
+    pub(crate) fn wrap_over(&mut self, child: Enclosing) -> bool {
+        self.0 = self.0.max(child.0 + 1);
+        self.0 <= MAX_PARSE_DEPTH
+    }
+
     /// Puts a new node above the subtree, with no sibling beyond the current `depth`.
     #[must_use]
     pub(crate) fn wrap_at(&mut self, depth: usize) -> bool {

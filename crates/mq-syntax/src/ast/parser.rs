@@ -569,6 +569,14 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
         Ok(())
     }
 
+    /// Accounts for a node placed above `child` whose other operands were parsed one level down.
+    fn grow_over(&mut self, child: Enclosing, token: &Token) -> Result<(), SyntaxError> {
+        if !self.tree_height.wrap_over(child) {
+            return Err(SyntaxError::TooDeeplyNested(token.clone(), MAX_PARSE_DEPTH));
+        }
+        Ok(())
+    }
+
     /// Accounts for a postfix node placed above the current expression.
     fn grow_at_depth(&mut self, token: &Token) -> Result<(), SyntaxError> {
         if !self.tree_height.wrap_at(self.depth) {
@@ -1454,19 +1462,40 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
         }
     }
 
-    // Parses bracket access operations recursively to handle nested access like arr[0][1][2]
-    /// Chained accesses (`a[0][1]...`) recurse here, so each link counts toward the depth limit.
+    /// Parses chained accesses (`a[0][1]...`) and a dynamic call that follows them.
     fn parse_bracket_access(
         &mut self,
         target_node: Shared<Node>,
         original_token: &Token,
     ) -> Result<Shared<Node>, SyntaxError> {
-        self.nested(original_token, |parser| {
-            parser.parse_bracket_access_inner(target_node, original_token)
-        })
+        let mut current = target_node;
+        loop {
+            let target = self.tree_height.begin(self.depth);
+            current = self.parse_bracket_link(current, original_token)?;
+            self.grow_over(target, original_token)?;
+            if !self.is_next_token(|kind| matches!(kind, TokenKind::LBracket)) {
+                break;
+            }
+        }
+
+        // Function call after bracket access (e.g., arr[0]() or arr[0][1]()),
+        // followed by further postfix operations (e.g., arr[0]()[1])
+        if self.is_next_token(|kind| matches!(kind, TokenKind::LParen)) {
+            let callee = self.tree_height.begin(self.depth);
+            let args = self.parse_args()?;
+            self.grow_over(callee, original_token)?;
+            let call_dynamic = Shared::new(Node {
+                token_id: self.alloc_token(original_token),
+                expr: Expr::CallDynamic(current, args),
+            });
+            self.parse_postfix_ops(call_dynamic, original_token)
+        } else {
+            Ok(current)
+        }
     }
 
-    fn parse_bracket_access_inner(
+    /// Parses a single `[...]` index or slice applied to `target_node`.
+    fn parse_bracket_link(
         &mut self,
         target_node: Shared<Node>,
         original_token: &Token,
@@ -1527,12 +1556,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
                 None => return Err(SyntaxError::UnexpectedEOFDetected(self.module_id)),
             };
 
-            let final_result = if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LBracket)) {
-                self.parse_bracket_access(result_node, original_token)?
-            } else {
-                result_node
-            };
-            return Ok(final_result);
+            return Ok(result_node);
         }
 
         // Parse the first expression
@@ -1618,25 +1642,7 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
             })
         };
 
-        // Check for additional bracket access (nested indexing)
-        let final_result = if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LBracket)) {
-            self.parse_bracket_access(result_node, original_token)?
-        } else {
-            result_node
-        };
-
-        // Check for function call after bracket access (e.g., arr[0]() or arr[0][1]())
-        // and handle further postfix operations (e.g., arr[0]()[1])
-        if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LParen)) {
-            let args = self.parse_args()?;
-            let call_dynamic = Shared::new(Node {
-                token_id: self.alloc_token(original_token),
-                expr: Expr::CallDynamic(final_result, args),
-            });
-            self.parse_postfix_ops(call_dynamic, original_token)
-        } else {
-            Ok(final_result)
-        }
+        Ok(result_node)
     }
 
     /// Consumes the `?` that follows `expr` and wraps it in a `try` that yields `None` on error.
@@ -1674,8 +1680,9 @@ impl<'a, 'alloc> Parser<'a, 'alloc> {
     ) -> Result<Shared<Node>, SyntaxError> {
         loop {
             if matches!(self.tokens.peek().map(|t| &t.kind), Some(TokenKind::LParen)) {
+                let callee = self.tree_height.begin(self.depth);
                 let args = self.parse_args()?;
-                self.grow_at_depth(original_token)?;
+                self.grow_over(callee, original_token)?;
                 current = Shared::new(Node {
                     token_id: self.alloc_token(original_token),
                     expr: Expr::CallDynamic(current, args),

@@ -8691,6 +8691,8 @@ fn test_suppress_error_after_call_on_result(#[case] code: &str) {
 #[case::array_pattern(format!("let {}x{} = 1", "[".repeat(100_000), "]".repeat(100_000)))]
 #[case::index(format!("a{}", "[0]".repeat(100_000)))]
 #[case::interpolation(format!("s\"${{{}1{}}}\"", "(".repeat(100_000), ")".repeat(100_000)))]
+#[case::grouped_index((0..3).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(200))))]
+#[case::calls_after_index(format!("a{}", "[0]()".repeat(MAX_PARSE_DEPTH)))]
 fn test_too_deep_tree_reports_error(#[case] source: String) {
     // Debug frames are much larger than release ones, so debug builds get more room.
     let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
@@ -8716,4 +8718,27 @@ fn test_too_deep_tree_reports_error(#[case] source: String) {
         .join()
         .expect("parser must not overflow the stack");
     assert!(too_deep, "{first_error}");
+}
+
+#[rstest]
+#[case::grouped_index((0..2).fold("x".to_string(), |inner, _| format!("({inner}){}", "[0]".repeat(200))))]
+#[case::deep_dynamic_call_argument(format!("f()(1{})", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
+#[case::deep_argument_after_index(format!("a[0](1{})", " + 1".repeat(MAX_PARSE_DEPTH - 2)))]
+fn test_tree_within_limit_is_accepted(#[case] source: String) {
+    let stack_size = if cfg!(debug_assertions) { 64 } else { 2 } * 1024 * 1024;
+    let errors = std::thread::Builder::new()
+        .stack_size(stack_size)
+        .spawn(move || {
+            let tokens = Lexer::new(crate::lexer::Options {
+                ignore_errors: true,
+                include_spaces: true,
+            })
+            .tokenize(&source, TOP_LEVEL_MODULE_ID)
+            .unwrap();
+            format!("{:?}", Parser::new(&tokens).parse().1.to_vec())
+        })
+        .unwrap()
+        .join()
+        .expect("parser must not overflow the stack");
+    assert_eq!(errors, "[]");
 }

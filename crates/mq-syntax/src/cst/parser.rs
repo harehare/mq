@@ -602,6 +602,16 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Accounts for a node placed above `child` whose other operands were parsed one level down.
+    fn grow_over(&mut self, child: Enclosing) -> Result<(), ParseError> {
+        if !self.tree_height.wrap_over(child)
+            && let Some(token) = self.tokens.get(self.pos.saturating_sub(1))
+        {
+            return Err(ParseError::TooDeeplyNested(self.shared(token), MAX_PARSE_DEPTH));
+        }
+        Ok(())
+    }
+
     fn grow_at_cursor(&mut self) -> Result<(), ParseError> {
         match self.tokens.get(self.pos.saturating_sub(1)) {
             Some(token) if !self.tree_height.wrap_at(self.depth) => {
@@ -875,20 +885,57 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Parses bracket access operations recursively to handle nested access like arr[0][1][2]
-    fn parse_bracket_access(&mut self, node: Node) -> Result<Shared<Node>, ParseError> {
-        self.nested(|parser| parser.parse_bracket_access_inner(node))
+    /// Parses chained accesses (`a[0][1]...`) and a dynamic call that follows them.
+    fn parse_bracket_access(&mut self, mut node: Node) -> Result<Shared<Node>, ParseError> {
+        loop {
+            let target = self.tree_height.begin(self.depth);
+            self.parse_bracket_link(&mut node)?;
+            self.grow_over(target)?;
+
+            // Attribute access after indexing (`arr[0].attr`), possibly followed by more postfix operations.
+            if let Some(with_attr) = self.try_parse_attribute_access(&mut node)? {
+                self.grow_at_cursor()?;
+                return self.parse_postfix_chain(with_attr);
+            }
+
+            if !matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LBracket)) {
+                break;
+            }
+        }
+        let final_node = Shared::new(node);
+
+        // Function call after bracket access (e.g., arr[0]()),
+        // followed by further postfix operations (e.g., arr[0]()[1])
+        if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LParen)) {
+            let leading_trivia = final_node.leading_trivia.clone();
+            let callee = self.tree_height.begin(self.depth);
+            let args = self.parse_args()?;
+            self.grow_over(callee)?;
+            let dynamic_call_node = Node {
+                token: Self::open_paren_token(&args),
+                leading_trivia,
+                trailing_trivia: TriviaList::new(),
+                kind: NodeKind::CallDynamic {
+                    callee: final_node,
+                    args,
+                },
+            };
+            self.parse_postfix_chain(Shared::new(dynamic_call_node))
+        } else {
+            Ok(final_node)
+        }
     }
 
-    fn parse_bracket_access_inner(&mut self, mut node: Node) -> Result<Shared<Node>, ParseError> {
+    /// Appends a single `[...]` index or slice to `node`.
+    fn parse_bracket_link(&mut self, node: &mut Node) -> Result<(), ParseError> {
         // A qualified access (`module::func()[0]`) stays whole as the first child of a nameless
         // `Call`, as in `parse_postfix_chain`. Merging its items into the `Call` would turn
         // `module` into a call name and lose the `module::member` structure that name
         // resolution relies on.
         if matches!(node.kind, NodeKind::QualifiedAccess { .. }) {
-            node = Node {
+            *node = Node {
                 kind: NodeKind::Call {
-                    args: std::iter::once(Shared::new(node)).collect(),
+                    args: std::iter::once(Shared::new(std::mem::take(node))).collect(),
                 },
                 token: None,
                 leading_trivia: TriviaList::new(),
@@ -943,36 +990,7 @@ impl<'a> Parser<'a> {
 
         node.kind = NodeKind::Call { args: children };
 
-        // Attribute access after indexing (`arr[0].attr`), possibly followed by more postfix operations.
-        if let Some(with_attr) = self.try_parse_attribute_access(&mut node)? {
-            return self.parse_postfix_chain(with_attr);
-        }
-
-        // Check for additional bracket access (nested indexing)
-        let final_node = if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LBracket)) {
-            self.parse_bracket_access(node)?
-        } else {
-            Shared::new(node)
-        };
-
-        // Check for function call after bracket access (e.g., arr[0]())
-        // and handle further postfix operations (e.g., arr[0]()[1])
-        if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LParen)) {
-            let leading_trivia = final_node.leading_trivia.clone();
-            let args = self.parse_args()?;
-            let dynamic_call_node = Node {
-                token: Self::open_paren_token(&args),
-                leading_trivia,
-                trailing_trivia: TriviaList::new(),
-                kind: NodeKind::CallDynamic {
-                    callee: final_node,
-                    args,
-                },
-            };
-            self.parse_postfix_chain(Shared::new(dynamic_call_node))
-        } else {
-            Ok(final_node)
-        }
+        Ok(())
     }
 
     /// The `(` that opens an argument list. A dynamic call uses it as its own token so that
@@ -988,9 +1006,10 @@ impl<'a> Parser<'a> {
         loop {
             if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LParen)) {
                 let leading_trivia = current.leading_trivia.clone();
+                let callee = self.tree_height.begin(self.depth);
                 let args = self.parse_args()?;
+                self.grow_over(callee)?;
                 let token = Self::open_paren_token(&args);
-                self.grow_at_cursor()?;
                 current = Shared::new(Node {
                     kind: NodeKind::CallDynamic { callee: current, args },
                     token,
@@ -999,7 +1018,6 @@ impl<'a> Parser<'a> {
                 });
             } else if matches!(self.peek_non_trivia().map(|t| &t.kind), Some(TokenKind::LBracket)) {
                 // Wrap current as first child of a new Call node, then parse bracket access
-                self.grow_at_cursor()?;
                 let wrapper = Node {
                     kind: NodeKind::Call {
                         args: std::iter::once(current).collect(),
