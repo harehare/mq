@@ -6,7 +6,7 @@ use regex::{Regex, RegexBuilder};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use super::Error;
+use super::{Error, result_too_large};
 
 static REGEX_CACHE: LazyLock<RwLock<FxHashMap<String, Arc<Regex>>>> =
     LazyLock::new(|| RwLock::new(FxHashMap::with_hasher(FxBuildHasher)));
@@ -94,21 +94,59 @@ pub(super) fn capture_re(input: &str, pattern: &str) -> Result<RuntimeValue, Err
     capture_re_inner(&re, input)
 }
 
-/// The replacements [`replace_re`] would make, one per match.
-pub(super) fn replace_edits(re: &Regex, input: &str, replacement: &str) -> Vec<mq_markdown::TextEdit> {
-    re.captures_iter(input)
-        .filter_map(|caps| {
-            let range = caps.get(0)?.range();
-            let mut expanded = String::new();
-            caps.expand(replacement, &mut expanded);
-            Some((range, expanded))
-        })
-        .collect()
+/// Upper bound of what one match expands to: each group reference takes a `$` and yields at
+/// most the whole match.
+fn expansion_bound(replacement: &str, matched: usize) -> usize {
+    let references = replacement.bytes().filter(|b| *b == b'$').count();
+    references.saturating_mul(matched).saturating_add(replacement.len())
 }
 
-pub(super) fn replace_re(input: &str, pattern: &str, replacement: &str) -> Result<RuntimeValue, Error> {
+/// The replacements [`replace_re`] would make, one per match.
+pub(super) fn replace_edits(
+    re: &Regex,
+    input: &str,
+    replacement: &str,
+    limit: usize,
+) -> Result<Vec<mq_markdown::TextEdit>, Error> {
+    let limit = limit.max(input.len());
+    let mut total = 0;
+    let mut edits = Vec::new();
+
+    for caps in re.captures_iter(input) {
+        let Some(m) = caps.get(0) else { continue };
+        if expansion_bound(replacement, m.len()) > limit - total {
+            return Err(result_too_large(limit));
+        }
+        let mut expanded = String::new();
+        caps.expand(replacement, &mut expanded);
+        total += expanded.len();
+        edits.push((m.range(), expanded));
+    }
+    Ok(edits)
+}
+
+/// `Regex::replace_all` that fails instead of growing past `limit` bytes.
+pub(super) fn replace_re(input: &str, pattern: &str, replacement: &str, limit: usize) -> Result<RuntimeValue, Error> {
     let re = get_regex(pattern)?;
-    Ok(re.replace_all(input, replacement).to_string().into())
+    let limit = limit.max(input.len());
+    let mut result = String::new();
+    let mut last = 0;
+
+    for caps in re.captures_iter(input) {
+        let Some(m) = caps.get(0) else { continue };
+        result.push_str(&input[last..m.start()]);
+        if result.len().saturating_add(expansion_bound(replacement, m.len())) > limit {
+            return Err(result_too_large(limit));
+        }
+        caps.expand(replacement, &mut result);
+        last = m.end();
+    }
+
+    if result.len() + (input.len() - last) > limit {
+        return Err(result_too_large(limit));
+    }
+    result.push_str(&input[last..]);
+    Ok(result.into())
 }
 
 fn scan_re_inner(re: &Regex, input: &str) -> RuntimeValue {
@@ -541,20 +579,35 @@ mod tests {
     }
 
     #[rstest]
+    #[case::at_limit("aa", "a", "xx", 4, true)]
+    #[case::over_limit("aa", "a", "xx", 3, false)]
+    #[case::group_references("aaaa", "a+", "$0$0", 7, false)]
+    #[case::shrinking_long_input("aaaa", "a", "", 1, true)]
+    fn test_replace_re_limit(
+        #[case] input: &str,
+        #[case] pattern: &str,
+        #[case] replacement: &str,
+        #[case] limit: usize,
+        #[case] ok: bool,
+    ) {
+        assert_eq!(replace_re(input, pattern, replacement, limit).is_ok(), ok);
+    }
+
+    #[rstest]
     #[case("hello world", r"\s+", "_", "hello_world")]
     #[case("aaa", "a", "b", "bbb")]
     #[case("no match", r"\d+", "X", "no match")]
     fn test_replace_re(#[case] input: &str, #[case] pattern: &str, #[case] replacement: &str, #[case] expected: &str) {
-        let result = replace_re(input, pattern, replacement).unwrap();
+        let result = replace_re(input, pattern, replacement, usize::MAX).unwrap();
         assert_eq!(result, RuntimeValue::String(Shared::new(expected.to_string())));
         // second call hits cache, same result expected
-        let result2 = replace_re(input, pattern, replacement).unwrap();
+        let result2 = replace_re(input, pattern, replacement, usize::MAX).unwrap();
         assert_eq!(result, result2);
     }
 
     #[test]
     fn test_replace_re_invalid_pattern() {
-        assert!(replace_re("text", "[invalid", "x").is_err());
+        assert!(replace_re("text", "[invalid", "x", usize::MAX).is_err());
     }
 
     #[rstest]
