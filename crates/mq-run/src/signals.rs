@@ -11,6 +11,12 @@ extern "C" fn kill_commands_and_reraise(signum: nix::libc::c_int) {
     if let Ok(signal) = Signal::try_from(signum) {
         let _ = raise(signal);
     }
+    // Linux drops default-action signals sent to PID 1 (a container entrypoint), so the raise
+    // above would leave mq running.
+    if nix::unistd::getpid().as_raw() == 1 {
+        // SAFETY: `_exit` is async-signal-safe.
+        unsafe { nix::libc::_exit(128 + signum) };
+    }
 }
 
 /// Makes `SIGHUP`, `SIGINT`, `SIGQUIT` and `SIGTERM` also kill the commands that `system` is
