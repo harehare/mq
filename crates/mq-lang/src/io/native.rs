@@ -374,12 +374,17 @@ impl Io for NativeIo {
             cmd.envs(std::env::vars_os().filter(|(name, _)| options.inherit_env.permits(name)));
         }
         cmd.envs(options.env.iter().map(|(k, v)| (k, v)));
-        // Only with a timeout: a separate group no longer gets Ctrl-C or reads from the terminal.
+        // Only with a timeout: a separate group cannot read from the terminal, and gets Ctrl-C
+        // only through `kill_timed_commands`.
         #[cfg(unix)]
         if options.timeout.is_some() {
             std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         }
         let mut child = cmd.spawn().map_err(failed)?;
+        #[cfg(unix)]
+        let _group = options
+            .timeout
+            .map(|_| super::process_group::TimedGroup::register(child.id()));
 
         // Drain the pipes on their own threads so a full pipe cannot block the child.
         let stdin_thread = child.stdin.take().zip(options.stdin.clone()).map(|(mut pipe, text)| {

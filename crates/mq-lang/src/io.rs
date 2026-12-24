@@ -21,11 +21,15 @@ mod error;
 mod mem;
 #[allow(clippy::disallowed_methods)]
 mod native;
+#[cfg(feature = "process-io")]
+mod process_group;
 mod sandboxed;
 pub(crate) mod url_allowlist;
 
 pub use error::IoError;
 pub use native::NativeIo;
+#[cfg(feature = "process-io")]
+pub use process_group::kill_timed_commands;
 pub use sandboxed::{EnvAccess, NetAccess, PathAccess, SandboxedIo};
 
 /// `pub` here (rather than gated by the `mock-io` feature) would still not leak `MemIo`
