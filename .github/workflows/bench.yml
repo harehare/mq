@@ -35,7 +35,7 @@ jobs:
         with:
           just-version: 1.58.0
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v5.8.1
+        uses: CodSpeedHQ/action@v5.8.2
         with:
           run: just bench
           mode: simulation
