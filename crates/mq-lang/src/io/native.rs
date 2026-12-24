@@ -13,18 +13,52 @@ use std::path::{Path, PathBuf};
 /// is follow-up work. This is a plain, uncached HTTPS GET through the same
 /// SSRF-hardened agent used elsewhere in this crate.
 #[derive(Debug, Clone)]
-#[cfg_attr(not(feature = "http-import-ureq"), derive(Default))]
 pub struct NativeIo {
     #[cfg(feature = "http-import-ureq")]
     timeout: std::time::Duration,
+    max_read_size: u64,
 }
 
-#[cfg(feature = "http-import-ureq")]
 impl Default for NativeIo {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "http-import-ureq")]
             timeout: std::time::Duration::from_secs(10),
+            max_read_size: DEFAULT_MAX_READ_SIZE,
         }
+    }
+}
+
+/// Default of [`NativeIo::with_max_read_size`].
+pub const DEFAULT_MAX_READ_SIZE: u64 = 256 * 1024 * 1024;
+
+impl NativeIo {
+    /// Sets the most bytes one file read, or one output stream of a child process, may
+    /// produce. Exceeding it is an error. Streaming through [`Io::open_read`] is not limited.
+    pub fn with_max_read_size(mut self, max_read_size: u64) -> Self {
+        self.max_read_size = max_read_size;
+        self
+    }
+
+    // Counts while reading: devices such as `/dev/zero` report a size of 0.
+    fn read_limited(&self, path: &Path) -> Result<Vec<u8>, IoError> {
+        use std::io::Read;
+
+        let file = std::fs::File::open(path).map_err(|e| io_err(e, path))?;
+        let size_hint = file.metadata().map_or(0, |m| m.len()).min(self.max_read_size);
+        let mut buf = Vec::with_capacity(size_hint as usize);
+        file.take(self.max_read_size.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|e| io_err(e, path))?;
+
+        if buf.len() as u64 > self.max_read_size {
+            return Err(IoError::Other(Cow::Owned(format!(
+                "{} exceeds the maximum read size of {} bytes",
+                path.display(),
+                self.max_read_size
+            ))));
+        }
+        Ok(buf)
     }
 }
 
@@ -117,11 +151,12 @@ fn response_has_no_body(method: &str, status: ureq::http::StatusCode) -> bool {
 
 impl Io for NativeIo {
     fn read_to_string(&self, path: &Path) -> Result<String, IoError> {
-        std::fs::read_to_string(path).map_err(|e| io_err(e, path))
+        String::from_utf8(self.read_limited(path)?)
+            .map_err(|_| IoError::Other(Cow::Borrowed("stream did not contain valid UTF-8")))
     }
 
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>, IoError> {
-        std::fs::read(path).map_err(|e| io_err(e, path))
+        self.read_limited(path)
     }
 
     fn open_read(&self, path: &Path) -> Result<Box<dyn IoReader>, IoError> {
@@ -328,6 +363,8 @@ impl Io for NativeIo {
     fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError> {
         use std::io::{Read, Write};
         use std::process::Stdio;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Instant;
 
         let failed = |e: std::io::Error| IoError::Other(Cow::Owned(format!("failed to execute `{command}`: {e}")));
@@ -358,17 +395,26 @@ impl Io for NativeIo {
                 let _ = pipe.write_all(text.as_bytes());
             })
         });
-        fn read_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
+        fn read_pipe<R: Read + Send + 'static>(
+            pipe: Option<R>,
+            limit: u64,
+            exceeded: Arc<AtomicBool>,
+        ) -> std::thread::JoinHandle<String> {
             std::thread::spawn(move || {
                 let mut buf = Vec::new();
-                if let Some(mut pipe) = pipe {
-                    let _ = pipe.read_to_end(&mut buf);
+                if let Some(pipe) = pipe {
+                    let _ = pipe.take(limit.saturating_add(1)).read_to_end(&mut buf);
+                }
+                if buf.len() as u64 > limit {
+                    exceeded.store(true, Ordering::Release);
+                    return String::new();
                 }
                 String::from_utf8_lossy(&buf).into_owned()
             })
         }
-        let stdout_thread = read_pipe(child.stdout.take());
-        let stderr_thread = read_pipe(child.stderr.take());
+        let exceeded = Arc::new(AtomicBool::new(false));
+        let stdout_thread = read_pipe(child.stdout.take(), self.max_read_size, Arc::clone(&exceeded));
+        let stderr_thread = read_pipe(child.stderr.take(), self.max_read_size, Arc::clone(&exceeded));
 
         let deadline = options.timeout.map(|timeout| Instant::now() + timeout);
         let timed_out = || {
@@ -377,37 +423,52 @@ impl Io for NativeIo {
                 options.timeout.unwrap_or_default().as_secs_f64()
             )))
         };
-        let poll = || std::thread::sleep(std::time::Duration::from_millis(5));
+        let too_large = || {
+            IoError::Other(Cow::Owned(format!(
+                "`{command}` output exceeds the maximum read size of {} bytes",
+                self.max_read_size
+            )))
+        };
+        let expired = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
+        // Starts short so quick commands are not delayed.
+        let mut interval = std::time::Duration::from_micros(50);
+        let mut poll = || {
+            std::thread::sleep(interval);
+            interval = (interval * 2).min(std::time::Duration::from_millis(5));
+        };
 
-        let status = match deadline {
-            None => child.wait().map_err(failed)?,
-            Some(deadline) => loop {
-                if let Some(status) = child.try_wait().map_err(failed)? {
-                    break status;
-                }
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(timed_out());
-                }
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(failed)? {
+                break status;
+            }
+            let error = if exceeded.load(Ordering::Acquire) {
+                too_large()
+            } else if expired() {
+                timed_out()
+            } else {
                 poll();
-            },
+                continue;
+            };
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
         };
 
         // A background process started by the child can keep the pipes open after it exits.
         // Wait for the input to be fully written and the output fully read, within the deadline.
-        if let Some(deadline) = deadline {
-            let pending = || {
-                !stdout_thread.is_finished()
-                    || !stderr_thread.is_finished()
-                    || stdin_thread.as_ref().is_some_and(|t| !t.is_finished())
-            };
-            while pending() {
-                if Instant::now() >= deadline {
-                    return Err(timed_out());
-                }
-                poll();
+        let pending = || {
+            !stdout_thread.is_finished()
+                || !stderr_thread.is_finished()
+                || stdin_thread.as_ref().is_some_and(|t| !t.is_finished())
+        };
+        while pending() && !exceeded.load(Ordering::Acquire) {
+            if expired() {
+                return Err(timed_out());
             }
+            poll();
+        }
+        if exceeded.load(Ordering::Acquire) {
+            return Err(too_large());
         }
         if let Some(thread) = stdin_thread {
             let _ = thread.join();
@@ -515,6 +576,31 @@ mod tests {
         std::fs::create_dir(root.join("dir")).unwrap();
 
         assert_eq!(NativeIo::default().is_executable(&root.join(name)), expected);
+    }
+
+    #[rstest::rstest]
+    #[case::at_limit(4, true)]
+    #[case::over_limit(3, false)]
+    fn test_reads_are_limited(#[case] limit: u64, #[case] ok: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        std::fs::write(&path, "abcd").unwrap();
+        let io = NativeIo::default().with_max_read_size(limit);
+
+        assert_eq!(io.read_to_string(&path).is_ok(), ok);
+        assert_eq!(io.read_bytes(&path).is_ok(), ok);
+    }
+
+    #[cfg(all(unix, feature = "process-io"))]
+    #[rstest::rstest]
+    #[case::endless_stdout("yes")]
+    #[case::endless_stderr("yes >&2")]
+    #[case::background_writer("yes & exit 0")]
+    fn test_command_output_is_limited(#[case] script: &str) {
+        let io = NativeIo::default().with_max_read_size(1024);
+        let result = io.execute("sh", &["-c".to_string(), script.to_string()], &ExecOptions::default());
+
+        assert!(result.unwrap_err().to_string().contains("maximum read size"));
     }
 
     #[test]

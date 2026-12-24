@@ -25,7 +25,7 @@ mod sandboxed;
 pub(crate) mod url_allowlist;
 
 pub use error::IoError;
-pub use native::NativeIo;
+pub use native::{DEFAULT_MAX_READ_SIZE, NativeIo};
 pub use sandboxed::{EnvAccess, NetAccess, PathAccess, SandboxedIo};
 
 /// `pub` here (rather than gated by the `mock-io` feature) would still not leak `MemIo`

@@ -4,6 +4,9 @@ use crate::io::{IoError, IoReader};
 use std::borrow::Cow;
 use std::io::Read;
 
+/// Longest line [`ReaderHandle::read_line`] buffers, so input without newlines cannot grow forever.
+const MAX_LINE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// What a [`ReaderHandle`] was opened from, used for `type_of`/display purposes only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HandleKind {
@@ -87,9 +90,15 @@ impl ReaderHandle {
 
     /// Reads one line without its `\n`/`\r\n` terminator; `None` at end of file.
     pub(crate) fn read_line(&self) -> Result<Option<String>, IoError> {
+        self.read_line_within(MAX_LINE_BYTES)
+    }
+
+    fn read_line_within(&self, limit: u64) -> Result<Option<String>, IoError> {
         self.with_reader(|reader| {
             let mut buf = Vec::new();
-            if reader.read_until(b'\n', &mut buf).map_err(read_err)? == 0 {
+            // Leaves room for the `\r\n` terminator.
+            let mut bounded = Read::take(&mut *reader, limit.saturating_add(2));
+            if std::io::BufRead::read_until(&mut bounded, b'\n', &mut buf).map_err(read_err)? == 0 {
                 return Ok(None);
             }
             if buf.ends_with(b"\n") {
@@ -97,6 +106,11 @@ impl ReaderHandle {
                 if buf.ends_with(b"\r") {
                     buf.pop();
                 }
+            }
+            if buf.len() as u64 > limit {
+                return Err(IoError::Other(Cow::Owned(format!(
+                    "line exceeds the maximum size of {limit} bytes, use read_bytes instead"
+                ))));
             }
             String::from_utf8(buf)
                 .map(Some)
@@ -156,6 +170,14 @@ mod tests {
     #[case::empty("", vec![])]
     fn read_line_splits_on_line_terminators(#[case] content: &str, #[case] expected: Vec<&str>) {
         assert_eq!(lines(&handle(content)), expected);
+    }
+
+    #[rstest]
+    #[case::at_limit("abc\r\n", true)]
+    #[case::over_limit("abcd\n", false)]
+    #[case::no_newline("abcdefgh", false)]
+    fn read_line_is_limited(#[case] content: &str, #[case] ok: bool) {
+        assert_eq!(handle(content).read_line_within(3).is_ok(), ok);
     }
 
     #[test]

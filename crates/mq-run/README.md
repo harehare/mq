@@ -106,6 +106,16 @@ mq -I csv '.[] | .name' data.csv.gz
 mq --max-decompressed-size 4294967296 '.h1' big.md.gz   # allow up to 4 GiB
 ```
 
+### Size limits
+
+A query fails when a file read with `read_file` or `read_file_bytes`, or the stdout or stderr of `system()`, is larger than 256 MiB. Change the limit with `--max-read-size <BYTES>`. Input files passed on the command line are not affected.
+
+`read_line` rejects lines over 64 MiB, and `join`, `replace` and `gsub` reject results over 256 MiB. These limits do not cap total memory, so run untrusted queries under a process level limit such as a container or cgroup.
+
+```sh
+mq --allow-read --max-read-size 1073741824 -I null 'read_file("big.log") | len'
+```
+
 ### Exit status
 
 `mq` exits non-zero on a syntax or runtime error. With `-e` / `--exit-status` the exit code follows the result, as in jq: 0 for a truthy value, 1 for `false` or `none`, 4 when there is no result.

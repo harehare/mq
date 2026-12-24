@@ -677,6 +677,10 @@ struct ProgramArgs {
     )]
     allow_all: bool,
 
+    /// Maximum size in bytes of a file or command output read by a query [default: 256 MiB].
+    #[arg(long, value_name = "BYTES")]
+    max_read_size: Option<u64>,
+
     /// Named preset of sandboxed capabilities. Cannot be combined with --allow-* flags,
     /// except --allow-write, which adds write access (including `-o`/`--output`) on top of
     /// the preset. Under a preset, `-o`/`--output` is denied unless write access is granted.
@@ -795,7 +799,10 @@ impl ProgramArgs {
 
     /// Builds sandboxed IO permissions from `--sandbox` or the individual `--allow-*` flags.
     fn build_sandboxed_io(&self) -> mq_lang::SandboxedIo {
-        let sandboxed_io = mq_lang::SandboxedIo::new(mq_lang::NativeIo::default());
+        let sandboxed_io = mq_lang::SandboxedIo::new(
+            mq_lang::NativeIo::default()
+                .with_max_read_size(self.max_read_size.unwrap_or(mq_lang::DEFAULT_MAX_READ_SIZE)),
+        );
 
         match &self.sandbox {
             Some(SandboxProfile::Strict) => sandboxed_io.allow_write(self.allow_write.clone()),
