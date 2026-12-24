@@ -6393,3 +6393,29 @@ fn test_builtin_lookup_cache_stays_bounded() {
     BUILTIN_LOOKUP_CACHE.with(|cache| assert!(cache.borrow().len() <= BUILTIN_LOOKUP_CACHE_MAX));
     assert!(get_builtin_functions(&Ident::new("len")).is_some());
 }
+
+#[rstest]
+#[case::at_limit(5, true)]
+#[case::over_limit(4, false)]
+fn test_join_within(#[case] limit: usize, #[case] ok: bool) {
+    let values = [
+        RuntimeValue::from("ab".to_string()),
+        RuntimeValue::from("cd".to_string()),
+    ];
+    assert_eq!(join_within(&values, ",", limit).is_ok(), ok);
+}
+
+#[rstest]
+#[case::grows_to_limit(2, 2, 1, 3, 6, true)]
+#[case::grows_past_limit(2, 2, 1, 3, 5, false)]
+#[case::shrinks_long_input(10, 5, 2, 1, 1, true)]
+fn test_check_replaced_size(
+    #[case] len: usize,
+    #[case] matches: usize,
+    #[case] from: usize,
+    #[case] to: usize,
+    #[case] limit: usize,
+    #[case] ok: bool,
+) {
+    assert_eq!(check_replaced_size(len, matches, from, to, limit).is_ok(), ok);
+}
