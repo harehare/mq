@@ -1,5 +1,6 @@
 use super::{
-    EnvInherit, ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader, NativeIo, StdStream,
+    EnvInherit, ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, HttpResponse, Io, IoError, IoReader, NativeIo,
+    StdStream,
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -488,7 +489,7 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         url: &str,
         body: Option<&[u8]>,
         headers: &[(String, String)],
-    ) -> Result<String, IoError> {
+    ) -> Result<HttpResponse, IoError> {
         if self.allow_net.is_denied() {
             return Err(denied("network access is disabled"));
         }
@@ -533,6 +534,13 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
             return Err(denied("network access is disabled"));
         }
         self.inner.set_fetch_response(url, body)
+    }
+
+    fn set_http_response(&self, url: &str, response: HttpResponse) -> Result<(), IoError> {
+        if self.allow_net.is_denied() {
+            return Err(denied("network access is disabled"));
+        }
+        self.inner.set_http_response(url, response)
     }
 
     fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError> {
@@ -754,7 +762,7 @@ mod tests {
         let io = io.allow_net(true);
         assert_eq!(
             io.http_request("GET", "https://example.com", None, &[]).unwrap(),
-            "body"
+            HttpResponse::ok("body")
         );
     }
 

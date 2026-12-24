@@ -2028,30 +2028,38 @@ fn register_file_io(ctx: &mut InferenceContext) {
     register_binary(ctx, "extract_images", Type::markdown(), Type::String, Type::markdown());
 }
 
-/// Networking functions: http(method, url) / http(method, url, body | headers) /
+/// Networking functions: http / http_response(method, url) / http(method, url, body | headers) /
 /// http(method, url, body, headers)
 /// `method` may be a string (`"post"`) or a symbol (`:post`). `headers` is a dict of
 /// string to string.
 fn register_net(ctx: &mut InferenceContext) {
     let headers = Type::dict(Type::String, Type::String);
 
-    for method in [Type::String, Type::Symbol] {
-        register_binary(ctx, "http", method.clone(), Type::String, Type::String);
-        register_ternary(ctx, "http", method.clone(), Type::String, Type::String, Type::String);
-        register_ternary(ctx, "http", method.clone(), Type::String, headers.clone(), Type::String);
-        register_many(
-            ctx,
-            &["http"],
-            vec![method.clone(), Type::String, Type::String, headers.clone()],
-            Type::String,
-        );
-        register_ternary(ctx, "http", method.clone(), Type::String, Type::Bytes, Type::String);
-        register_many(
-            ctx,
-            &["http"],
-            vec![method, Type::String, Type::Bytes, headers.clone()],
-            Type::String,
-        );
+    // http_response takes the same arguments as http and returns the whole response.
+    let response = record_of(&[
+        ("status", Type::Number),
+        ("headers", headers.clone()),
+        ("body", Type::String),
+    ]);
+    for (name, ret) in [("http", Type::String), ("http_response", response)] {
+        for method in [Type::String, Type::Symbol] {
+            register_binary(ctx, name, method.clone(), Type::String, ret.clone());
+            register_ternary(ctx, name, method.clone(), Type::String, Type::String, ret.clone());
+            register_ternary(ctx, name, method.clone(), Type::String, headers.clone(), ret.clone());
+            register_many(
+                ctx,
+                &[name],
+                vec![method.clone(), Type::String, Type::String, headers.clone()],
+                ret.clone(),
+            );
+            register_ternary(ctx, name, method.clone(), Type::String, Type::Bytes, ret.clone());
+            register_many(
+                ctx,
+                &[name],
+                vec![method, Type::String, Type::Bytes, headers.clone()],
+                ret.clone(),
+            );
+        }
     }
 
     // open_http takes the same arguments as http and streams the response body.
@@ -2117,6 +2125,12 @@ fn register_net(ctx: &mut InferenceContext) {
 
     // mock_fetch: (url, body) -> none
     register_binary(ctx, "mock_fetch", Type::String, Type::String, Type::None);
+    let mocked = record_of(&[
+        ("status", optional(Type::Number)),
+        ("headers", optional(headers)),
+        ("body", optional(Type::String)),
+    ]);
+    register_binary(ctx, "mock_fetch", Type::String, mocked, Type::None);
 }
 
 fn register_bytes(ctx: &mut InferenceContext) {

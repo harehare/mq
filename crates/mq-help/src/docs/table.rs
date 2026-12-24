@@ -2355,6 +2355,17 @@ key: 1
         kind: DocKind::Function,
     },
     BuiltinDoc {
+        name: "http_response",
+        aliases: &[],
+        description: "Like http(), but returns {status, headers, body} and does not fail on a non-2xx status. Header names are lowercase; repeated headers are joined with \", \" (set-cookie with a newline). Redirects are not followed. Requires the --allow-net CLI flag; only https:// URLs are allowed.",
+        params: &["method", "url", "body", "headers"],
+        param_types: &["string", "string", "string", "dict"],
+        returns: "dict",
+        examples: &[],
+        capability: Some("http"),
+        kind: DocKind::Function,
+    },
+    BuiltinDoc {
         name: "hypot",
         aliases: &[],
         description: "Returns the length of the hypotenuse, sqrt(x^2 + y^2).",
@@ -2920,8 +2931,8 @@ key: 1
     BuiltinDoc {
         name: "mock_fetch",
         aliases: &[],
-        description: "Seeds the response body a subsequent http() call for the given url returns, instead of making a real request. Only meaningful against a mock Io (e.g. mq-test's engine); other Io implementations return a runtime error.",
-        params: &["url", "body"],
+        description: "Seeds the response a subsequent http() or http_response() call for the given url returns, instead of making a real request. The response is a body string or a {status, headers, body} dict. Only meaningful against a mock Io (e.g. mq-test's engine); other Io implementations return a runtime error.",
+        params: &["url", "response"],
         param_types: &["string", "string"],
         returns: "dynamic",
         examples: &[],

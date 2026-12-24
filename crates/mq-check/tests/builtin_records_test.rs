@@ -70,6 +70,10 @@ fn test_a_none_input_is_accepted(#[case] code: &str) {
     r#"let r = file_info("a") | r"#,
     "{kind: string, modified: (number | none), path: string, size: number}"
 )]
+#[case::http_response(
+    r#"let r = http_response(:get, "https://example.com/") | r"#,
+    "{body: string, headers: {string: string}, status: number}"
+)]
 fn test_new_record_results(#[case] code: &str, #[case] expected: &str) {
     assert_eq!(variable_type(code, "r"), expected);
 }

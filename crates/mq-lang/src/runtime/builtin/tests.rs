@@ -6393,3 +6393,39 @@ fn test_builtin_lookup_cache_stays_bounded() {
     BUILTIN_LOOKUP_CACHE.with(|cache| assert!(cache.borrow().len() <= BUILTIN_LOOKUP_CACHE_MAX));
     assert!(get_builtin_functions(&Ident::new("len")).is_some());
 }
+
+#[cfg(all(feature = "http", feature = "mock-io"))]
+#[rstest]
+#[case::ok(200, true)]
+#[case::redirect(308, false)]
+#[case::bad_request(400, false)]
+#[case::not_found(404, false)]
+#[case::too_many_requests(429, false)]
+#[case::server_error(500, false)]
+fn test_http_response_returns_any_status_and_http_only_2xx(#[case] status: usize, #[case] success: bool) {
+    let _guard = io_context::scoped(Shared::new(SandboxedIo::new(MemIo::default()).allow_net(true)));
+    let text = |s: &str| RuntimeValue::String(Shared::new(s.into()));
+    let dict = |entries: Vec<(&str, RuntimeValue)>| {
+        RuntimeValue::Dict(Shared::new(
+            entries.into_iter().map(|(k, v)| (Ident::new(k), v)).collect(),
+        ))
+    };
+    let url = "https://example.invalid";
+    let mocked = dict(vec![
+        ("status", RuntimeValue::Number(status.into())),
+        ("headers", dict(vec![("Retry-After", text("5"))])),
+        ("body", text("body")),
+    ]);
+    assert_eq!(call("mock_fetch", vec![text(url), mocked]), Ok(RuntimeValue::NONE));
+
+    let args = || vec![RuntimeValue::Symbol(Ident::new("get")), text(url)];
+    assert_eq!(
+        call("http_response", args()),
+        Ok(dict(vec![
+            ("status", RuntimeValue::Number(status.into())),
+            ("headers", dict(vec![("retry-after", text("5"))])),
+            ("body", text("body")),
+        ]))
+    );
+    assert_eq!(call("http", args()).ok(), success.then(|| text("body")));
+}

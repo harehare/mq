@@ -1,5 +1,6 @@
 //! `http` builtin: issues an HTTPS request using any method (`get`, `post`, `put`, `delete`,
-//! `patch`, `head`, ...) and returns the response body as a string.
+//! `patch`, `head`, ...) and returns the response body as a string. `http_response` also
+//! returns the status and headers.
 //!
 //! Gated at compile time by the `http` feature (implied by `http-import-ureq`) and at
 //! runtime by the ambient [`Io`](crate::io::Io)'s net permission (see
@@ -10,6 +11,7 @@
 //! an internal address after the initial check.
 
 use crate::DictMap;
+use crate::HttpResponse;
 use crate::Ident;
 
 use super::Error;
@@ -71,8 +73,71 @@ pub(super) fn request(
     let headers = extract_headers(headers)?;
     io_context::current()
         .http_request(&method, url, body, &headers)
+        .and_then(HttpResponse::into_success_body)
         .map(|s| RuntimeValue::String(s.into()))
         .map_err(err)
+}
+
+/// Like [`request`], but returns `{status, headers, body}` for any status.
+pub(super) fn response(
+    method: &RuntimeValue,
+    url: &str,
+    body: Option<&[u8]>,
+    headers: Option<&DictMap>,
+) -> Result<RuntimeValue, Error> {
+    let method = parse_method(method)?;
+    let headers = extract_headers(headers)?;
+    let response = io_context::current()
+        .http_request(&method, url, body, &headers)
+        .map_err(err)?;
+
+    let mut map = DictMap::default();
+    map.insert(
+        Ident::new("status"),
+        RuntimeValue::Number(usize::from(response.status).into()),
+    );
+    map.insert(Ident::new("headers"), headers_to_dict(response.headers));
+    map.insert(Ident::new("body"), RuntimeValue::String(response.body.into()));
+    Ok(RuntimeValue::Dict(Shared::new(map)))
+}
+
+/// Lowercases names and joins repeated headers with `, `. `set-cookie` values may contain
+/// commas, so they are joined with a newline.
+fn headers_to_dict(headers: Vec<(String, String)>) -> RuntimeValue {
+    let mut joined = std::collections::BTreeMap::<String, String>::new();
+    for (name, value) in headers {
+        let name = name.to_ascii_lowercase();
+        let separator = if name == "set-cookie" { "\n" } else { ", " };
+        joined
+            .entry(name)
+            .and_modify(|current| {
+                current.push_str(separator);
+                current.push_str(&value);
+            })
+            .or_insert(value);
+    }
+    let map: DictMap = joined
+        .into_iter()
+        .map(|(name, value)| (Ident::new(&name), RuntimeValue::String(value.into())))
+        .collect();
+    RuntimeValue::Dict(Shared::new(map))
+}
+
+/// Parses the dict form of `mock_fetch`: `{status?, headers?, body?}`.
+#[cfg(feature = "mock-io")]
+pub(super) fn parse_mock_response(fields: &DictMap) -> Result<HttpResponse, Error> {
+    let mut response = HttpResponse::ok("");
+    for (key, value) in fields.iter() {
+        match (key.to_string().as_str(), value) {
+            ("status", RuntimeValue::Number(status)) if (100.0..1000.0).contains(&status.value()) => {
+                response.status = status.value() as u16;
+            }
+            ("headers", RuntimeValue::Dict(headers)) => response.headers = extract_headers(Some(headers))?,
+            ("body", RuntimeValue::String(body)) => response.body = body.to_string(),
+            _ => return Err(err(format!("invalid mock response field `{key}`: {value}"))),
+        }
+    }
+    Ok(response)
 }
 
 /// Escapes a form field name or filename for use inside a quoted `Content-Disposition` parameter.
@@ -431,6 +496,15 @@ mod tests {
             request(&symbol("get"), "https://example.invalid", None, None).unwrap(),
             RuntimeValue::String(Shared::new("body".to_string()))
         );
+    }
+
+    #[test]
+    fn test_headers_to_dict_joins_repeated_headers() {
+        let pairs = [("Link", "a"), ("Set-Cookie", "x"), ("link", "b"), ("set-cookie", "y")];
+        let joined = headers_to_dict(pairs.map(|(k, v)| (k.to_string(), v.to_string())).to_vec());
+        let expected = [("link", "a, b"), ("set-cookie", "x\ny")]
+            .map(|(k, v)| (Ident::new(k), RuntimeValue::String(Shared::new(v.to_string()))));
+        assert_eq!(joined, RuntimeValue::Dict(Shared::new(DictMap::from_iter(expected))));
     }
 
     #[test]
