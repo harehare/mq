@@ -59,6 +59,7 @@ pub mod cli;
 pub(crate) mod grep;
 pub(crate) mod os_sandbox;
 pub(crate) mod output;
+mod signals;
 pub(crate) mod terminal;
 
 #[cfg(feature = "debugger")]
@@ -66,3 +67,4 @@ pub(crate) mod terminal;
 pub mod debugger;
 
 pub use cli::Cli;
+pub use signals::install_signal_handlers;

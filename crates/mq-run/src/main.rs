@@ -14,6 +14,8 @@ const _: () = {
 };
 
 fn main() -> std::process::ExitCode {
+    mq_run::install_signal_handlers();
+
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if let Some(code) = mq_run::Cli::run_external_subcommand(&args) {
         return code;
