@@ -102,7 +102,7 @@ fmt-mq:
     #!/usr/bin/env bash
     set -euo pipefail
     if command -v mq-fmt >/dev/null; then
-        cd crates/mq-lang && mq-fmt --check
+        cd crates/mq-lang && mq-fmt --check $(git ls-files --cached --others --exclude-standard '*.mq')
     else
         echo "mq-fmt not found, skipping .mq format check"
     fi
