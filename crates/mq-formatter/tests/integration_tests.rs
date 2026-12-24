@@ -134,3 +134,19 @@ fn test_commented_postfix_key_access_keeps_adjacency() -> Result<(), Box<dyn std
 
     Ok(())
 }
+
+#[rstest::rstest]
+#[case::formatted("def foo(): 1;\n", 0)]
+#[case::unformatted("def foo():1;", 1)]
+fn test_check_directory(#[case] content: &str, #[case] code: i32) -> Result<(), Box<dyn std::error::Error>> {
+    // Glob metacharacters in the directory name are taken literally.
+    let dir = std::env::temp_dir().join(format!("mq-fmt-[{}]-{code}", std::process::id()));
+    std::fs::create_dir_all(dir.join("nested.mq"))?;
+    std::fs::write(dir.join("nested.mq/a.mq"), content)?;
+
+    let assert = cargo::cargo_bin_cmd!("mq-fmt").arg("--check").arg(&dir).assert();
+    std::fs::remove_dir_all(&dir)?;
+    assert.code(code);
+
+    Ok(())
+}

@@ -45,6 +45,9 @@ mq-fmt
 # Format specific files
 mq-fmt file.mq another.mq
 
+# Format all .mq files under a directory
+mq-fmt src
+
 # Check formatting without modifying files (exits with non-zero if unformatted)
 mq-fmt --check file.mq
 
