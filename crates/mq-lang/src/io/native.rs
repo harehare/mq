@@ -115,6 +115,33 @@ fn response_has_no_body(method: &str, status: ureq::http::StatusCode) -> bool {
     method.eq_ignore_ascii_case("HEAD") || status == ureq::http::StatusCode::NO_CONTENT
 }
 
+/// Applies `f` to every item on at most `limit` threads, returning results in item order.
+/// `None` marks items lost to a panicking worker.
+#[cfg(feature = "http")]
+fn map_concurrent<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) -> R + Sync) -> Vec<Option<R>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(index) else {
+                return done;
+            };
+            done.push((index, f(item)));
+        }
+    };
+    let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..limit.min(items.len())).map(|_| scope.spawn(work)).collect();
+        for (index, result) in workers.into_iter().flat_map(|w| w.join().unwrap_or_default()) {
+            results[index] = Some(result);
+        }
+    });
+    results
+}
+
 impl Io for NativeIo {
     fn read_to_string(&self, path: &Path) -> Result<String, IoError> {
         std::fs::read_to_string(path).map_err(|e| io_err(e, path))
@@ -299,29 +326,15 @@ impl Io for NativeIo {
 
     #[cfg(feature = "http")]
     fn http_request_all(&self, requests: &[HttpRequestSpec]) -> Result<Vec<String>, IoError> {
-        // Each request runs on its own thread; NativeIo is a thin handle
-        // (a timeout Duration) around the shared SSRF-hardened agent, so
-        // concurrent fan-out is safe and bounded by the caller's batch size.
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = requests
-                .iter()
-                .map(|spec| {
-                    let method = spec.method.clone();
-                    let url = spec.url.clone();
-                    let body = spec.body.clone();
-                    let headers = spec.headers.clone();
-                    scope.spawn(move || self.http_request(&method, &url, body.as_deref(), &headers))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| {
-                    handle
-                        .join()
-                        .unwrap_or(Err(IoError::Other(Cow::Borrowed("http_all worker thread panicked"))))
-                })
-                .collect()
+        /// Requests in flight at once.
+        const MAX_CONCURRENT_REQUESTS: usize = 16;
+
+        map_concurrent(requests, MAX_CONCURRENT_REQUESTS, |spec| {
+            self.http_request(&spec.method, &spec.url, spec.body.as_deref(), &spec.headers)
         })
+        .into_iter()
+        .map(|result| result.unwrap_or(Err(IoError::Other(Cow::Borrowed("http_all worker thread panicked")))))
+        .collect()
     }
 
     #[cfg(feature = "process-io")]
@@ -490,6 +503,27 @@ mod tests {
     fn test_response_has_no_body(#[case] method: &str, #[case] status: u16, #[case] expected: bool) {
         let status = ureq::http::StatusCode::from_u16(status).unwrap();
         assert_eq!(response_has_no_body(method, status), expected);
+    }
+
+    #[cfg(feature = "http")]
+    #[rstest::rstest]
+    #[case::empty(0)]
+    #[case::below_limit(2)]
+    #[case::above_limit(20)]
+    fn test_map_concurrent_keeps_order_and_limit(#[case] count: usize) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const LIMIT: usize = 4;
+        let (running, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let items: Vec<usize> = (0..count).collect();
+        let results = map_concurrent(&items, LIMIT, |item| {
+            peak.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            running.fetch_sub(1, Ordering::SeqCst);
+            item * 2
+        });
+        assert_eq!(results, items.iter().map(|i| Some(i * 2)).collect::<Vec<_>>());
+        assert!(peak.into_inner() <= LIMIT);
     }
 
     /// `PATH` lookup must skip entries a spawn would reject, so a later runnable copy is found.
