@@ -1,11 +1,14 @@
 //! Command-line formatter for mq source files.
 
 use clap::Parser;
-use glob::glob;
+use glob::{Pattern, glob};
 use miette::IntoDiagnostic;
 use miette::miette;
 use std::io::{IsTerminal, Read, Write};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Parser, Debug)]
 #[command(name = "mq-fmt")]
@@ -15,6 +18,8 @@ use std::{fs, path::PathBuf};
 #[command(after_help = "# Examples:\n\n\
     ## To format all mq files in the current directory:\n\
     mq-fmt\n\n\
+    ## To check all mq files under a directory:\n\
+    mq-fmt --check src\n\n\
     ## To format stdin to stdout:\n\
     cat file.mq | mq-fmt\n\n\
     ## To check if files are formatted without modifying them:\n\
@@ -48,8 +53,9 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     sort_fields: bool,
 
-    /// Path to the mq file(s) to format. Pass `-`, or pipe stdin with no files, to read
-    /// from stdin and write the formatted result to stdout instead of modifying files.
+    /// Path to the mq file(s) to format. A directory formats every `.mq` file under it.
+    /// Pass `-`, or pipe stdin with no files, to read from stdin and write the formatted
+    /// result to stdout instead of modifying files.
     files: Option<Vec<PathBuf>>,
 }
 
@@ -89,11 +95,18 @@ fn main() -> miette::Result<()> {
     }
 
     let files = match cli.files {
-        Some(f) => f,
-        None => glob("./**/*.mq")
-            .into_diagnostic()?
-            .collect::<Result<Vec<_>, _>>()
-            .into_diagnostic()?,
+        Some(paths) => {
+            let mut files = Vec::new();
+            for path in paths {
+                if path.is_dir() {
+                    files.extend(mq_files(&path)?);
+                } else {
+                    files.push(path);
+                }
+            }
+            files
+        }
+        None => mq_files(Path::new("."))?,
     };
 
     for file in &files {
@@ -114,6 +127,18 @@ fn main() -> miette::Result<()> {
     }
 
     Ok(())
+}
+
+/// Every `.mq` file under `dir`.
+fn mq_files(dir: &Path) -> miette::Result<Vec<PathBuf>> {
+    let dir = dir
+        .to_str()
+        .ok_or_else(|| miette!("Path is not valid UTF-8: {}", dir.display()))?;
+    let paths = glob(&format!("{}/**/*.mq", Pattern::escape(dir)))
+        .into_diagnostic()?
+        .collect::<Result<Vec<_>, _>>()
+        .into_diagnostic()?;
+    Ok(paths.into_iter().filter(|path| path.is_file()).collect())
 }
 
 fn format_syntax_errors(path: &str, content: &str, errors: &mq_syntax::CstErrorReporter) -> String {
