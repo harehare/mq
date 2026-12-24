@@ -440,6 +440,9 @@ impl Diagnostic for Error {
             InnerError::Module(ModuleError::AlreadyLoaded(name)) => {
                 Some(Cow::Owned(format!("Module '{name}' is already loaded.")))
             }
+            InnerError::Module(ModuleError::Ambiguous { .. }) => Some(Cow::Borrowed(
+                "Choose one with -L, which replaces the default search paths: `-L vendor` or `-L ~/.config/mq`.",
+            )),
             InnerError::Module(ModuleError::IOError(_)) => Some(Cow::Borrowed(
                 "An I/O error occurred while loading a module. Check file permissions and paths.",
             )),

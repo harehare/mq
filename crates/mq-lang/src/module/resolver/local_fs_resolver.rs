@@ -1,11 +1,18 @@
 use crate::io::{Io, NativeIo};
 use crate::{ModuleError, ModuleResolver, Shared};
-use std::{borrow::Cow, path::PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
+const VENDOR_PATH: &str = "$ORIGIN/vendor";
+const USER_PATHS: [&str; 2] = ["$HOME/.mq", "$HOME/.config/mq"];
+
+/// `$ORIGIN` is the current directory.
 pub(crate) const DEFAULT_PATHS: [&str; 6] = [
-    "$ORIGIN/vendor",
-    "$HOME/.mq",
-    "$HOME/.config/mq",
+    VENDOR_PATH,
+    USER_PATHS[0],
+    USER_PATHS[1],
     "$ORIGIN/../lib/mq",
     "$ORIGIN/../lib",
     "$ORIGIN",
@@ -29,14 +36,14 @@ impl Default for LocalFsModuleResolver {
 
 impl ModuleResolver for LocalFsModuleResolver {
     fn resolve(&self, module_name: &str) -> Result<String, ModuleError> {
-        let file_path = self.search(module_name)?;
-        self.io
-            .read_to_string(&file_path)
-            .map_err(|e| ModuleError::IOError(Cow::Owned(e.to_string())))
+        match self.search(module_name)? {
+            (_, Some(content)) => Ok(content),
+            (path, None) => self.read(&path),
+        }
     }
 
     fn get_path(&self, module_name: &str) -> Result<String, ModuleError> {
-        let file_path = self.search(module_name)?;
+        let (file_path, _) = self.search(module_name)?;
         Ok(file_path.to_str().unwrap_or_default().to_string())
     }
 
@@ -72,6 +79,13 @@ impl LocalFsModuleResolver {
 
     /// The search directories with `$HOME` and `$ORIGIN` expanded.
     fn directories(&self) -> Result<Vec<PathBuf>, ModuleError> {
+        match &self.paths {
+            Some(paths) => self.expand(paths.iter().map(|p| p.to_str().unwrap_or_default())),
+            None => self.expand(DEFAULT_PATHS),
+        }
+    }
+
+    fn expand<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Result<Vec<PathBuf>, ModuleError> {
         let home = self
             .io
             .home_dir()
@@ -81,16 +95,8 @@ impl LocalFsModuleResolver {
             )))?;
         let origin = self.io.current_dir();
 
-        Ok(self
-            .paths
-            .as_ref()
-            .map(|p| {
-                p.iter()
-                    .map(|p| p.to_str().map(|p| p.to_string()).unwrap_or_default())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_else(|| DEFAULT_PATHS.iter().map(|p| p.to_string()).collect())
-            .iter()
+        Ok(paths
+            .into_iter()
             .map(|path| {
                 let path = origin
                     .clone()
@@ -105,14 +111,61 @@ impl LocalFsModuleResolver {
             .collect())
     }
 
-    /// Looks for `<dir>/<name>.mq`, then `<dir>/<name>/<name>.mq`, in each search directory.
-    fn search(&self, name: &str) -> Result<PathBuf, ModuleError> {
+    /// Looks for `<dir>/<name>.mq`, then `<dir>/<name>/<name>.mq`, in each directory.
+    fn find(&self, name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         let file = Self::module_file_name(name);
-        self.directories()?
-            .into_iter()
+        dirs.iter()
             .flat_map(|dir| [dir.join(&file), dir.join(name).join(&file)])
             .find(|p| self.io.exists(p).unwrap_or(false))
-            .ok_or_else(|| ModuleError::NotFound(Cow::Owned(Self::module_file_name(name))))
+    }
+
+    fn read(&self, path: &Path) -> Result<String, ModuleError> {
+        self.io
+            .read_to_string(path)
+            .map_err(|e| ModuleError::IOError(Cow::Owned(e.to_string())))
+    }
+
+    /// The module's path, with its contents if they were already read to check for shadowing.
+    fn search(&self, name: &str) -> Result<(PathBuf, Option<String>), ModuleError> {
+        let found = self
+            .find(name, &self.directories()?)
+            .ok_or_else(|| ModuleError::NotFound(Cow::Owned(Self::module_file_name(name))))?;
+
+        // Explicit search paths state their own precedence.
+        if self.paths.is_none() {
+            let vendor = self.expand([VENDOR_PATH])?;
+            if vendor.iter().any(|dir| found.starts_with(dir)) {
+                let content = self.check_shadowing(name, &found, &self.expand(USER_PATHS)?)?;
+                return Ok((found, content));
+            }
+        }
+
+        Ok((found, None))
+    }
+
+    /// Fails if `user_dirs` have a module of the same name as `vendored` with different contents,
+    /// so that the current directory cannot silently replace a user's module.
+    /// Returns the compared contents of `vendored`, which the caller must use instead of rereading.
+    fn check_shadowing(
+        &self,
+        name: &str,
+        vendored: &Path,
+        user_dirs: &[PathBuf],
+    ) -> Result<Option<String>, ModuleError> {
+        let Some(user) = self.find(name, user_dirs) else {
+            return Ok(None);
+        };
+
+        let content = self.read(vendored)?;
+        if content == self.read(&user)? {
+            return Ok(Some(content));
+        }
+
+        Err(ModuleError::Ambiguous {
+            name: Cow::Owned(name.to_string()),
+            vendored: Cow::Owned(vendored.display().to_string()),
+            user: Cow::Owned(user.display().to_string()),
+        })
     }
 
     /// Names of the `.mq` modules found in the search directories.
@@ -234,6 +287,42 @@ mod tests {
 
         let resolver = LocalFsModuleResolver::new(Some(vec![dir.path().to_path_buf()]));
         assert_eq!(resolver.module_names(), vec!["alpha".to_string()]);
+    }
+
+    #[rstest]
+    #[case::same_contents(Some("def a(): 1;"), false)]
+    #[case::different_contents(Some("def a(): 2;"), true)]
+    #[case::no_user_module(None, false)]
+    fn test_check_shadowing(#[case] user_content: Option<&str>, #[case] ambiguous: bool) {
+        let vendor = TempDir::new().unwrap();
+        let user = TempDir::new().unwrap();
+        let vendored = write_module(&vendor, "a", "def a(): 1;");
+        if let Some(content) = user_content {
+            write_module(&user, "a", content);
+        }
+
+        let result = LocalFsModuleResolver::default().check_shadowing("a", &vendored, &[user.path().to_path_buf()]);
+        match result {
+            Ok(content) => {
+                assert!(!ambiguous);
+                assert_eq!(content, user_content.map(|_| "def a(): 1;".to_string()));
+            }
+            Err(e) => assert!(ambiguous && matches!(e, ModuleError::Ambiguous { .. })),
+        }
+    }
+
+    #[rstest]
+    #[case::lib_mq("/proj/app/../lib/mq/a.mq")]
+    #[case::lib("/proj/app/../lib/a.mq")]
+    fn test_default_paths_include_shared_libraries(#[case] library: &str) {
+        let io = crate::io::MemIo::default()
+            .with_home("/home/u")
+            .with_cwd("/proj/app")
+            .with_file(library, "shared")
+            .with_file("/proj/app/a.mq", "local");
+
+        let resolver = LocalFsModuleResolver::with_io(Shared::new(io), None);
+        assert_eq!(resolver.resolve("a").unwrap(), "shared");
     }
 
     #[test]
