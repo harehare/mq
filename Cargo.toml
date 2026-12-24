@@ -50,7 +50,7 @@ mq-lint = {path = "crates/mq-lint", version = "0.12.0"}
 mq-macros = {path = "crates/mq-macros", version = "0.12.0"}
 mq-markdown = {path = "crates/mq-markdown", version = "0.12.0"}
 mq-repl = {path = "crates/mq-repl", version = "0.12.0"}
-ammonia = "4.2.5"
+ammonia = "4.2.7"
 arbitrary = {version = "1.4.2", features = ["derive"]}
 assert_cmd = "2.2.2"
 base64 = "0.23.0"
