@@ -73,6 +73,8 @@ The import directive searches for .mq files in the following locations:
 - `$ORIGIN/vendor` - Vendored modules in the current directory
 - `$HOME/.mq` - User's home directory mq folder
 - `$HOME/.config/mq` - Modules saved with `mq module add --global`
+- `$ORIGIN/../lib/mq` - `lib/mq` next to the current directory
+- `$ORIGIN/../lib` - `lib` next to the current directory
 - `$ORIGIN` - The current directory
 
 In each directory, `import "name"` resolves `name.mq` first, then `name/name.mq`.

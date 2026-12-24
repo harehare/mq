@@ -9,7 +9,14 @@ const VENDOR_PATH: &str = "$ORIGIN/vendor";
 const USER_PATHS: [&str; 2] = ["$HOME/.mq", "$HOME/.config/mq"];
 
 /// `$ORIGIN` is the current directory.
-pub(crate) const DEFAULT_PATHS: [&str; 4] = [VENDOR_PATH, USER_PATHS[0], USER_PATHS[1], "$ORIGIN"];
+pub(crate) const DEFAULT_PATHS: [&str; 6] = [
+    VENDOR_PATH,
+    USER_PATHS[0],
+    USER_PATHS[1],
+    "$ORIGIN/../lib/mq",
+    "$ORIGIN/../lib",
+    "$ORIGIN",
+];
 
 /// Resolves mq modules from the local filesystem, searching a configurable list of directories.
 #[derive(Debug, Clone)]
@@ -302,6 +309,20 @@ mod tests {
             }
             Err(e) => assert!(ambiguous && matches!(e, ModuleError::Ambiguous { .. })),
         }
+    }
+
+    #[rstest]
+    #[case::lib_mq("/proj/app/../lib/mq/a.mq")]
+    #[case::lib("/proj/app/../lib/a.mq")]
+    fn test_default_paths_include_shared_libraries(#[case] library: &str) {
+        let io = crate::io::MemIo::default()
+            .with_home("/home/u")
+            .with_cwd("/proj/app")
+            .with_file(library, "shared")
+            .with_file("/proj/app/a.mq", "local");
+
+        let resolver = LocalFsModuleResolver::with_io(Shared::new(io), None);
+        assert_eq!(resolver.resolve("a").unwrap(), "shared");
     }
 
     #[test]
