@@ -102,7 +102,15 @@ fmt-mq:
     #!/usr/bin/env bash
     set -euo pipefail
     if command -v mq-fmt >/dev/null; then
-        cd crates/mq-lang && mq-fmt --check $(git ls-files --cached --others --exclude-standard '*.mq')
+        cd crates/mq-lang
+        files=()
+        while IFS= read -r -d '' file; do
+            files+=("$file")
+        done < <(git ls-files -z --cached --others --exclude-standard '*.mq')
+        # Without files, mq-fmt reads stdin.
+        if (( ${#files[@]} )); then
+            mq-fmt --check -- "${files[@]}"
+        fi
     else
         echo "mq-fmt not found, skipping .mq format check"
     fi
