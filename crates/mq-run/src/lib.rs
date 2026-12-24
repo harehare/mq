@@ -59,9 +59,11 @@ pub mod cli;
 pub(crate) mod grep;
 pub(crate) mod os_sandbox;
 pub(crate) mod output;
+mod signals;
 
 #[cfg(feature = "debugger")]
 /// Interactive debugger.
 pub mod debugger;
 
 pub use cli::Cli;
+pub use signals::install_signal_handlers;
