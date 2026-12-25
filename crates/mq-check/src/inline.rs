@@ -653,16 +653,19 @@ impl Inliner<'_> {
                 this.ctx.peek_signature(name, &with_piped).map(|sig| (with_piped, sig))
             };
             match piped {
-                Some(piped) => match completed(self, piped.clone()) {
-                    Some((_, Type::Function(_, ret))) => {
-                        return Some(*ret).filter(|ret| !ret.has_pending_var() && !ret.is_dynamic());
+                Some(piped) => {
+                    reported.insert(0, piped.clone());
+                    if gives_none_for_missing(name, &reported) {
+                        return Some(Type::None);
                     }
-                    Some(_) => return None,
-                    None => {
-                        reported.insert(0, piped.clone());
-                        implicit_input = true;
+                    match completed(self, piped.clone()) {
+                        Some((_, Type::Function(_, ret))) => {
+                            return Some(*ret).filter(|ret| !ret.has_pending_var() && !ret.is_dynamic());
+                        }
+                        Some(_) => return None,
+                        None => implicit_input = true,
                     }
-                },
+                }
                 None => {
                     // Whatever is piped in, nothing takes one more argument either
                     if representatives()

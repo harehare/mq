@@ -1607,6 +1607,8 @@ fn test_add_operand_pairs(#[case] code: &str, #[case] has_error: bool) {
 #[case::variable("let x = None | x * 2", false)]
 #[case::function_body("def f(x): None * x; | f(1)", false)]
 #[case::function_argument("def f(x): x * 2; | f(None)", false)]
+#[case::function_piped("def f(x): x | mul(3); | f(None)", false)]
+#[case::function_chain("def f(x): x * 2 | mul(3) | div(3) | mod(3); | f(None)", false)]
 #[case::nullable_mul("first([1]) * 2", true)]
 #[case::nullable_div("first([1]) / 2", true)]
 #[case::nullable_mod("2 % first([1])", true)]
