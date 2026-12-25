@@ -44,6 +44,9 @@ pub use related::Related;
 /// [`Hir::declare_global`] when checking test files.
 pub const TEST_RUNNER_GLOBALS: &[&str] = &["current_test_file", "assert_snapshot", "test_now_ms"];
 
+/// Names `mq` defines for each input file at runtime. Pass them to [`Hir::declare_global`].
+pub const FILE_GLOBALS: &[&str] = &["__FILE__", "__FILE_NAME__", "__FILE_STEM__"];
+
 /// Result type for type checking operations
 pub type Result<T> = std::result::Result<T, TypeError>;
 

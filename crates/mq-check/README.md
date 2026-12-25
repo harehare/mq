@@ -248,6 +248,10 @@ A function is checked in two ways, so that a mistake is found whether or not the
 
 A default is used when the call leaves it out. A function with a variadic parameter, and a parameter that is assigned, is not run this way.
 
+### Runtime names
+
+`mq-check` treats `__FILE__`, `__FILE_NAME__` and `__FILE_STEM__`, which `mq` defines for each input file, as defined names (see `mq_check::FILE_GLOBALS`).
+
 ### Test files
 
 `mq-check` treats `current_test_file` and `assert_snapshot`, which `mq-test` defines at runtime, as defined names. Library users can declare them with `Hir::declare_global` (see `mq_check::TEST_RUNNER_GLOBALS`).

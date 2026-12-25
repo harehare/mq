@@ -200,10 +200,10 @@ fn run_machine_format(cli: &Cli) -> io::Result<()> {
     }
 }
 
-/// Creates the HIR to check against, knowing the names the test runner injects.
+/// Creates the HIR to check against, knowing the names `mq` and the test runner inject.
 fn new_hir() -> Hir {
     let mut hir = Hir::default();
-    for name in mq_check::TEST_RUNNER_GLOBALS {
+    for name in mq_check::TEST_RUNNER_GLOBALS.iter().chain(mq_check::FILE_GLOBALS) {
         hir.declare_global(name);
     }
     hir
@@ -710,6 +710,13 @@ mod tests {
     fn test_cli_format_invalid() {
         let result = Cli::try_parse_from(["mq-check", "--format", "bogus"]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_collect_check_diagnostics_knows_file_globals() {
+        let code = "[__FILE__, __FILE_NAME__, __FILE_STEM__]";
+        let diagnostics = collect_check_diagnostics(code, None, &TypeCheckerOptions::default());
+        assert!(diagnostics.is_empty());
     }
 
     #[test]

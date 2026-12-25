@@ -7,7 +7,8 @@ mod pipe;
 
 // Re-export pub(crate) items that external modules import from `constraint`
 pub(crate) use helpers::{
-    ChildrenIndex, attr_kind_to_type, build_children_index, get_children, get_non_keyword_children,
+    ChildrenIndex, attr_kind_to_type, build_children_index, get_call_args, get_children, get_non_keyword_children,
+    is_self_keyword,
 };
 
 use call::{BuiltinCall, CallKind, Resolution, resolve_builtin};
@@ -199,6 +200,13 @@ pub fn generate_constraints(hir: &Hir, ctx: &mut InferenceContext) -> ChildrenIn
         });
         if is_stage {
             thread_pipe_stage(hir, pair[0], pair[1], ctx, &children_index);
+        } else if hir.symbol(pair[1]).is_some_and(|s| pipe::is_binding_stage(&s.kind)) {
+            // A binding hands its input on, so the stages after it need the refreshed type.
+            let (prev_ty, prev_source) = pipe_stage_output(hir, ctx, pair[0]);
+            ctx.set_piped_input(pair[1], prev_ty);
+            if let Some(source) = prev_source {
+                ctx.set_piped_source(pair[1], source);
+            }
         }
     }
 
@@ -608,7 +616,12 @@ pub(super) fn generate_symbol_constraints(
                 })
                 .copied()
                 .collect();
-            if let Some(&last_body) = body_children.last().filter(|_| !is_generator) {
+            // A body that ends in a binding returns its piped input, which Pass 4 knows.
+            let ends_in_binding = body_children
+                .last()
+                .and_then(|&id| hir.symbol(id))
+                .is_some_and(|s| pipe::is_binding_stage(&s.kind));
+            if let Some(&last_body) = body_children.last().filter(|_| !is_generator && !ends_in_binding) {
                 let body_ty = ctx.get_or_create_symbol_type(last_body);
                 let range = get_symbol_range(hir, symbol_id);
                 let fn_name = hir.symbol(symbol_id).and_then(|s| s.value.clone()).unwrap_or_default();
@@ -1997,7 +2010,12 @@ fn record_attr_call(
     let (node_ty, node_source, attr_name) = match real {
         // attr(node, "name")
         2 => match literal(children[1]) {
-            Some(name) => (explicit_arg_tys[0].clone(), None, name),
+            Some(name) => {
+                let source = is_self_keyword(hir, children[0])
+                    .then(|| ctx.get_piped_source(symbol_id))
+                    .flatten();
+                (explicit_arg_tys[0].clone(), source, name)
+            }
             None => return,
         },
         // node | attr("name")
@@ -2156,12 +2174,16 @@ fn generate_call_constraints(
     // Get the function name from the Call symbol itself
     if let Some(call_symbol) = hir.symbol(symbol_id) {
         if let Some(func_name) = &call_symbol.value {
-            // All children are explicit arguments (filter out Keyword symbols
-            // which are syntax elements like `fn` in lambda expressions)
-            let children = get_non_keyword_children(hir, symbol_id, children_index);
+            let children = get_call_args(hir, symbol_id, children_index);
             let explicit_arg_tys: Vec<Type> = children
                 .iter()
-                .map(|&arg_id| ctx.get_or_create_symbol_type(arg_id))
+                .map(|&arg_id| {
+                    if is_self_keyword(hir, arg_id) {
+                        ctx.get_piped_input(symbol_id).cloned().unwrap_or(Type::Dynamic)
+                    } else {
+                        ctx.get_or_create_symbol_type(arg_id)
+                    }
+                })
                 .collect();
 
             let range = get_symbol_range(hir, symbol_id);

@@ -1592,3 +1592,32 @@ fn test_add_operand_pairs(#[case] code: &str, #[case] has_error: bool) {
     let result = check_types_with_builtins(code);
     assert_eq!(!result.is_empty(), has_error, "{code}: {result:?}");
 }
+
+// Bindings and assignments pass their input on, `.` counts as an argument, and calls nested in
+// strings and qualified calls may still take the piped input.
+#[rstest]
+#[case::let_(r#"{"a": "x"} | let t = 1 | get("a")"#, true)]
+#[case::let_in_block(r#"do {"a": "x"} | let t = 1 | get("a") end"#, true)]
+#[case::var(r#""a" | var t = 1 | upcase()"#, true)]
+#[case::assign(r#""a" | var t = 1 | t = 2 | upcase()"#, true)]
+#[case::as_(r#""a" | 1 as t | upcase()"#, true)]
+#[case::array_pattern(r#""a" | let [t] = [1] | upcase()"#, true)]
+#[case::dict_pattern(r#""a" | let {t} = {"t": 1} | upcase()"#, true)]
+#[case::first_stage("let t = 1 | upcase()", true)]
+#[case::first_stage_of_function("def f(): let t = 1 | upcase(); | f()", true)]
+#[case::last_stage_of_function(r#"def f(): "a" | let t = 1; | f() | upcase()"#, true)]
+#[case::array_input("[1] | let t = \"a\" | first() | abs()", true)]
+#[case::let_mismatch(r#""a" | let t = 1 | abs()"#, false)]
+#[case::as_mismatch(r#""a" | 1 as t | abs()"#, false)]
+#[case::assign_mismatch(r#""a" | var t = 1 | t = 2 | abs()"#, false)]
+#[case::self_with_optional_argument(r#"embed_images(., ".")"#, true)]
+#[case::self_as_last_argument(r#""a" | get({"a": 1}, .)"#, true)]
+#[case::self_mismatch(r#""a" | abs(.)"#, false)]
+#[case::self_in_user_call(r#"1 | def f(x, y): x + y; | f(., 2)"#, true)]
+#[case::qualified_call_argument(r#"module m: def f(x): x; end | m::f(get("a"))"#, true)]
+#[case::interpolation(r#"s"${"a" | upcase()}""#, true)]
+#[case::interpolation_mismatch(r#"s"${abs("a")}""#, false)]
+fn test_piped_input_reaches_later_stages(#[case] code: &str, #[case] is_valid: bool) {
+    let errors = check_types_with_builtins(code);
+    assert_eq!(errors.is_empty(), is_valid, "{code}: {errors:?}");
+}

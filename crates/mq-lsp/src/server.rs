@@ -855,9 +855,14 @@ pub async fn start(config: LspConfig) {
     let resolver = mq_lang::DefaultModuleResolver::new(config.module_paths.clone());
     let module_loader = mq_lang::ModuleLoader::new(resolver);
 
+    let mut hir = mq_hir::Hir::new(module_loader);
+    for name in mq_check::FILE_GLOBALS {
+        hir.declare_global(name);
+    }
+
     let (service, socket) = LspService::build(|client| Backend {
         client,
-        hir: Arc::new(RwLock::new(mq_hir::Hir::new(module_loader))),
+        hir: Arc::new(RwLock::new(hir)),
         source_map: RwLock::new(BiMap::new()),
         type_env_map: DashMap::new(),
         error_map: DashMap::new(),

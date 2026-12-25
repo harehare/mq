@@ -11,7 +11,7 @@ use smol_str::SmolStr;
 
 use crate::builtin::PARTIAL;
 use crate::certainty::UNAUDITED_BUILTINS;
-use crate::constraint::{ChildrenIndex, get_children};
+use crate::constraint::{ChildrenIndex, get_call_args, get_children};
 use crate::field_guard::literal_of;
 use crate::infer::{DeferredUserCall, InferenceContext};
 use crate::narrowing::TypeGuard;
@@ -339,7 +339,6 @@ impl Inliner<'_> {
                     return None;
                 }
                 let operands = self.eval_all(id, scope);
-                // `self` stands for an operand that is not a symbol
                 let expected = if symbol.kind == SymbolKind::BinaryOp { 2 } else { 1 };
                 if operands.len() != expected {
                     return None;
@@ -489,12 +488,7 @@ impl Inliner<'_> {
 
     fn eval_all(&mut self, id: SymbolId, scope: &mut Scope) -> Vec<Option<Type>> {
         let hir = self.hir;
-        let operands: Vec<SymbolId> = get_children(self.children, id)
-            .iter()
-            .copied()
-            .filter(|&c| hir.symbol(c).is_some_and(|s| !matches!(s.kind, SymbolKind::Keyword)))
-            .collect();
-        operands
+        get_call_args(hir, id, self.children)
             .into_iter()
             .map(|operand| match hir.symbol(operand).map(|s| &s.kind) {
                 Some(SymbolKind::Function(params)) => {
@@ -524,10 +518,8 @@ impl Inliner<'_> {
             return result.or(applied);
         }
         // A function of the program is followed when it gets all its arguments
-        let lambdas: Vec<Option<SymbolId>> = get_children(self.children, id)
-            .iter()
-            .copied()
-            .filter(|&c| hir.symbol(c).is_some_and(|s| !matches!(s.kind, SymbolKind::Keyword)))
+        let lambdas: Vec<Option<SymbolId>> = get_call_args(hir, id, self.children)
+            .into_iter()
             .map(|c| {
                 hir.symbol(c)
                     .filter(|s| matches!(s.kind, SymbolKind::Function(_)))
@@ -600,11 +592,7 @@ impl Inliner<'_> {
             return None;
         }
         let hir = self.hir;
-        let written: Vec<SymbolId> = get_children(self.children, id)
-            .iter()
-            .copied()
-            .filter(|&c| hir.symbol(c).is_some_and(|s| !matches!(s.kind, SymbolKind::Keyword)))
-            .collect();
+        let written = get_call_args(hir, id, self.children);
         let mut lambdas = written
             .iter()
             .filter(|&&c| hir.symbol(c).is_some_and(|s| matches!(s.kind, SymbolKind::Function(_))));

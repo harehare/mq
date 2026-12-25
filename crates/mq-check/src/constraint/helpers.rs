@@ -72,6 +72,21 @@ pub(crate) fn get_non_keyword_children(
         .collect()
 }
 
+/// Whether the symbol is `.` or `self`, which stands for the piped input.
+pub(crate) fn is_self_keyword(hir: &Hir, symbol_id: SymbolId) -> bool {
+    hir.symbol(symbol_id)
+        .is_some_and(|s| s.kind == SymbolKind::Keyword && matches!(s.value.as_deref(), Some("self" | ".")))
+}
+
+/// The arguments of a call as written, including `.`, which is lowered to a keyword.
+pub(crate) fn get_call_args(hir: &Hir, call_id: SymbolId, children_index: &ChildrenIndex) -> Vec<SymbolId> {
+    get_children(children_index, call_id)
+        .iter()
+        .copied()
+        .filter(|&id| hir.symbol(id).is_none_or(|s| s.kind != SymbolKind::Keyword) || is_self_keyword(hir, id))
+        .collect()
+}
+
 /// Helper function to get the range of a symbol
 pub(super) fn get_symbol_range(hir: &Hir, symbol_id: SymbolId) -> Option<mq_syntax::Range> {
     hir.symbol(symbol_id)
@@ -212,7 +227,7 @@ pub(super) fn might_receive_piped_input(hir: &Hir, symbol_id: SymbolId) -> bool 
     };
     if matches!(
         parent.kind,
-        SymbolKind::Block | SymbolKind::Function(_) | SymbolKind::Call
+        SymbolKind::Block | SymbolKind::Function(_) | SymbolKind::Call | SymbolKind::QualifiedAccess
     ) {
         return true;
     }
@@ -234,7 +249,11 @@ pub(super) fn might_receive_piped_input(hir: &Hir, symbol_id: SymbolId) -> bool 
         && let Some(grandparent_id) = parent.parent
         && let Some(grandparent) = hir.symbol(grandparent_id)
     {
-        return matches!(grandparent.kind, SymbolKind::Block | SymbolKind::Function(_));
+        // `s"${x | f()}"` is lowered as a Variable inside the string.
+        return matches!(
+            grandparent.kind,
+            SymbolKind::Block | SymbolKind::Function(_) | SymbolKind::InterpolatedString
+        );
     }
     false
 }
@@ -370,7 +389,7 @@ pub(super) fn resolve_builtin_call_with_brackets(
     children_index: &ChildrenIndex,
     range: Option<mq_syntax::Range>,
 ) {
-    let children = get_non_keyword_children(hir, symbol_id, children_index);
+    let children = get_call_args(hir, symbol_id, children_index);
     let trailing_bracket_count = hir.bracket_key_count(symbol_id).min(explicit_arg_tys.len());
     let real_arg_tys = &explicit_arg_tys[..explicit_arg_tys.len() - trailing_bracket_count];
     let (arg_tys, unsettled_piped, implicit_input) = if func_name == PARTIAL {

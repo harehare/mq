@@ -74,8 +74,8 @@ fn is_module(hir: &Hir, symbol: &Symbol) -> bool {
     !hir.is_builtin_symbol(symbol) && symbol.source.source_id.is_some_and(|sid| hir.is_module_source(sid))
 }
 
-fn is_definition_keyword(symbol: &Symbol) -> bool {
-    symbol.kind == SymbolKind::Keyword && matches!(symbol.value.as_deref(), Some("def" | "let" | "var" | "fn"))
+pub(super) fn is_definition_keyword(symbol: &Symbol) -> bool {
+    symbol.kind == SymbolKind::Keyword && matches!(symbol.value.as_deref(), Some("def" | "let" | "var" | "fn" | "as"))
 }
 
 /// Categorizes all HIR symbols into processing buckets in a single pass.

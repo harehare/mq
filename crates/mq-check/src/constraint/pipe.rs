@@ -5,6 +5,7 @@ use mq_hir::{Hir, SymbolId, SymbolKind};
 use crate::infer::InferenceContext;
 use crate::types::Type;
 
+use super::categories::is_definition_keyword;
 use super::helpers::{ChildrenIndex, get_children, get_symbol_range};
 use super::{Constraint, ConstraintOrigin, generate_symbol_constraints};
 
@@ -20,7 +21,11 @@ pub(super) fn generate_block_constraints(
     ctx: &mut InferenceContext,
     children_index: &ChildrenIndex,
 ) {
-    let children = get_children(children_index, symbol_id);
+    let children: Vec<SymbolId> = get_children(children_index, symbol_id)
+        .iter()
+        .copied()
+        .filter(|&id| !hir.symbol(id).is_some_and(is_definition_keyword))
+        .collect();
 
     if children.is_empty() {
         let ty_var = ctx.fresh_var();
@@ -48,7 +53,7 @@ pub(super) fn generate_block_constraints(
                 .unwrap_or(true)
         })
         .unwrap_or_else(|| children.last().unwrap());
-    let last_ty = ctx.get_or_create_symbol_type(*last_meaningful);
+    let last_ty = pipe_result(hir, ctx, *last_meaningful);
     ctx.set_symbol_type(symbol_id, last_ty);
 }
 
@@ -75,6 +80,13 @@ pub(super) fn generate_function_body_pipe_constraints(
         })
         .collect();
 
+    // Thread types through the pipe chain sequentially:
+    // Set piped input and re-process each child before moving to the next,
+    // so that resolved types propagate correctly through the chain.
+    for i in 1..body_children.len() {
+        thread_pipe_stage(hir, body_children[i - 1], body_children[i], ctx, children_index);
+    }
+
     // Connect the function's declared return type variable to the last body expression type.
     // This is the key HM inference step: without it, user-defined function return types remain
     // as free type variables and `propagate_user_call_returns` cannot resolve them, making
@@ -83,23 +95,12 @@ pub(super) fn generate_function_body_pipe_constraints(
         .last()
         .filter(|_| ctx.function_yields(symbol_id).is_empty())
     {
-        let body_ty = ctx.get_or_create_symbol_type(last_body_id);
+        let body_ty = pipe_result(hir, ctx, last_body_id);
         let func_ty = ctx.get_or_create_symbol_type(symbol_id);
         if let Type::Function(_, ret_ty) = func_ty {
             let range = get_symbol_range(hir, symbol_id);
             ctx.add_constraint(Constraint::Equal(*ret_ty, body_ty, range, ConstraintOrigin::General));
         }
-    }
-
-    if body_children.len() <= 1 {
-        return;
-    }
-
-    // Thread types through the pipe chain sequentially:
-    // Set piped input and re-process each child before moving to the next,
-    // so that resolved types propagate correctly through the chain.
-    for i in 1..body_children.len() {
-        thread_pipe_stage(hir, body_children[i - 1], body_children[i], ctx, children_index);
     }
 }
 
@@ -264,14 +265,36 @@ fn propagate_piped_input_to_variable_initializer(
     }
 }
 
+/// Whether a stage of this kind binds or assigns a variable, and so passes its input through.
+pub(super) fn is_binding_stage(kind: &SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Variable | SymbolKind::DestructuringBinding | SymbolKind::Assign
+    )
+}
+
+/// The type of a pipe chain that ends in `last`.
+fn pipe_result(hir: &Hir, ctx: &mut InferenceContext, last: SymbolId) -> Type {
+    if hir.symbol(last).is_some_and(|symbol| is_binding_stage(&symbol.kind)) {
+        pipe_stage_output(hir, ctx, last).0
+    } else {
+        ctx.get_or_create_symbol_type(last)
+    }
+}
+
 /// What a pipe stage passes on to the next one, as its type and the symbol that holds it.
-/// A function definition passes on its own input unchanged instead of its function type.
+/// A definition, binding or assignment passes on its own input unchanged instead of its own type.
 pub(super) fn pipe_stage_output(hir: &Hir, ctx: &mut InferenceContext, stage: SymbolId) -> (Type, Option<SymbolId>) {
-    let is_definition = hir
-        .symbol(stage)
-        .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Function(_)));
-    if is_definition && let Some(input) = ctx.get_piped_input(stage).cloned() {
-        return (input, ctx.get_piped_source(stage));
+    let kind = hir.symbol(stage).map(|symbol| &symbol.kind);
+    let is_binding = kind.is_some_and(is_binding_stage);
+    if is_binding || matches!(kind, Some(SymbolKind::Function(_))) {
+        if let Some(input) = ctx.get_piped_input(stage).cloned() {
+            return (input, ctx.get_piped_source(stage));
+        }
+        // The first stage of a body gets the value piped into the caller, which is unknown here.
+        if is_binding {
+            return (Type::Dynamic, None);
+        }
     }
     (ctx.get_or_create_symbol_type(stage), Some(stage))
 }
