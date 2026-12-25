@@ -78,15 +78,13 @@ fn test_function_arity_mismatch() {
 
 #[test]
 fn test_function_arity_mismatch_hint_names_function_and_counts() {
-    // `add(1)` here is not the sole expression after a pipe (which would make the
-    // call site ambiguous re: piped-input arity), so this reliably hits the
-    // `TypeError::WrongArity` path in constraint.rs.
-    let result = check_types("def add(x, y): x + y; | [add(1)]");
+    // Too many arguments are wrong whatever is piped in.
+    let result = check_types("def add(x, y): x + y; | [add(1, 2, 3)]");
 
     let has_hint = result.iter().any(|err| {
         matches!(
             err,
-            TypeError::WrongArity { context: Some(hint), .. } if hint.contains("add") && hint.contains('2') && hint.contains('1')
+            TypeError::WrongArity { context: Some(hint), .. } if hint.contains("add") && hint.contains('2') && hint.contains('3')
         )
     });
     assert!(
@@ -1616,8 +1614,46 @@ fn test_add_operand_pairs(#[case] code: &str, #[case] has_error: bool) {
 #[case::self_in_user_call(r#"1 | def f(x, y): x + y; | f(., 2)"#, true)]
 #[case::qualified_call_argument(r#"module m: def f(x): x; end | m::f(get("a"))"#, true)]
 #[case::interpolation(r#"s"${"a" | upcase()}""#, true)]
+#[case::array_element(r#""a" | [len(), upcase()]"#, true)]
+#[case::dict_value(r#""a" | {"n": len(), s: upcase()}"#, true)]
+#[case::bound_array_element(r#""a" | let x = [len()] | x"#, true)]
+#[case::array_element_mismatch(r#"[abs("a")]"#, false)]
 #[case::interpolation_mismatch(r#"s"${abs("a")}""#, false)]
 fn test_piped_input_reaches_later_stages(#[case] code: &str, #[case] is_valid: bool) {
     let errors = check_types_with_builtins(code);
     assert_eq!(errors.is_empty(), is_valid, "{code}: {errors:?}");
+}
+
+#[rstest]
+#[case::floor_div_assign("var x = 17 | x //= 5 | x + 1", true)]
+#[case::floor_div_assign_mismatch("var x = 17 | x //= true", false)]
+#[case::shift_string(r#"upcase("hello" << 2)"#, true)]
+#[case::shift_array(r#"[1] << "a""#, true)]
+#[case::shift_prepends("1 >> [2]", true)]
+#[case::shift_mismatch(r#""a" << "b""#, false)]
+#[case::string_range(r#"map("a".."e", fn(c): upcase(c);)"#, true)]
+#[case::range_mismatch(r#"1.."a""#, false)]
+#[case::catch_value(r#"try: error({"code": 404}) catch(e): e["value"]["code"]"#, true)]
+#[case::catch_unknown_field(r#"try: error("x") catch(e): e["code"]"#, false)]
+#[case::callback_default(r#"[1] | map(fn(x, p="a"): p + to_text(x))"#, true)]
+#[case::callback_default_by_name("let f = fn(x, y=2): x + y; | map([1], f)", true)]
+#[case::callback_def_default("def f(x, y=2): x + y; | map([1], f)", true)]
+#[case::callback_variadic("map([1], fn(x, *r): x)", true)]
+#[case::callback_default_mismatch(r#"map(["a"], fn(x, y=2): abs(x))"#, false)]
+#[case::callback_missing_parameter("map([1], fn(x, y): x + y)", false)]
+#[case::bound_builtin(r#"1 | let f = upcase | f("a")"#, true)]
+#[case::bound_builtin_overloads(r#"let f = len | [f([1]), f("a")]"#, true)]
+#[case::bound_next("def g(): yield: 1; | let advance = next | advance(g())", true)]
+fn test_signatures_match_the_runtime(#[case] code: &str, #[case] is_valid: bool) {
+    let errors = check_types_with_builtins(code);
+    assert_eq!(errors.is_empty(), is_valid, "{code}: {errors:?}");
+}
+
+#[test]
+fn test_shift_of_nullable_warns_about_none_only() {
+    let errors = check_types_with_builtins(r##"let md = first(to_markdown("# a")) | md >> 1"##);
+    assert!(
+        matches!(errors[..], [TypeError::NullablePropagation { .. }]),
+        "{errors:?}"
+    );
 }

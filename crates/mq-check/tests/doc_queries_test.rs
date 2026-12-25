@@ -1,14 +1,14 @@
-//! The queries in the shell examples of the README and the book are valid programs, so none of them may have a
+//! The queries in the README and the book are valid programs, so none of them may have a
 //! type error. Fragments that do not parse or use names defined elsewhere are left out.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use mq_check::{FILE_GLOBALS, TypeChecker};
+use mq_check::{FILE_GLOBALS, TypeChecker, TypeCheckerOptions, TypeError};
 use mq_hir::Hir;
 
 /// Fails the test when the extraction stops finding queries. The docs hold many more.
-const MIN_CHECKED: usize = 120;
+const MIN_CHECKED: usize = 400;
 
 /// Loading the builtins for every query takes most of the time, so the queries are split up.
 const THREADS: usize = 4;
@@ -52,6 +52,21 @@ fn with_imports(query: &str) -> String {
     imports + query
 }
 
+/// The examples a block lists, each ended by a blank line or its `# =>` result.
+fn examples(block: &str) -> Vec<String> {
+    let mut examples = vec![String::new()];
+    for line in block.lines() {
+        if line.is_empty() || line.starts_with("# =>") {
+            examples.push(String::new());
+        } else if let Some(example) = examples.last_mut() {
+            example.push_str(line);
+            example.push('\n');
+        }
+    }
+    examples.retain(|example| !example.is_empty());
+    examples
+}
+
 fn parses(code: &str) -> bool {
     !mq_syntax::parse_recovery(code).1.has_errors()
 }
@@ -66,10 +81,22 @@ fn type_errors(code: &str) -> Option<Vec<String>> {
     if !hir.errors().is_empty() {
         return None;
     }
-    Some(TypeChecker::new().check(&hir).iter().map(|e| e.to_string()).collect())
+    // A match without a wildcard and a value that may be none run fine, so they are only warned about.
+    let options = TypeCheckerOptions {
+        no_exhaustive_patterns: true,
+        ..Default::default()
+    };
+    let errors = TypeChecker::with_options(options).check(&hir);
+    Some(
+        errors
+            .iter()
+            .filter(|e| !matches!(e, TypeError::NullablePropagation { .. }))
+            .map(|e| e.to_string())
+            .collect(),
+    )
 }
 
-/// Each distinct query of the shell examples that parses, with where it is first shown.
+/// Each distinct query that parses, with where it is first shown.
 fn documented_queries() -> BTreeMap<String, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = vec![root.join("README.md")];
@@ -80,11 +107,13 @@ fn documented_queries() -> BTreeMap<String, String> {
     for file in &files {
         let markdown = std::fs::read_to_string(file).unwrap();
         for (line, lang, content) in code_blocks(&markdown) {
-            if !matches!(lang, "bash" | "sh") {
-                continue;
-            }
-            let quoted = content.split('\'').skip(1).step_by(2).map(with_imports);
-            for query in quoted.filter(|query| parses(query)) {
+            let shown: Vec<String> = match lang {
+                "mq" if parses(&content) && !content.contains("\n# =>") => vec![content],
+                "mq" => examples(&content),
+                "bash" | "sh" => content.split('\'').skip(1).step_by(2).map(with_imports).collect(),
+                _ => continue,
+            };
+            for query in shown.into_iter().filter(|query| parses(query)) {
                 queries
                     .entry(query)
                     .or_insert_with(|| format!("{}:{line}", file.display()));

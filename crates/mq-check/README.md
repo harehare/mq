@@ -89,6 +89,8 @@ let r = try: {"data": 1, "error": None} catch(e): {"data": None, "error": {"mess
 def f(x, index = None): if (is_none(index)): [1] else: index;
 ```
 
+The error bound by `catch(e)` is typed `{message: string, value: any}`.
+
 ### Record-Returning Builtins
 
 Builtins that return a dict are typed as records, so a misspelled key is an error and the field types are known.

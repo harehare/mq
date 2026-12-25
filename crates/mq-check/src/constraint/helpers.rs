@@ -126,6 +126,73 @@ pub(super) fn spread_element_type(
     Type::Var(elem_var)
 }
 
+/// Whether the symbol is the value of a `let`, `var` or `as` binding.
+pub(super) fn is_binding_initializer(hir: &Hir, symbol_id: SymbolId) -> bool {
+    hir.symbol(symbol_id)
+        .and_then(|s| s.parent)
+        .and_then(|parent| hir.symbol(parent))
+        .is_some_and(|parent| parent.kind == SymbolKind::Variable)
+}
+
+/// The type of a callback given to the builtin `func_name`, without the trailing parameters that
+/// the builtin leaves to their defaults, or `None` when it has no such parameters.
+fn callback_without_defaults(
+    hir: &Hir,
+    ctx: &mut InferenceContext,
+    children_index: &ChildrenIndex,
+    func_name: &str,
+    callback: SymbolId,
+    args_from_end: usize,
+) -> Option<Type> {
+    let symbol = hir.symbol(callback)?;
+    let function = match symbol.kind {
+        SymbolKind::Function(_) => callback,
+        SymbolKind::Ref => {
+            let def = hir.resolve_reference_symbol(callback)?;
+            match hir.symbol(def)?.kind {
+                SymbolKind::Function(_) => def,
+                SymbolKind::Variable if !hir.is_mutable_variable(def) => {
+                    find_lambda_function_child(hir, def, children_index)?
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let SymbolKind::Function(params) = &hir.symbol(function)?.kind else {
+        return None;
+    };
+    let required = params.iter().take_while(|p| !p.has_default && !p.is_variadic).count();
+    let given = ctx
+        .get_builtin_overloads(func_name)?
+        .iter()
+        .filter_map(|overload| {
+            let Type::Function(expected, _) = overload else {
+                return None;
+            };
+            match expected.get(expected.len().checked_sub(args_from_end)?)? {
+                Type::Function(callback_params, _) => Some(callback_params.len()),
+                _ => None,
+            }
+        })
+        .filter(|&given| required <= given && given < params.len())
+        .max()?;
+
+    let ty = ctx.get_or_create_symbol_type(function);
+    let ty = if function == callback {
+        ty
+    } else {
+        ctx.instantiate_fresh(&ty)
+    };
+    match ctx.resolve_type(&ty) {
+        Type::Function(mut param_tys, ret) => {
+            param_tys.truncate(given);
+            Some(Type::function(param_tys, *ret))
+        }
+        _ => None,
+    }
+}
+
 /// Checks if a symbol is a foreach iterable reference.
 ///
 /// In the HIR, `foreach (var, iterable): body;` is represented as:
@@ -191,7 +258,8 @@ pub(crate) fn attr_kind_to_type(attr_kind: &mq_syntax::AttrKind) -> Type {
 /// Also handles the case where a Call/Ref is inside a UnaryOp that is itself
 /// inside a Block, e.g., `x | !f()` where `f()` eventually receives piped input.
 pub(super) fn might_receive_piped_input(hir: &Hir, symbol_id: SymbolId) -> bool {
-    // Control flow passes its own input to its condition and bodies (`x | if (is_none()): ...`).
+    // Control flow passes its own input to its condition and bodies (`x | if (is_none()): ...`), and
+    // so do literals to their elements (`x | [len()]`). A dict value is a child of its key.
     let mut climbed = false;
     let mut parent_id = hir.symbol(symbol_id).and_then(|s| s.parent);
     while let Some(id) = parent_id {
@@ -210,6 +278,11 @@ pub(super) fn might_receive_piped_input(hir: &Hir, symbol_id: SymbolId) -> bool 
                 | SymbolKind::Catch
                 | SymbolKind::Match
                 | SymbolKind::MatchArm { .. }
+                | SymbolKind::Array
+                | SymbolKind::Dict
+                | SymbolKind::Spread
+                | SymbolKind::String
+                | SymbolKind::Symbol
         ) {
             break;
         }
@@ -245,6 +318,9 @@ pub(super) fn might_receive_piped_input(hir: &Hir, symbol_id: SymbolId) -> bool 
     // Check grandparent: if parent is Variable (let binding) inside a pipe-capable construct,
     // e.g. `items | let x = first()`, the Call inside the Variable will receive piped
     // input in Pass 4 via propagate_piped_input_to_variable_initializer, so defer errors.
+    if climbed && parent.parent.is_none() && parent.kind == SymbolKind::Variable {
+        return true;
+    }
     if matches!(parent.kind, SymbolKind::Variable | SymbolKind::DestructuringBinding)
         && let Some(grandparent_id) = parent.parent
         && let Some(grandparent) = hir.symbol(grandparent_id)
@@ -391,12 +467,21 @@ pub(super) fn resolve_builtin_call_with_brackets(
 ) {
     let children = get_call_args(hir, symbol_id, children_index);
     let trailing_bracket_count = hir.bracket_key_count(symbol_id).min(explicit_arg_tys.len());
-    let real_arg_tys = &explicit_arg_tys[..explicit_arg_tys.len() - trailing_bracket_count];
+    let real_arg_count = explicit_arg_tys.len() - trailing_bracket_count;
+    let real_arg_tys: Vec<Type> = explicit_arg_tys[..real_arg_count]
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| {
+            let from_end = real_arg_count - i;
+            callback_without_defaults(hir, ctx, children_index, func_name, children[i], from_end)
+                .unwrap_or_else(|| ty.clone())
+        })
+        .collect();
     let (arg_tys, unsettled_piped, implicit_input) = if func_name == PARTIAL {
-        let (arg_tys, unsettled_piped) = build_partial_args(ctx, symbol_id, real_arg_tys);
+        let (arg_tys, unsettled_piped) = build_partial_args(ctx, symbol_id, &real_arg_tys);
         (arg_tys, unsettled_piped, false)
     } else {
-        let (arg_tys, implicit_input) = build_piped_call_args(ctx, symbol_id, real_arg_tys, func_name);
+        let (arg_tys, implicit_input) = build_piped_call_args(ctx, symbol_id, &real_arg_tys, func_name);
         (arg_tys, None, implicit_input)
     };
 

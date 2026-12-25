@@ -15,10 +15,10 @@ use call::{BuiltinCall, CallKind, Resolution, resolve_builtin};
 use categories::categorize_symbols;
 use helpers::{
     chain_bracket_accesses, collect_break_value_types, collect_pattern_variable_descendants, find_enclosing_function,
-    find_lambda_function_child, get_post_loop_siblings, get_symbol_range, has_own_break, is_foreach_iterable_ref,
-    merge_loop_types, might_receive_piped_input, reads_same_binding, records_have_conflicting_fields,
-    resolve_builtin_call, resolve_builtin_call_with_brackets, resolve_pattern_type, resolve_whole_type_pattern,
-    spread_element_type,
+    find_lambda_function_child, get_post_loop_siblings, get_symbol_range, has_own_break, is_binding_initializer,
+    is_foreach_iterable_ref, merge_loop_types, might_receive_piped_input, reads_same_binding,
+    records_have_conflicting_fields, resolve_builtin_call, resolve_builtin_call_with_brackets, resolve_pattern_type,
+    resolve_whole_type_pattern, spread_element_type,
 };
 use pipe::{
     for_each_operand_call, generate_block_constraints, generate_function_body_pipe_constraints, pipe_stage_output,
@@ -359,7 +359,7 @@ pub(super) fn generate_symbol_constraints(
 
         // Parameters and pattern variables get fresh type variables
         SymbolKind::Parameter | SymbolKind::PatternVariable { .. } => {
-            // `catch(e):` always binds `e` to `{message: string}` (see `Evaluator::eval_try`).
+            // `catch(e):` binds `e` to the message and the value given to `error`, of any type.
             let is_catch_error_binder = matches!(kind, SymbolKind::Parameter)
                 && hir
                     .symbol(symbol_id)
@@ -369,7 +369,10 @@ pub(super) fn generate_symbol_constraints(
 
             if is_catch_error_binder {
                 let ty = Type::record(
-                    std::collections::BTreeMap::from([("message".to_string(), Type::String)]),
+                    std::collections::BTreeMap::from([
+                        ("message".to_string(), Type::String),
+                        ("value".to_string(), Type::Dynamic),
+                    ]),
                     Type::RowEmpty,
                 );
                 ctx.set_symbol_type(symbol_id, ty);
@@ -655,6 +658,13 @@ pub(super) fn generate_symbol_constraints(
                         if is_foreach_iterable_ref(hir, symbol_id) {
                             let ty_var = ctx.fresh_var();
                             ctx.set_symbol_type(symbol_id, Type::Var(ty_var));
+                            return;
+                        }
+
+                        // `let f = upcase` holds the function and never applies it to the piped
+                        // input. Each call of `f` may pick another overload.
+                        if is_binding_initializer(hir, symbol_id) {
+                            ctx.set_symbol_type(symbol_id, Type::Dynamic);
                             return;
                         }
 

@@ -126,8 +126,8 @@ fn register_arithmetic(ctx: &mut InferenceContext) {
         register_binary(ctx, name, Type::String, Type::Number, Type::String);
     }
 
-    // Division, modulo, power: (number, number) -> number
-    register_many(ctx, &["/", "%"], vec![Type::Number, Type::Number], Type::Number);
+    // Division, modulo, power: (number, number) -> number. `//` only occurs as `//=`.
+    register_many(ctx, &["/", "//", "%"], vec![Type::Number, Type::Number], Type::Number);
     register_many(
         ctx,
         &["div", "mod", "pow", "atan2", "hypot"],
@@ -144,25 +144,31 @@ fn register_arithmetic(ctx: &mut InferenceContext) {
     );
 
     // A string loses characters from one end, and an array gains a value at one end.
-    for name in ["shift_left", "shift_right"] {
+    // Shifting none gives none, so `first(nodes) >> 1` is fine.
+    for name in ["<<", ">>", "shift_left", "shift_right"] {
         register_binary(ctx, name, Type::String, Type::Number, Type::String);
+        register_binary(ctx, name, Type::None, Type::Number, Type::None);
     }
-    let (a, b) = (ctx.fresh_var(), ctx.fresh_var());
-    register_binary(
-        ctx,
-        "shift_left",
-        Type::array(Type::Var(a)),
-        Type::Var(b),
-        Type::array(Type::union(vec![Type::Var(a), Type::Var(b)])),
-    );
-    let (a, b) = (ctx.fresh_var(), ctx.fresh_var());
-    register_binary(
-        ctx,
-        "shift_right",
-        Type::Var(b),
-        Type::array(Type::Var(a)),
-        Type::array(Type::union(vec![Type::Var(a), Type::Var(b)])),
-    );
+    for name in ["<<", "shift_left"] {
+        let (a, b) = (ctx.fresh_var(), ctx.fresh_var());
+        register_binary(
+            ctx,
+            name,
+            Type::array(Type::Var(a)),
+            Type::Var(b),
+            Type::array(Type::union(vec![Type::Var(a), Type::Var(b)])),
+        );
+    }
+    for name in [">>", "shift_right"] {
+        let (a, b) = (ctx.fresh_var(), ctx.fresh_var());
+        register_binary(
+            ctx,
+            name,
+            Type::Var(b),
+            Type::array(Type::Var(a)),
+            Type::array(Type::union(vec![Type::Var(a), Type::Var(b)])),
+        );
+    }
 
     // A number repeats an array.
     for name in ["*", "mul"] {
@@ -959,8 +965,9 @@ fn register_array(ctx: &mut InferenceContext) {
         Type::array(Type::String),
     );
 
-    // .. : (number, number) -> [number] (binary infix range operator)
+    // .. : (number, number) -> [number], (string, string) -> [string] (binary infix range operator)
     register_binary(ctx, "..", Type::Number, Type::Number, Type::array(Type::Number));
+    register_binary(ctx, "..", Type::String, Type::String, Type::array(Type::String));
     // None propagation for ".."
     register_binary(ctx, "..", Type::None, Type::None, Type::None);
 
