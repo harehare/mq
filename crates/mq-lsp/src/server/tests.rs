@@ -2610,3 +2610,29 @@ async fn test_formatting_keeps_literal_placeholder_in_interpolated_string() {
     let formatted = &edits[0].new_text;
     assert!(formatted.contains("\"${x}\\(\t1)  \\n\\(x)\""), "{formatted:?}");
 }
+
+#[tokio::test]
+async fn test_execute_command_does_not_block_the_runtime() {
+    let (service, _) = LspService::new(|client| Backend {
+        client,
+        hir: Arc::new(RwLock::new(mq_hir::Hir::default())),
+        source_map: RwLock::new(BiMap::new()),
+        type_env_map: DashMap::new(),
+        error_map: DashMap::new(),
+        documents: DashMap::new(),
+        versions: DashMap::new(),
+        workspace_roots: RwLock::new(Vec::new()),
+        config: LspConfig::default(),
+    });
+
+    let mut command = Box::pin(service.inner().execute_command(ls_types::ExecuteCommandParams {
+        command: "mq/run".to_string(),
+        arguments: vec!["add(1, 2)".into(), "# Test".into()],
+        work_done_progress_params: Default::default(),
+    }));
+
+    // Evaluating the query inline would complete on the first poll.
+    let first = std::future::poll_fn(|cx| std::task::Poll::Ready(command.as_mut().poll(cx))).await;
+    assert!(first.is_pending());
+    assert!(command.await.unwrap().is_some());
+}

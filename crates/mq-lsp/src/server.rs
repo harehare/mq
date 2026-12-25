@@ -426,7 +426,13 @@ impl LanguageServer for Backend {
         &self,
         params: ls_types::ExecuteCommandParams,
     ) -> jsonrpc::Result<Option<serde_json::Value>> {
-        execute_command::response(params)
+        tokio::task::spawn_blocking(move || execute_command::response(params))
+            .await
+            .map_err(|e| jsonrpc::Error {
+                code: jsonrpc::ErrorCode::InternalError,
+                message: format!("Error: {}", e).into(),
+                data: None,
+            })?
     }
 
     async fn code_action(
