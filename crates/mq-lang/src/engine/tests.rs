@@ -3329,3 +3329,25 @@ fn test_error_suppression_after_chained_dynamic_call() {
         RuntimeValue::Boolean(true)
     );
 }
+
+#[rstest]
+#[case::typed_receives_piped_value(r#""a" | concat_typed()"#, "a")]
+#[case::typed_fills_first_argument(r#""a" | pair("b")"#, "a,b")]
+#[case::typed_explicit_arguments_win(r#""a" | pair("b", "c")"#, "b,c")]
+#[case::typed_inside_def(r#"def f(): pair("b"); | "a" | f()"#, "a,b")]
+#[case::typed_in_map(r#"["a", "b"] | map(fn(x): x | concat_typed();) | join("")"#, "ab")]
+#[case::raw_is_unchanged(r#""a" | count_raw() | to_string()"#, "0")]
+#[case::zero_arity_is_unchanged(r#""a" | zero()"#, "z")]
+fn test_host_function_piped_value(#[case] query: &str, #[case] expected: &str) {
+    let mut engine = DefaultEngine::default();
+    engine.load_builtin_module();
+    engine.register_fn("concat_typed", |a: String| Ok(a));
+    engine.register_fn("pair", |a: String, b: String| Ok(format!("{a},{b}")));
+    engine.register_fn("zero", || Ok("z".to_string()));
+    engine.register_fn("count_raw", |args: &[RuntimeValue]| {
+        Ok(RuntimeValue::from(crate::number::Number::from(args.len() as i64)))
+    });
+
+    let result = engine.eval(query, null_input().into_iter()).unwrap();
+    assert_eq!(result.values(), &[expected.to_string().into()]);
+}

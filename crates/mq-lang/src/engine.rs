@@ -277,6 +277,8 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
     ///   returning `Result<R, HostFunctionError>` for an `R: ValueAdapter`. Argument and return
     ///   values are converted to/from `RuntimeValue` automatically; a wrong argument count or
     ///   type is reported as a [`HostFunctionError`](crate::HostFunctionError) rather than panicking.
+    ///   A call with one argument too few receives the piped value first, as in `"a" | f()`.
+    ///   The raw form never does, since its argument count is unknown.
     ///
     /// Errors and panics raised by the function are caught at the call boundary and surfaced as
     /// a normal mq runtime error rather than aborting evaluation or unwinding through the

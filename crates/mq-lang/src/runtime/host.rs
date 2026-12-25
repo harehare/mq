@@ -90,6 +90,11 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 pub trait HostFunction: HostFunctionSyncBound + 'static {
     /// Invokes the function with evaluated arguments.
     fn call(&self, args: &[RuntimeValue]) -> HostFnResult;
+
+    /// Number of arguments, or `None` if variable. A call with one fewer receives the piped value first.
+    fn arity(&self) -> Option<usize> {
+        None
+    }
 }
 
 impl<F> HostFunction for F

@@ -135,6 +135,21 @@ where
     }
 }
 
+struct FixedArity<F>(usize, F);
+
+impl<F> HostFunction for FixedArity<F>
+where
+    F: Fn(&[RuntimeValue]) -> HostFnResult + HostFunctionSyncBound + 'static,
+{
+    fn call(&self, args: &[RuntimeValue]) -> HostFnResult {
+        (self.1)(args)
+    }
+
+    fn arity(&self) -> Option<usize> {
+        Some(self.0)
+    }
+}
+
 macro_rules! impl_into_host_fn {
     ($n:expr; $($T:ident),*) => {
         impl<Func, R, $($T),*> IntoHostFunction<($($T,)*)> for Func
@@ -145,7 +160,7 @@ macro_rules! impl_into_host_fn {
         {
             #[allow(non_snake_case)]
             fn into_host_fn(self) -> Shared<dyn HostFunction> {
-                Shared::new(move |args: &[RuntimeValue]| -> HostFnResult {
+                Shared::new(FixedArity($n, move |args: &[RuntimeValue]| -> HostFnResult {
                     if args.len() != $n {
                         return Err(HostFunctionError::new(format!(
                             "expected {} argument(s), got {}",
@@ -157,7 +172,7 @@ macro_rules! impl_into_host_fn {
                     let mut iter = args.iter();
                     $(let $T = $T::from_runtime_value(iter.next().unwrap())?;)*
                     (self)($($T),*).map(ValueAdapter::into_runtime_value)
-                })
+                }))
             }
         }
     };

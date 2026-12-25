@@ -977,6 +977,10 @@ pub(super) fn call_builtin_args(
     // Builtins keep precedence over host functions of the same name.
     let Some(builtin_fn) = builtin::get_builtin_functions(ident) else {
         if let Some(host_fn) = host_functions.get(ident) {
+            let mut args = args;
+            if host_fn.arity() == Some(args.len() + 1) {
+                args.insert(0, self_value.clone());
+            }
             return std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host_fn.call(&args)))
                 .unwrap_or_else(|payload| Err(HostFunctionError::new(format!("panic: {}", panic_message(&*payload)))))
                 .map_err(|e| VmError::Host(*ident, e.message().into()));
