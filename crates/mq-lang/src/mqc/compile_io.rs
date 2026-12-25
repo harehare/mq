@@ -1,6 +1,6 @@
 //! Keeps environment variables from being baked into compiled programs.
 use crate::Shared;
-use crate::io::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, Io, IoError, IoReader};
+use crate::io::{ExecOptions, ExecOutput, FileMetadata, HttpRequestSpec, HttpResponse, Io, IoError, IoReader};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -92,18 +92,8 @@ impl Io for CompileTimeIo {
         url: &str,
         body: Option<&[u8]>,
         headers: &[(String, String)],
-    ) -> Result<String, IoError> {
+    ) -> Result<HttpResponse, IoError> {
         self.inner.http_request(method, url, body, headers)
-    }
-
-    fn http_request_stream(
-        &self,
-        method: &str,
-        url: &str,
-        body: Option<&[u8]>,
-        headers: &[(String, String)],
-    ) -> Result<Box<dyn IoReader>, IoError> {
-        self.inner.http_request_stream(method, url, body, headers)
     }
 
     fn http_request_all(&self, requests: &[HttpRequestSpec]) -> Result<Vec<String>, IoError> {

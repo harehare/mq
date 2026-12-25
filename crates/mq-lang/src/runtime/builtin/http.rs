@@ -1,5 +1,6 @@
 //! `http` builtin: issues an HTTPS request using any method (`get`, `post`, `put`, `delete`,
-//! `patch`, `head`, ...) and returns the response body as a string.
+//! `patch`, `head`, ...) and returns the response body as a string. `http_response` also
+//! returns the status and headers.
 //!
 //! Gated at compile time by the `http` feature (implied by `http-import-ureq`) and at
 //! runtime by the ambient [`Io`](crate::io::Io)'s net permission (see
@@ -10,7 +11,9 @@
 //! an internal address after the initial check.
 
 use crate::DictMap;
+use crate::HttpResponse;
 use crate::Ident;
+use crate::io::read_response_body;
 
 use super::Error;
 use super::io_context;
@@ -60,7 +63,8 @@ fn extract_headers(headers: Option<&DictMap>) -> Result<Vec<(String, String)>, E
 
 /// Performs an HTTPS request with the given `method` and returns the response body as a string.
 /// `body`, when present, is sent as the request body regardless of method. `headers`, when
-/// present, are applied to the request; every header value must be a string.
+/// present, are applied to the request; every header value must be a string. A non-2xx
+/// status is rejected before the body is read.
 pub(super) fn request(
     method: &RuntimeValue,
     url: &str,
@@ -71,8 +75,75 @@ pub(super) fn request(
     let headers = extract_headers(headers)?;
     io_context::current()
         .http_request(&method, url, body, &headers)
+        .and_then(HttpResponse::into_success_body)
+        .and_then(read_response_body)
         .map(|s| RuntimeValue::String(s.into()))
         .map_err(err)
+}
+
+/// Like [`request`], but returns `{status, headers, body}` for any status.
+pub(super) fn response(
+    method: &RuntimeValue,
+    url: &str,
+    body: Option<&[u8]>,
+    headers: Option<&DictMap>,
+) -> Result<RuntimeValue, Error> {
+    let method = parse_method(method)?;
+    let headers = extract_headers(headers)?;
+    let response = io_context::current()
+        .http_request(&method, url, body, &headers)
+        .map_err(err)?;
+
+    let body = read_response_body(response.body).map_err(err)?;
+
+    let mut map = DictMap::default();
+    map.insert(
+        Ident::new("status"),
+        RuntimeValue::Number(usize::from(response.status).into()),
+    );
+    map.insert(Ident::new("headers"), headers_to_dict(response.headers));
+    map.insert(Ident::new("body"), RuntimeValue::String(body.into()));
+    Ok(RuntimeValue::Dict(Shared::new(map)))
+}
+
+/// Lowercases names and joins repeated headers with `, `. `set-cookie` values may contain
+/// commas, so they are joined with a newline.
+fn headers_to_dict(headers: Vec<(String, String)>) -> RuntimeValue {
+    let mut joined = std::collections::BTreeMap::<String, String>::new();
+    for (name, value) in headers {
+        let name = name.to_ascii_lowercase();
+        let separator = if name == "set-cookie" { "\n" } else { ", " };
+        joined
+            .entry(name)
+            .and_modify(|current| {
+                current.push_str(separator);
+                current.push_str(&value);
+            })
+            .or_insert(value);
+    }
+    let map: DictMap = joined
+        .into_iter()
+        .map(|(name, value)| (Ident::new(&name), RuntimeValue::String(value.into())))
+        .collect();
+    RuntimeValue::Dict(Shared::new(map))
+}
+
+/// Parses the dict form of `mock_fetch`: `{status?, headers?, body?}`.
+#[cfg(feature = "mock-io")]
+pub(super) fn parse_mock_response(fields: &DictMap) -> Result<HttpResponse<String>, Error> {
+    let mut response = HttpResponse::ok("");
+    for (key, value) in fields.iter() {
+        match (key.to_string().as_str(), value) {
+            ("status", RuntimeValue::Number(status)) if (100.0..1000.0).contains(&status.value()) => {
+                response.status = status.value() as u16;
+            }
+            ("headers", RuntimeValue::Dict(headers)) => response.headers = extract_headers(Some(headers))?,
+            ("body", RuntimeValue::String(body)) => response.body = body.to_string(),
+            ("status" | "headers" | "body", RuntimeValue::None) => {}
+            _ => return Err(err(format!("invalid mock response field `{key}`: {value}"))),
+        }
+    }
+    Ok(response)
 }
 
 /// Escapes a form field name or filename for use inside a quoted `Content-Disposition` parameter.
@@ -190,7 +261,8 @@ pub(super) fn open_stream(
     let method = parse_method(method)?;
     let headers = extract_headers(headers)?;
     io_context::current()
-        .http_request_stream(&method, url, body, &headers)
+        .http_request(&method, url, body, &headers)
+        .and_then(HttpResponse::into_success_body)
         .map(|reader| {
             RuntimeValue::ReaderHandle(Shared::new(ReaderHandle::new(
                 HandleKind::Http,
@@ -431,6 +503,32 @@ mod tests {
             request(&symbol("get"), "https://example.invalid", None, None).unwrap(),
             RuntimeValue::String(Shared::new("body".to_string()))
         );
+    }
+
+    #[cfg(feature = "mock-io")]
+    #[rstest]
+    #[case::status("status")]
+    #[case::headers("headers")]
+    #[case::body("body")]
+    fn test_parse_mock_response_treats_none_as_omitted(#[case] key: &str) {
+        let fields = DictMap::from_iter([(Ident::new(key), RuntimeValue::NONE)]);
+        assert_eq!(parse_mock_response(&fields).unwrap(), HttpResponse::ok(""));
+    }
+
+    #[cfg(feature = "mock-io")]
+    #[test]
+    fn test_parse_mock_response_rejects_unknown_none_field() {
+        let fields = DictMap::from_iter([(Ident::new("bogus"), RuntimeValue::NONE)]);
+        assert!(parse_mock_response(&fields).is_err());
+    }
+
+    #[test]
+    fn test_headers_to_dict_joins_repeated_headers() {
+        let pairs = [("Link", "a"), ("Set-Cookie", "x"), ("link", "b"), ("set-cookie", "y")];
+        let joined = headers_to_dict(pairs.map(|(k, v)| (k.to_string(), v.to_string())).to_vec());
+        let expected = [("link", "a, b"), ("set-cookie", "x\ny")]
+            .map(|(k, v)| (Ident::new(k), RuntimeValue::String(Shared::new(v.to_string()))));
+        assert_eq!(joined, RuntimeValue::Dict(Shared::new(DictMap::from_iter(expected))));
     }
 
     #[test]

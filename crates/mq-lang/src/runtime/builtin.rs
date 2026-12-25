@@ -5834,6 +5834,20 @@ fn http_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
     }
 }
 
+/// Same arguments as [`http_impl`], returning `{status, headers, body}`. A non-2xx status is
+/// not an error.
+#[cfg(feature = "http")]
+#[mq_macros::mq_fn(name = "http_response", params = Range(2, 4))]
+fn http_response_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    match split_http_args(&args) {
+        Some((method, url, body, headers)) => http::response(method, url, body, headers),
+        None => Err(Error::InvalidTypes(
+            ident.to_string(),
+            args.iter_mut().map(std::mem::take).collect(),
+        )),
+    }
+}
+
 /// Opens an HTTPS request with the given method (`"get"`/`:get`, `"post"`/`:post`, etc.) and
 /// returns the response body as a streaming reader handle instead of buffering it, so a large
 /// or slow response can be processed line by line as it arrives. `body`/`headers` behave the
@@ -5958,6 +5972,10 @@ fn mock_fetch_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
     match args.as_mut_slice() {
         [RuntimeValue::String(url), RuntimeValue::String(body)] => io_context::current()
             .set_fetch_response(url, body)
+            .map(|()| RuntimeValue::NONE)
+            .map_err(|e| Error::Runtime(format!("Failed to mock fetch response for {}: {}", url, e))),
+        [RuntimeValue::String(url), RuntimeValue::Dict(response)] => io_context::current()
+            .set_http_response(url, http::parse_mock_response(response)?)
             .map(|()| RuntimeValue::NONE)
             .map_err(|e| Error::Runtime(format!("Failed to mock fetch response for {}: {}", url, e))),
         [a, b] => Err(Error::InvalidTypes(
@@ -6711,6 +6729,8 @@ mq_macros::builtin_dispatch! {
     EXTRACT_IMAGES,
     #[cfg(feature = "http")]
     HTTP,
+    #[cfg(feature = "http")]
+    HTTP_RESPONSE,
     #[cfg(feature = "http")]
     OPEN_HTTP,
     #[cfg(feature = "http")]

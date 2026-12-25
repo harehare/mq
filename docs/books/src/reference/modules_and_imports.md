@@ -619,6 +619,21 @@ mq --allow-net --allow-read '
 '
 ```
 
+`http` returns only the body and fails on a non-2xx status. `http_response` takes the same
+arguments and returns `{status, headers, body}` for any status, for pagination or API error
+handling:
+
+```sh
+mq -I null --allow-net=mqlang.org '
+  let res = http_response(:get, "https://mqlang.org")
+  | if (res["status"] == 200): res["headers"]["content-type"] else: res["status"]
+'
+```
+
+Header names are lowercase. A repeated header is joined with `, `, except `set-cookie`, which is
+joined with a newline. Redirects are not followed: read `res["headers"]["location"]` and request
+it yourself. Connection failures and denied access are still errors.
+
 `http_all([...requests])` issues a batch of HTTP requests and returns an array of response
 bodies in the same order. Each request is a dict with a required `url` and optional `method`
 (defaults to `get`), `body`, and `headers` keys, e.g.:

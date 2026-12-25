@@ -78,6 +78,58 @@ pub struct HttpRequestSpec {
     pub headers: Vec<(String, String)>,
 }
 
+/// Response returned by [`Io::http_request`]. Any status counts as a response.
+/// The body is an unread reader, or a `String` when seeding a mock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse<B = Box<dyn IoReader>> {
+    /// Status code.
+    pub status: u16,
+    /// Name/value pairs in received order. A repeated header appears once per value.
+    pub headers: Vec<(String, String)>,
+    /// Decoded body, empty for bodiless responses.
+    pub body: B,
+}
+
+impl HttpResponse<String> {
+    /// A `200` response with no headers.
+    pub fn ok(body: impl Into<String>) -> Self {
+        Self {
+            status: 200,
+            headers: Vec::new(),
+            body: body.into(),
+        }
+    }
+}
+
+impl<B> HttpResponse<B> {
+    /// The body of a 2xx response, or an error naming the status.
+    pub fn into_success_body(self) -> Result<B, IoError> {
+        if (200..300).contains(&self.status) {
+            Ok(self.body)
+        } else {
+            Err(IoError::Other(Cow::Owned(format!("http status: {}", self.status))))
+        }
+    }
+}
+
+/// Reads a whole decoded response body as UTF-8, up to 10 MiB.
+pub(crate) fn read_response_body(reader: impl std::io::Read) -> Result<String, IoError> {
+    use std::io::Read;
+
+    const MAX_RESPONSE_SIZE: u64 = 10 * 1024 * 1024;
+
+    let failed = |e: &dyn std::fmt::Display| IoError::Other(Cow::Owned(format!("failed to read response body: {e}")));
+    let mut body = Vec::new();
+    reader
+        .take(MAX_RESPONSE_SIZE + 1)
+        .read_to_end(&mut body)
+        .map_err(|e| failed(&e))?;
+    if body.len() as u64 > MAX_RESPONSE_SIZE {
+        return Err(failed(&format_args!("larger than {MAX_RESPONSE_SIZE} bytes")));
+    }
+    String::from_utf8(body).map_err(|e| failed(&e))
+}
+
 /// Options for [`Io::execute`].
 #[derive(Debug, Clone, Default)]
 pub struct ExecOptions {
@@ -263,29 +315,15 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
     /// General-purpose HTTP request (arbitrary method/body/headers), backing
     /// the `http()` builtin. `headers` values must already be validated by
     /// the caller; `fetch` above is the narrower primitive module resolution
-    /// uses.
+    /// uses. A non-2xx status is not an error: it is reported in [`HttpResponse::status`].
+    /// Returns once the headers arrive, leaving the body for the caller to read.
     fn http_request(
         &self,
         method: &str,
         url: &str,
         body: Option<&[u8]>,
         headers: &[(String, String)],
-    ) -> Result<String, IoError>;
-
-    /// Opens a streaming HTTP response body, backing `open_http`. The default buffers the
-    /// whole response via [`Io::http_request`] and wraps it in a `Cursor`; override to stream
-    /// without buffering (see `NativeIo`).
-    fn http_request_stream(
-        &self,
-        method: &str,
-        url: &str,
-        body: Option<&[u8]>,
-        headers: &[(String, String)],
-    ) -> Result<Box<dyn IoReader>, IoError> {
-        Ok(Box::new(std::io::Cursor::new(
-            self.http_request(method, url, body, headers)?.into_bytes(),
-        )))
-    }
+    ) -> Result<HttpResponse, IoError>;
 
     /// Batched HTTP requests, backing the `http_all()` builtin. The default
     /// implementation issues each request sequentially through
@@ -295,7 +333,11 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
     fn http_request_all(&self, requests: &[HttpRequestSpec]) -> Result<Vec<String>, IoError> {
         requests
             .iter()
-            .map(|spec| self.http_request(&spec.method, &spec.url, spec.body.as_deref(), &spec.headers))
+            .map(|spec| {
+                self.http_request(&spec.method, &spec.url, spec.body.as_deref(), &spec.headers)?
+                    .into_success_body()
+                    .and_then(read_response_body)
+            })
             .collect()
     }
 
@@ -354,6 +396,13 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
     fn set_fetch_response(&self, _url: &str, _body: &str) -> Result<(), IoError> {
         Err(IoError::Other(Cow::Borrowed(
             "set_fetch_response is not supported by this Io implementation",
+        )))
+    }
+
+    /// Like [`set_fetch_response`](Self::set_fetch_response), with a status and headers.
+    fn set_http_response(&self, _url: &str, _response: HttpResponse<String>) -> Result<(), IoError> {
+        Err(IoError::Other(Cow::Borrowed(
+            "set_http_response is not supported by this Io implementation",
         )))
     }
 }

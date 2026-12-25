@@ -1,4 +1,4 @@
-use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader, StdStream};
+use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, HttpResponse, Io, IoError, IoReader, StdStream};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ pub struct MemIo {
     files: Mutex<HashMap<PathBuf, Vec<u8>>>,
     dirs: Mutex<HashSet<PathBuf>>,
     env: Mutex<HashMap<String, String>>,
-    fetch_responses: Mutex<HashMap<String, String>>,
+    fetch_responses: Mutex<HashMap<String, HttpResponse<String>>>,
     command_responses: Mutex<HashMap<String, String>>,
     home: Option<PathBuf>,
     cwd: Option<PathBuf>,
@@ -99,7 +99,10 @@ impl MemIo {
 
     /// Sets the body returned by `fetch` and `http_request` for `url`.
     pub fn with_fetch_response(self, url: impl Into<String>, body: impl Into<String>) -> Self {
-        self.fetch_responses.lock().unwrap().insert(url.into(), body.into());
+        self.fetch_responses
+            .lock()
+            .unwrap()
+            .insert(url.into(), HttpResponse::ok(body));
         self
     }
 
@@ -151,6 +154,15 @@ impl MemIo {
             .as_ref()
             .map(|console| console.lock().unwrap().stderr.lines().map(str::to_string).collect())
             .unwrap_or_default()
+    }
+
+    fn fetch_response(&self, url: &str) -> Result<HttpResponse<String>, IoError> {
+        self.fetch_responses
+            .lock()
+            .unwrap()
+            .get(url)
+            .cloned()
+            .ok_or_else(|| IoError::NotFound(Cow::Owned(url.to_string())))
     }
 }
 
@@ -266,12 +278,7 @@ impl Io for MemIo {
     }
 
     fn fetch(&self, url: &str) -> Result<String, IoError> {
-        self.fetch_responses
-            .lock()
-            .unwrap()
-            .get(url)
-            .cloned()
-            .ok_or_else(|| IoError::NotFound(Cow::Owned(url.to_string())))
+        self.fetch_response(url)?.into_success_body()
     }
 
     fn http_request(
@@ -280,8 +287,13 @@ impl Io for MemIo {
         url: &str,
         _body: Option<&[u8]>,
         _headers: &[(String, String)],
-    ) -> Result<String, IoError> {
-        self.fetch(url)
+    ) -> Result<HttpResponse, IoError> {
+        let HttpResponse { status, headers, body } = self.fetch_response(url)?;
+        Ok(HttpResponse {
+            status,
+            headers,
+            body: Box::new(std::io::Cursor::new(body.into_bytes())),
+        })
     }
 
     fn home_dir(&self) -> Option<PathBuf> {
@@ -293,10 +305,11 @@ impl Io for MemIo {
     }
 
     fn set_fetch_response(&self, url: &str, body: &str) -> Result<(), IoError> {
-        self.fetch_responses
-            .lock()
-            .unwrap()
-            .insert(url.to_string(), body.to_string());
+        self.set_http_response(url, HttpResponse::ok(body))
+    }
+
+    fn set_http_response(&self, url: &str, response: HttpResponse<String>) -> Result<(), IoError> {
+        self.fetch_responses.lock().unwrap().insert(url.to_string(), response);
         Ok(())
     }
 
