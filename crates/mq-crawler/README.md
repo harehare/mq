@@ -347,6 +347,8 @@ Options:
           Timeout (in seconds) for implicit waits (element finding) [default: 5]
   -q, --mq-query <MQ_QUERY>
           Optional mq_lang query to process the crawled Markdown content
+      --query-timeout <SECONDS>
+          Timeout (in seconds) for running the mq query on a single page. 0 means unlimited [default: 10]
       --page-load-timeout <PAGE_LOAD_TIMEOUT>
           Timeout (in seconds) for loading a single page [default: 30]
   -o, --output <OUTPUT>
