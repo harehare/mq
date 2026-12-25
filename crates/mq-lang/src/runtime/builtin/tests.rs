@@ -5197,41 +5197,68 @@ fn test_walk_files_includes_non_utf8_filenames() {
     assert_eq!(paths.len(), 1, "non-UTF-8 filename should not be dropped");
 }
 
+/// Symlinks leaving the allowlist are skipped below the root. Naming one as the root is denied
+/// (see `test_dir_builtins_reject_path_escapes`).
 #[cfg(all(feature = "file-io", unix))]
-#[test]
-fn test_walk_files_rejects_symlink_escape_outside_allowed_paths() {
+#[rstest]
+#[case::default(false)]
+#[case::follow_symlinks(true)]
+fn test_dir_builtins_skip_symlinks_outside_allowed_paths(#[case] follow_symlinks: bool) {
     let allowed = tempfile::tempdir().expect("failed to create temp dir");
     let outside = tempfile::tempdir().expect("failed to create temp dir");
+    std::fs::write(allowed.path().join("ok.md"), "ok").expect("failed to write");
     std::fs::write(outside.path().join("secret.md"), "secret").expect("failed to write");
-    std::os::unix::fs::symlink(outside.path(), allowed.path().join("escape")).expect("failed to create symlink");
+    std::os::unix::fs::symlink(outside.path(), allowed.path().join("dir_link")).expect("failed to create symlink");
+    std::os::unix::fs::symlink(outside.path().join("secret.md"), allowed.path().join("file_link.md"))
+        .expect("failed to create symlink");
 
     let _guard = io_context::scoped(Shared::new(
         SandboxedIo::new(NativeIo::default()).allow_read(vec![allowed.path().to_path_buf()]),
     ));
+    let root = RuntimeValue::String(Shared::new(allowed.path().to_string_lossy().into_owned()));
 
-    assert!(
-        call(
-            "walk_files",
-            vec![
-                RuntimeValue::String(Shared::new(allowed.path().to_string_lossy().into_owned())),
-                RuntimeValue::String(Shared::new("**".into())),
-                walk_files_options(&[("follow_symlinks", true)]),
-            ],
-        )
-        .is_err(),
-        "walking into a symlink that resolves outside the allowed paths must be denied"
-    );
+    let walked = call(
+        "walk_files",
+        vec![
+            root.clone(),
+            RuntimeValue::String(Shared::new("**".into())),
+            walk_files_options(&[("follow_symlinks", follow_symlinks)]),
+        ],
+    )
+    .expect("walk_files should skip the escaping symlinks");
+    assert_eq!(walk_files_paths(walked), vec!["ok.md"]);
 
-    // Calling walk_files directly on the escaping symlink is denied the same way.
-    assert!(
-        call(
-            "walk_files",
-            vec![RuntimeValue::String(Shared::new(
-                allowed.path().join("escape").to_string_lossy().into_owned(),
-            ))],
-        )
-        .is_err()
+    match call("collection", vec![root]).expect("collection should skip the escaping symlinks") {
+        RuntimeValue::Array(records) => assert_eq!(records.len(), 1),
+        other => panic!("expected an array, got {other:?}"),
+    }
+}
+
+/// An unreadable real directory is an error, not a skipped entry.
+#[cfg(all(feature = "file-io", unix))]
+#[test]
+fn test_walk_files_reports_unreadable_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).expect("failed to create dir");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("failed to chmod");
+    // Root ignores the mode bits.
+    let enforced = std::fs::read_dir(&locked).is_err();
+
+    let _guard = io_context::scoped(Shared::new(
+        SandboxedIo::new(NativeIo::default()).allow_read(vec![dir.path().to_path_buf()]),
+    ));
+    let result = call(
+        "walk_files",
+        vec![RuntimeValue::String(Shared::new(
+            dir.path().to_string_lossy().into_owned(),
+        ))],
     );
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("failed to chmod");
+
+    assert_eq!(result.is_err(), enforced);
 }
 
 /// Every way of naming a path outside the `--allow-read` grant (`..` variants and file/dir

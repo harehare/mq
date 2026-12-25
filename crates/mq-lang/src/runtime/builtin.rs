@@ -6188,10 +6188,11 @@ fn load_gitignore(io: &dyn Io, dir: &std::path::Path) -> Option<ignore::gitignor
 /// Shared recursive directory walker backing both `collection` and `walk_files`. It detects symlink
 /// cycles (via `ancestors`, keyed by canonical path), skips hidden and gitignored entries when
 /// `respect_gitignore` is set, and descends into symlinked directories only if `follow_symlink_dirs`
-/// is set. Every non-directory entry that survives filtering and an existence check (guarding
-/// against broken symlinks) is reported to `visit_file` as `(path, rel_path)`: `path` is the full
-/// path as read from `io.read_dir`, and `rel_path` is relative to the directory the walk started
-/// from. Callers apply their own inclusion predicate from inside `visit_file`.
+/// is set. Symlinks leaving the read allowlist are skipped. Every non-directory entry that survives
+/// filtering and an existence check (guarding against broken symlinks) is reported to `visit_file`
+/// as `(path, rel_path)`: `path` is the full path as read from `io.read_dir`, and `rel_path` is
+/// relative to the directory the walk started from. Callers apply their own inclusion predicate
+/// from inside `visit_file`.
 #[cfg(feature = "file-io")]
 struct DirWalk<'a> {
     io: &'a dyn Io,
@@ -6219,9 +6220,13 @@ impl<'a> DirWalk<'a> {
         rel_dir: &std::path::Path,
         visit_file: &mut dyn FnMut(&std::path::Path, &std::path::Path),
     ) -> Result<(), Error> {
-        // Also rejects a symlinked root, not just a symlinked subdirectory found during recursion.
-        if !self.follow_symlink_dirs && matches!(self.io.metadata(dir).map(|m| m.kind), Ok(FileKind::Symlink)) {
-            return Ok(());
+        match self.io.metadata(dir).map(|m| m.kind) {
+            // Also rejects a symlinked root, not just a symlinked subdirectory found during recursion.
+            Ok(FileKind::Symlink) if !self.follow_symlink_dirs => return Ok(()),
+            // Below the root, only a symlink leaving the read allowlist is denied here. A directory
+            // the OS refuses to list still has metadata, and fails in `read_dir`.
+            Err(IoError::PermissionDenied(_)) if !self.ancestors.is_empty() => return Ok(()),
+            _ => {}
         }
 
         let canonical = self.io.canonicalize(dir);

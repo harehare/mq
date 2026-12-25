@@ -1619,7 +1619,7 @@ key: 1
     BuiltinDoc {
         name: "collection",
         aliases: &[],
-        description: "Recursively reads every Markdown file in the given directory (including subdirectories and symlinked files/directories) and returns an array of `{path, title, frontmatter, content}` dicts, sorted by path, so they can be filtered, sorted, or aggregated as a single dataset. `content` holds the file's Markdown nodes with frontmatter stripped. Symlink cycles are detected and only visited once. `respect_gitignore` is optional (default `false`); when `true`, dotfiles/dot-directories and any path matched by a `.gitignore` in `dir` or a subdirectory are skipped, with closer `.gitignore` files taking precedence, same as `git`. Requires the --allow-read CLI flag; otherwise returns a runtime error.",
+        description: "Recursively reads every Markdown file in the given directory (including subdirectories and symlinked files/directories) and returns an array of `{path, title, frontmatter, content}` dicts, sorted by path, so they can be filtered, sorted, or aggregated as a single dataset. `content` holds the file's Markdown nodes with frontmatter stripped. Symlink cycles are detected and only visited once. Symlinks leading outside the paths granted by --allow-read are skipped. `respect_gitignore` is optional (default `false`); when `true`, dotfiles/dot-directories and any path matched by a `.gitignore` in `dir` or a subdirectory are skipped, with closer `.gitignore` files taking precedence, same as `git`. Requires the --allow-read CLI flag; otherwise returns a runtime error.",
         params: &["dir", "respect_gitignore?"],
         param_types: &["string", "boolean"],
         returns: "array",
@@ -4583,7 +4583,7 @@ $$"#,
     BuiltinDoc {
         name: "walk_files",
         aliases: &[],
-        description: "Recursively enumerates filesystem entries under `root` whose root-relative path (using `/` as the separator regardless of platform) matches the glob `pattern` (default `\"**\"`, i.e. every file), returning a stable-sorted array of those relative path strings. Unlike `collection`, this reads neither file contents nor Markdown. An optional third argument is a dict of options: `respect_gitignore` (default `false`, same semantics as `collection`) and `follow_symlinks` (default `false`; a symlinked file is always included if it matches, only directory traversal is affected). Requires the --allow-read (-R) CLI flag; otherwise returns a runtime error.",
+        description: "Recursively enumerates filesystem entries under `root` whose root-relative path (using `/` as the separator regardless of platform) matches the glob `pattern` (default `\"**\"`, i.e. every file), returning a stable-sorted array of those relative path strings. Unlike `collection`, this reads neither file contents nor Markdown. An optional third argument is a dict of options: `respect_gitignore` (default `false`, same semantics as `collection`) and `follow_symlinks` (default `false`; a symlinked file is always included if it matches, only directory traversal is affected). Symlinks leading outside the paths granted by --allow-read are skipped. Requires the --allow-read (-R) CLI flag; otherwise returns a runtime error.",
         params: &["root", "pattern?", "options?"],
         param_types: &["string", "string", "dict"],
         returns: "array",
