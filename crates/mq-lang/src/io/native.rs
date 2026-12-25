@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 pub struct NativeIo {
     #[cfg(feature = "http-import-ureq")]
     timeout: std::time::Duration,
+    /// Replaces the shared agent.
+    #[cfg(all(test, feature = "http"))]
+    pub(crate) agent: Option<ureq::Agent>,
 }
 
 #[cfg(feature = "http-import-ureq")]
@@ -24,6 +27,8 @@ impl Default for NativeIo {
     fn default() -> Self {
         Self {
             timeout: std::time::Duration::from_secs(10),
+            #[cfg(test)]
+            agent: None,
         }
     }
 }
@@ -49,7 +54,7 @@ fn system_time_to_unix(time: std::time::SystemTime) -> Option<i64> {
     }
 }
 
-/// Shared SSRF-hardened agent behind `http_request`/`http_request_stream`.
+/// Shared SSRF-hardened agent behind `http_request`.
 #[cfg(feature = "http")]
 fn http_agent() -> &'static ureq::Agent {
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -58,10 +63,11 @@ fn http_agent() -> &'static ureq::Agent {
     &AGENT
 }
 
-/// Issues the request behind `http_request`/`http_request_stream`, enforcing HTTPS-only,
+/// Issues the request behind `http_request`, enforcing HTTPS-only,
 /// and returns the still-unread response whatever its status.
 #[cfg(feature = "http")]
 fn send_http_request(
+    agent: &ureq::Agent,
     method: &str,
     url: &str,
     body: Option<&[u8]>,
@@ -87,13 +93,13 @@ fn send_http_request(
             let request = builder
                 .body(body.to_vec())
                 .map_err(|e| IoError::Other(Cow::Owned(e.to_string())))?;
-            run_request(request)
+            run_request(agent, request)
         }
         None => {
             let request = builder
                 .body(())
                 .map_err(|e| IoError::Other(Cow::Owned(e.to_string())))?;
-            run_request(request)
+            run_request(agent, request)
         }
     }
     .map_err(|e| IoError::Other(Cow::Owned(e.to_string())))?;
@@ -103,9 +109,9 @@ fn send_http_request(
 
 #[cfg(feature = "http")]
 fn run_request(
+    agent: &ureq::Agent,
     request: ureq::http::Request<impl ureq::AsSendBody>,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    let agent = http_agent();
     let request = agent.configure_request(request).http_status_as_error(false).build();
     agent.run(request)
 }
@@ -146,6 +152,17 @@ fn map_concurrent<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) ->
         }
     });
     results
+}
+
+#[cfg(feature = "http")]
+impl NativeIo {
+    fn agent(&self) -> &ureq::Agent {
+        #[cfg(test)]
+        if let Some(agent) = &self.agent {
+            return agent;
+        }
+        http_agent()
+    }
 }
 
 impl Io for NativeIo {
@@ -283,10 +300,7 @@ impl Io for NativeIo {
         body: Option<&[u8]>,
         headers: &[(String, String)],
     ) -> Result<super::HttpResponse, IoError> {
-        /// Matches the `http()` builtin's existing limits.
-        const MAX_RESPONSE_SIZE: u64 = 10 * 1024 * 1024;
-
-        let response = send_http_request(method, url, body, headers)?;
+        let response = send_http_request(self.agent(), method, url, body, headers)?;
         let status = response.status();
         let response_headers = response
             .headers()
@@ -296,15 +310,10 @@ impl Io for NativeIo {
                 (name.as_str().to_string(), value)
             })
             .collect();
-        let body = if response_has_no_body(method, status) {
-            String::new()
+        let body: Box<dyn IoReader> = if response_has_no_body(method, status) {
+            Box::new(std::io::empty())
         } else {
-            response
-                .into_body()
-                .into_with_config()
-                .limit(MAX_RESPONSE_SIZE)
-                .read_to_string()
-                .map_err(|e| IoError::Other(Cow::Owned(format!("failed to read response body: {e}"))))?
+            Box::new(std::io::BufReader::new(response.into_body().into_reader()))
         };
 
         Ok(super::HttpResponse {
@@ -327,28 +336,6 @@ impl Io for NativeIo {
         )))
     }
 
-    /// Streams the response body without buffering it, backing `open_http`. Decompression
-    /// (gzip) and charset handling happen transparently, same as `http_request`.
-    #[cfg(feature = "http")]
-    fn http_request_stream(
-        &self,
-        method: &str,
-        url: &str,
-        body: Option<&[u8]>,
-        headers: &[(String, String)],
-    ) -> Result<Box<dyn IoReader>, IoError> {
-        let response = send_http_request(method, url, body, headers)?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(IoError::Other(Cow::Owned(format!("http status: {}", status.as_u16()))));
-        }
-        if response_has_no_body(method, status) {
-            return Ok(Box::new(std::io::empty()));
-        }
-
-        Ok(Box::new(std::io::BufReader::new(response.into_body().into_reader())))
-    }
-
     #[cfg(feature = "http")]
     fn http_request_all(&self, requests: &[HttpRequestSpec]) -> Result<Vec<String>, IoError> {
         /// Requests in flight at once.
@@ -357,6 +344,7 @@ impl Io for NativeIo {
         map_concurrent(requests, MAX_CONCURRENT_REQUESTS, |spec| {
             self.http_request(&spec.method, &spec.url, spec.body.as_deref(), &spec.headers)?
                 .into_success_body()
+                .and_then(super::read_response_body)
         })
         .into_iter()
         .map(|result| result.unwrap_or(Err(IoError::Other(Cow::Borrowed("http_all worker thread panicked")))))

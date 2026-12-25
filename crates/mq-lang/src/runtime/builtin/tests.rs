@@ -5,7 +5,7 @@ use rstest::rstest;
 use smol_str::SmolStr;
 
 use crate::io::MemIo;
-#[cfg(any(feature = "file-io", feature = "process-io"))]
+#[cfg(any(feature = "file-io", feature = "process-io", feature = "http"))]
 use crate::io::NativeIo;
 use crate::io::SandboxedIo;
 
@@ -6428,4 +6428,127 @@ fn test_http_response_returns_any_status_and_http_only_2xx(#[case] status: usize
         ]))
     );
     assert_eq!(call("http", args()).ok(), success.then(|| text("body")));
+}
+
+/// Answers every request with fixed bytes, posing as an established TLS connection.
+#[cfg(feature = "http")]
+#[derive(Debug)]
+struct CannedConnector(&'static [u8]);
+
+#[cfg(feature = "http")]
+#[derive(Debug)]
+struct CannedTransport {
+    response: &'static [u8],
+    buffers: ureq::unversioned::transport::LazyBuffers,
+}
+
+#[cfg(feature = "http")]
+impl ureq::unversioned::transport::Connector for CannedConnector {
+    type Out = CannedTransport;
+
+    fn connect(
+        &self,
+        details: &ureq::unversioned::transport::ConnectionDetails,
+        _: Option<()>,
+    ) -> Result<Option<CannedTransport>, ureq::Error> {
+        let config = details.config;
+        Ok(Some(CannedTransport {
+            response: self.0,
+            buffers: ureq::unversioned::transport::LazyBuffers::new(
+                config.input_buffer_size(),
+                config.output_buffer_size(),
+            ),
+        }))
+    }
+}
+
+#[cfg(feature = "http")]
+impl ureq::unversioned::transport::Transport for CannedTransport {
+    fn buffers(&mut self) -> &mut dyn ureq::unversioned::transport::Buffers {
+        &mut self.buffers
+    }
+
+    fn transmit_output(&mut self, _: usize, _: ureq::unversioned::transport::NextTimeout) -> Result<(), ureq::Error> {
+        Ok(())
+    }
+
+    fn await_input(&mut self, _: ureq::unversioned::transport::NextTimeout) -> Result<bool, ureq::Error> {
+        use ureq::unversioned::transport::Buffers;
+
+        let response = std::mem::take(&mut self.response);
+        self.buffers.input_append_buf()[..response.len()].copy_from_slice(response);
+        self.buffers.input_appended(response.len());
+        Ok(!response.is_empty())
+    }
+
+    fn is_open(&mut self) -> bool {
+        false
+    }
+
+    fn is_tls(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(feature = "http")]
+#[derive(Debug)]
+struct LocalResolver;
+
+#[cfg(feature = "http")]
+impl ureq::unversioned::resolver::Resolver for LocalResolver {
+    fn resolve(
+        &self,
+        _: &ureq::http::Uri,
+        _: &ureq::config::Config,
+        _: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let mut addrs = self.empty();
+        addrs.push(([127, 0, 0, 1], 443).into());
+        Ok(addrs)
+    }
+}
+
+#[cfg(feature = "http")]
+#[rstest]
+#[case::not_found(
+    b"HTTP/1.1 404 Not Found\r\nContent-Encoding: gzip\r\nContent-Length: 8\r\n\r\nnot gzip",
+    "http status: 404"
+)]
+#[case::ok(
+    b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 8\r\n\r\nnot gzip",
+    "failed to read response body"
+)]
+fn test_native_http_status_survives_unreadable_body(
+    #[case] response: &'static [u8],
+    #[case] expected: &str,
+    #[values("http", "http_all")] name: &str,
+) {
+    let mut native = NativeIo::default();
+    native.agent = Some(ureq::Agent::with_parts(
+        ureq::config::Config::default(),
+        CannedConnector(response),
+        LocalResolver,
+    ));
+    let _guard = io_context::scoped(Shared::new(SandboxedIo::new(native).allow_net(true)));
+
+    let url = RuntimeValue::String(Shared::new("https://example.invalid".into()));
+    let args = if name == "http" {
+        vec![RuntimeValue::Symbol(Ident::new("get")), url]
+    } else {
+        let request = DictMap::from_iter([(Ident::new("url"), url)]);
+        vec![RuntimeValue::Array(Shared::new(vec![RuntimeValue::Dict(Shared::new(
+            request,
+        ))]))]
+    };
+    let error = format!("{:?}", call(name, args).unwrap_err());
+    assert!(error.contains(expected), "{name}: {error}");
+}
+
+#[cfg(feature = "http")]
+#[rstest]
+#[case::at_limit(10 * 1024 * 1024, true)]
+#[case::over_limit(10 * 1024 * 1024 + 1, false)]
+fn test_read_response_body_limit(#[case] size: u64, #[case] accepted: bool) {
+    let reader = std::io::Read::take(std::io::repeat(b'a'), size);
+    assert_eq!(crate::io::read_response_body(reader).is_ok(), accepted);
 }

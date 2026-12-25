@@ -13,6 +13,7 @@
 use crate::DictMap;
 use crate::HttpResponse;
 use crate::Ident;
+use crate::io::read_response_body;
 
 use super::Error;
 use super::io_context;
@@ -62,7 +63,8 @@ fn extract_headers(headers: Option<&DictMap>) -> Result<Vec<(String, String)>, E
 
 /// Performs an HTTPS request with the given `method` and returns the response body as a string.
 /// `body`, when present, is sent as the request body regardless of method. `headers`, when
-/// present, are applied to the request; every header value must be a string.
+/// present, are applied to the request; every header value must be a string. A non-2xx
+/// status is rejected before the body is read.
 pub(super) fn request(
     method: &RuntimeValue,
     url: &str,
@@ -74,6 +76,7 @@ pub(super) fn request(
     io_context::current()
         .http_request(&method, url, body, &headers)
         .and_then(HttpResponse::into_success_body)
+        .and_then(read_response_body)
         .map(|s| RuntimeValue::String(s.into()))
         .map_err(err)
 }
@@ -91,13 +94,15 @@ pub(super) fn response(
         .http_request(&method, url, body, &headers)
         .map_err(err)?;
 
+    let body = read_response_body(response.body).map_err(err)?;
+
     let mut map = DictMap::default();
     map.insert(
         Ident::new("status"),
         RuntimeValue::Number(usize::from(response.status).into()),
     );
     map.insert(Ident::new("headers"), headers_to_dict(response.headers));
-    map.insert(Ident::new("body"), RuntimeValue::String(response.body.into()));
+    map.insert(Ident::new("body"), RuntimeValue::String(body.into()));
     Ok(RuntimeValue::Dict(Shared::new(map)))
 }
 
@@ -125,7 +130,7 @@ fn headers_to_dict(headers: Vec<(String, String)>) -> RuntimeValue {
 
 /// Parses the dict form of `mock_fetch`: `{status?, headers?, body?}`.
 #[cfg(feature = "mock-io")]
-pub(super) fn parse_mock_response(fields: &DictMap) -> Result<HttpResponse, Error> {
+pub(super) fn parse_mock_response(fields: &DictMap) -> Result<HttpResponse<String>, Error> {
     let mut response = HttpResponse::ok("");
     for (key, value) in fields.iter() {
         match (key.to_string().as_str(), value) {
@@ -134,6 +139,7 @@ pub(super) fn parse_mock_response(fields: &DictMap) -> Result<HttpResponse, Erro
             }
             ("headers", RuntimeValue::Dict(headers)) => response.headers = extract_headers(Some(headers))?,
             ("body", RuntimeValue::String(body)) => response.body = body.to_string(),
+            ("status" | "headers" | "body", RuntimeValue::None) => {}
             _ => return Err(err(format!("invalid mock response field `{key}`: {value}"))),
         }
     }
@@ -255,7 +261,8 @@ pub(super) fn open_stream(
     let method = parse_method(method)?;
     let headers = extract_headers(headers)?;
     io_context::current()
-        .http_request_stream(&method, url, body, &headers)
+        .http_request(&method, url, body, &headers)
+        .and_then(HttpResponse::into_success_body)
         .map(|reader| {
             RuntimeValue::ReaderHandle(Shared::new(ReaderHandle::new(
                 HandleKind::Http,
@@ -496,6 +503,23 @@ mod tests {
             request(&symbol("get"), "https://example.invalid", None, None).unwrap(),
             RuntimeValue::String(Shared::new("body".to_string()))
         );
+    }
+
+    #[cfg(feature = "mock-io")]
+    #[rstest]
+    #[case::status("status")]
+    #[case::headers("headers")]
+    #[case::body("body")]
+    fn test_parse_mock_response_treats_none_as_omitted(#[case] key: &str) {
+        let fields = DictMap::from_iter([(Ident::new(key), RuntimeValue::NONE)]);
+        assert_eq!(parse_mock_response(&fields).unwrap(), HttpResponse::ok(""));
+    }
+
+    #[cfg(feature = "mock-io")]
+    #[test]
+    fn test_parse_mock_response_rejects_unknown_none_field() {
+        let fields = DictMap::from_iter([(Ident::new("bogus"), RuntimeValue::NONE)]);
+        assert!(parse_mock_response(&fields).is_err());
     }
 
     #[test]
