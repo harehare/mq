@@ -1631,6 +1631,8 @@ fn test_piped_input_reaches_later_stages(#[case] code: &str, #[case] is_valid: b
 #[case::shift_array(r#"[1] << "a""#, true)]
 #[case::shift_prepends("1 >> [2]", true)]
 #[case::shift_mismatch(r#""a" << "b""#, false)]
+#[case::first_byte(r#"first(to_bytes("ab")) == 97"#, true)]
+#[case::last_byte_is_a_number(r#"upcase(last(to_bytes("ab")))"#, false)]
 #[case::string_range(r#"map("a".."e", fn(c): upcase(c);)"#, true)]
 #[case::range_mismatch(r#"1.."a""#, false)]
 #[case::catch_value(r#"try: error({"code": 404}) catch(e): e["value"]["code"]"#, true)]

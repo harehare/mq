@@ -78,6 +78,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("convert", "convert(\"a\", :html)"),
     ("inspect", "inspect(1)"),
     ("input", "input()"),
+    ("is_tty", "is_tty(\"stdin\")"),
     ("next", "next(to_coroutine([1]))"),
     ("array", "array(3, 0)"),
     ("comp", "comp(upcase, trim)"),

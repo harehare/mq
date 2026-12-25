@@ -1353,6 +1353,11 @@ fn register_collection(ctx: &mut InferenceContext) {
     // last: (string) -> string (last character)
     register_unary(ctx, "last", Type::String, Type::String);
 
+    // first/last: (bytes) -> number | none. none for empty bytes.
+    for name in ["first", "last"] {
+        register_unary(ctx, name, Type::Bytes, Type::union(vec![Type::Number, Type::None]));
+    }
+
     // map: ([a], (a) -> b) -> [b]
     let (a, b) = (ctx.fresh_var(), ctx.fresh_var());
     register_binary(
