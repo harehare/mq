@@ -25,6 +25,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Host functions
+
+`register_fn` makes a Rust closure callable from a query. With typed arguments, a call that is one argument short receives the piped value first, so `"a" | f()` and `"a" | f` both work when `f` takes one argument.
+
+A `String` argument also accepts a Markdown node and receives its text. To keep the node's structure, take `mq_markdown::Node` (add `mq-markdown` to your dependencies) or `RuntimeValue`:
+
+```rust
+engine.register_fn("title", |node: mq_markdown::Node| Ok(node.value()));
+```
+
+The `&[RuntimeValue]` form receives only the arguments written in the query.
+
+## Compile once
+
 `compile` parses the query once. The VM compiles and caches its bytecode on the first evaluation, then reuses it when possible. Each input can be parsed with `parse_markdown_input`, `parse_text_input`, or another input helper.
 
 For filesystem modules, pass one `Io` to both query evaluation and module loading. The sandbox denies access by default; grant only the paths your application needs:

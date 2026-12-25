@@ -3356,3 +3356,17 @@ fn test_host_function_piped_value(#[case] query: &str, #[case] expected: &str) {
     let result = engine.eval(query, null_input().into_iter()).unwrap();
     assert_eq!(result.values(), &[expected.to_string().into()]);
 }
+
+#[rstest]
+#[case::string_takes_node_text(".h | text", "Title")]
+#[case::node_keeps_structure(".h | keep", "## Title")]
+fn test_host_function_markdown_argument(#[case] query: &str, #[case] expected: &str) {
+    let mut engine = DefaultEngine::default();
+    engine.load_builtin_module();
+    engine.register_fn("text", |s: String| Ok(s));
+    engine.register_fn("keep", |node: mq_markdown::Node| Ok(node));
+
+    let input = crate::parse_markdown_input("## Title").unwrap();
+    let result = engine.eval(query, input.into_iter()).unwrap();
+    assert_eq!(result.values()[0].to_string(), expected);
+}

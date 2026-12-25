@@ -76,12 +76,26 @@ impl ValueAdapter for String {
     fn from_runtime_value(value: &RuntimeValue) -> Result<Self, HostFunctionError> {
         match value {
             RuntimeValue::String(s) => Ok(s.to_string()),
+            RuntimeValue::Markdown(node, _) => Ok(node.value()),
             other => Err(type_mismatch("a string", other)),
         }
     }
 
     fn into_runtime_value(self) -> RuntimeValue {
         RuntimeValue::String(self.into())
+    }
+}
+
+impl ValueAdapter for mq_markdown::Node {
+    fn from_runtime_value(value: &RuntimeValue) -> Result<Self, HostFunctionError> {
+        match value {
+            RuntimeValue::Markdown(node, _) => Ok((**node).clone()),
+            other => Err(type_mismatch("markdown", other)),
+        }
+    }
+
+    fn into_runtime_value(self) -> RuntimeValue {
+        RuntimeValue::new_markdown(self)
     }
 }
 

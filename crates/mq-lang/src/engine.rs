@@ -273,12 +273,13 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
     /// - A raw form taking the already-evaluated call arguments as a slice and returning a
     ///   single [`RuntimeValue`]: `|args: &[RuntimeValue]| -> HostFnResult { .. }`.
     /// - A typed form taking up to eight plain Rust arguments (any combination of `i64`, `f64`,
-    ///   `String`, `bool`, `RuntimeValue`, `Vec<T>`, or `Option<T>` for a [`ValueAdapter`](crate::ValueAdapter) `T`),
+    ///   `String`, `bool`, `RuntimeValue`, `mq_markdown::Node`, `Vec<T>`, or `Option<T>` for a [`ValueAdapter`](crate::ValueAdapter) `T`),
     ///   returning `Result<R, HostFunctionError>` for an `R: ValueAdapter`. Argument and return
     ///   values are converted to/from `RuntimeValue` automatically; a wrong argument count or
     ///   type is reported as a [`HostFunctionError`](crate::HostFunctionError) rather than panicking.
     ///   A call with one argument too few receives the piped value first, as in `"a" | f()`.
     ///   The raw form never does, since its argument count is unknown.
+    ///   A `String` argument also accepts a Markdown node and receives its text.
     ///   Parentheses may be omitted when at most one argument is needed, as in `"a" | f`.
     ///
     /// Errors and panics raised by the function are caught at the call boundary and surfaced as
