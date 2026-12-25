@@ -1592,3 +1592,28 @@ fn test_add_operand_pairs(#[case] code: &str, #[case] has_error: bool) {
     let result = check_types_with_builtins(code);
     assert_eq!(!result.is_empty(), has_error, "{code}: {result:?}");
 }
+
+#[rstest]
+#[case::mul_left("None * -1", false)]
+#[case::mul_right("5 * None", false)]
+#[case::div_left("None / 5", false)]
+#[case::div_right("5 / None", false)]
+#[case::mod_left("None % 5", false)]
+#[case::mod_right("5 % None", false)]
+#[case::named_mul("mul(None, 5)", false)]
+#[case::named_div("div(5, None)", false)]
+#[case::named_mod("mod(5, None)", false)]
+#[case::piped("5 | mul(None)", false)]
+#[case::variable("let x = None | x * 2", false)]
+#[case::function_body("def f(x): None * x; | f(1)", false)]
+#[case::function_argument("def f(x): x * 2; | f(None)", false)]
+#[case::nullable_mul("first([1]) * 2", true)]
+#[case::nullable_div("first([1]) / 2", true)]
+#[case::nullable_mod("2 % first([1])", true)]
+#[case::result_is_none("(5 % None) + 1", true)]
+#[case::bool_without_none("true * 2", true)]
+#[case::string_without_none("\"a\" / 2", true)]
+fn test_arithmetic_with_none(#[case] code: &str, #[case] has_error: bool) {
+    let result = check_types_with_builtins(code);
+    assert_eq!(!result.is_empty(), has_error, "{code}: {result:?}");
+}

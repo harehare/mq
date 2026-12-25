@@ -9,7 +9,7 @@ use mq_hir::{Hir, SymbolId, SymbolKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 
-use crate::builtin::PARTIAL;
+use crate::builtin::{PARTIAL, gives_none_for_missing};
 use crate::certainty::UNAUDITED_BUILTINS;
 use crate::constraint::{ChildrenIndex, get_children};
 use crate::field_guard::literal_of;
@@ -637,6 +637,9 @@ impl Inliner<'_> {
             return None;
         }
         let args: Vec<Type> = operands.iter().cloned().collect::<Option<_>>()?;
+        if gives_none_for_missing(name, &args) {
+            return Some(Type::None);
+        }
         if let Some(Type::Function(_, ret)) = self.ctx.peek_signature(name, &args) {
             return Some(*ret).filter(|ret| !ret.has_pending_var() && !ret.is_dynamic());
         }

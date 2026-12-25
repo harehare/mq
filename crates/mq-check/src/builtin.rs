@@ -81,6 +81,12 @@ fn register_none_propagation_binary(ctx: &mut InferenceContext, names: &[&str]) 
     }
 }
 
+/// Whether this is `*`, `/` or `%` with an operand that is always none, which gives none. Not an
+/// overload, because that would also accept the none member of a nullable operand.
+pub(crate) fn gives_none_for_missing(name: &str, args: &[Type]) -> bool {
+    matches!(name, "*" | "/" | "%" | "mul" | "div" | "mod") && matches!(args, [Type::None, _] | [_, Type::None])
+}
+
 /// Arithmetic operators: +, -, *, /, %, ^, add, sub, mul, div, mod, pow
 fn register_arithmetic(ctx: &mut InferenceContext) {
     // Addition: number + number -> number

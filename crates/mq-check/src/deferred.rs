@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use crate::field_guard::{FieldGuard, TagTest};
 use crate::{
     TypeError,
-    builtin::{ORDERING_OPS, PARTIAL},
+    builtin::{ORDERING_OPS, PARTIAL, gives_none_for_missing},
     constraint::{ChildrenIndex, Constraint, ConstraintOrigin, call::common_result},
     infer::{DeferredOverload, DeferredParameterCall, DeferredRecordAccess, InferenceContext},
     inline::check_inlined_calls,
@@ -945,6 +945,12 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
             let d = &deferred[idx];
             let resolved_operands: Vec<types::Type> = d.operand_tys.iter().map(|ty| ctx.resolve_type(ty)).collect();
 
+            if gives_none_for_missing(&d.op_name, &resolved_operands) {
+                settle_result(ctx, d, types::Type::None);
+                unify::solve_constraints(ctx);
+                continue;
+            }
+
             let all_concrete = resolved_operands.iter().all(|ty| !ty.has_pending_var());
             let has_union = resolved_operands.iter().any(|ty| ty.is_union());
 
@@ -1122,6 +1128,10 @@ pub(crate) fn resolve_deferred_overloads(ctx: &mut InferenceContext) {
                 settle_partial_piped(ctx, &mut deferred[idx]);
                 let d = &deferred[idx];
                 let resolved_operands: Vec<types::Type> = d.operand_tys.iter().map(|ty| ctx.resolve_type(ty)).collect();
+                if gives_none_for_missing(&d.op_name, &resolved_operands) {
+                    settle_result(ctx, d, types::Type::None);
+                    continue;
+                }
 
                 // Don't resolve when any operand still contains a free type variable
                 // and there are multiple overloads, store back for user call body checking
@@ -1503,6 +1513,16 @@ fn check_deferred_overloads_iteratively(
             // Skip if any operand is still a bare type variable after substitution
             if substituted_operands.iter().any(|ty| ty.is_var()) {
                 next_remaining.push(idx);
+                continue;
+            }
+
+            if gives_none_for_missing(&d.op_name, &substituted_operands) {
+                if let Some(types::Type::Var(result_var)) =
+                    ctx.get_symbol_type(d.symbol_id).map(|ty| ty.apply_subst(subst))
+                {
+                    subst.insert(result_var, types::Type::None);
+                }
+                made_progress = true;
                 continue;
             }
 
