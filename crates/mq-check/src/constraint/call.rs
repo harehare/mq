@@ -10,7 +10,7 @@ use mq_hir::SymbolId;
 use smol_str::SmolStr;
 
 use crate::{
-    builtin::PARTIAL,
+    builtin::{PARTIAL, gives_none_for_missing},
     constraint::{Constraint, ConstraintOrigin},
     infer::{DeferredOverload, InferenceContext},
     types::Type,
@@ -147,6 +147,10 @@ pub(crate) fn common_result(ctx: &InferenceContext, name: &str, args: &[Type]) -
 pub(super) fn resolve_builtin(ctx: &mut InferenceContext, call: &BuiltinCall<'_>) -> Resolution {
     let resolved_args: Vec<Type> = call.args.iter().map(|ty| ctx.resolve_type(ty)).collect();
     let is_builtin = ctx.get_builtin_overloads(call.name).is_some();
+
+    if is_builtin && gives_none_for_missing(call.name, &resolved_args) {
+        return Resolution::Resolved(Type::None);
+    }
 
     // Pick no overload for an argument that is not settled yet: it could be pinned to whatever
     // the first matching overload accepts. `partial` is typed from its function argument alone.

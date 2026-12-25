@@ -2225,7 +2225,7 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 )]
 #[case::empty_array_iterator_expand("[]*.[]",
         vec![RuntimeValue::Number(0.into())],
-        Ok(vec![RuntimeValue::Number(0.into())].into()))]
+        Ok(vec![RuntimeValue::NONE].into()))]
 #[case::array_iter_numbers("[1, 2, 3] | .[]",
         vec![RuntimeValue::Number(0.into())],
         Ok(vec![RuntimeValue::Array(Shared::new(vec![
@@ -3946,10 +3946,6 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::trim_markdown_code_inline_no_backtick_leak(r#""`  foo  `" | to_markdown() | first() | trim(self) | to_text"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("foo".to_string()))].into()))]
 #[case::upcase_markdown(r#"to_h("test", 1) | upcase | type"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("markdown".to_string()))].into()))]
 #[case::ascii_upcase_markdown(r#"to_h("test", 1) | ascii_upcase | type"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("markdown".to_string()))].into()))]
-// sub/div/mod: string arguments are converted to numbers
-#[case::sub_strings(r#"sub("10", "3")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(7.into())].into()))]
-#[case::div_strings(r#"div("10", "2")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(5.into())].into()))]
-#[case::mod_strings(r#"mod("10", "3")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(1.into())].into()))]
 // mul: string * number repeats string
 #[case::mul_string_repeat(r#"mul("ab", 3)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("ababab".to_string()))].into()))]
 // mul: array * number repeats array

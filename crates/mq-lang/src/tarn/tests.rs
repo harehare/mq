@@ -1351,7 +1351,6 @@ fn add_assignment_appends_to_local_captured_by_a_closure_preserving_value_semant
 #[case::div_const_local("let b = 1e-17 | 1 / b == 1e17")]
 #[case::div_assign("var a = 1 | a /= 1e-17 | a == 1e17")]
 #[case::div_builtin("div(1, 1e-17) == 1e17")]
-#[case::div_numeric_strings(r#"div("1", "0.00000000000000001") == 1e17"#)]
 #[case::div_by_rounding_error("1 / (0.1 + 0.2 - 0.3) > 1e15")]
 #[case::div_negative("1 / -1e-17 == -1e17")]
 #[case::div_smallest_normal("1 / 2.2250738585072014e-308 > 1e307")]
@@ -1361,6 +1360,35 @@ fn add_assignment_appends_to_local_captured_by_a_closure_preserving_value_semant
 #[case::mod_assign("var a = 5 | a %= 1e-17 | a < 1e-17")]
 #[case::mod_builtin("mod(5, 1e-17) < 1e-17")]
 fn dividing_by_a_tiny_non_zero_number_is_not_a_zero_division(#[case] code: &str) {
+    assert_eq!(run(code), RuntimeValue::from(true), "{code}");
+}
+
+#[rstest]
+#[case::sub_numeric_string(r#""5" - 1"#)]
+#[case::sub_dict(r#"3 - {"a": 1}"#)]
+#[case::sub_bool("true - 1")]
+#[case::sub_string_none(r#""a" - None"#)]
+#[case::sub_assign(r#"var a = "5" | a -= 1"#)]
+#[case::mul_strings(r#""5" * "2""#)]
+#[case::mul_array_dict(r#"[1] * {"a": 1}"#)]
+#[case::div_numeric_strings(r#""6" / "2""#)]
+#[case::div_bool("true / 1")]
+#[case::mod_numeric_string(r#""7" % 2"#)]
+fn arithmetic_does_not_convert_operands(#[case] code: &str) {
+    assert!(run_result(code).is_err(), "{code}");
+}
+
+#[rstest]
+#[case::sub_right_none("3 - None == 3")]
+#[case::sub_left_none("None - 1 == -1")]
+#[case::sub_both_none("is_none(None - None)")]
+#[case::mul_right_none("is_none(2 * None)")]
+#[case::mul_left_none("is_none(None * -1)")]
+#[case::div_none("is_none(None / 0)")]
+#[case::mod_none("is_none(5 % None)")]
+#[case::mul_repeat(r#"2 * "ab" == "abab""#)]
+#[case::repeat_none("is_none(repeat(None, 3))")]
+fn arithmetic_with_none_and_repetition(#[case] code: &str) {
     assert_eq!(run(code), RuntimeValue::from(true), "{code}");
 }
 

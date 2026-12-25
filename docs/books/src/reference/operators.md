@@ -48,6 +48,26 @@ s"n=${1}"            # => "n=1"
 
 Mixing a string with a number, or an array with a scalar, is an error. Convert with `to_string`, use string interpolation, wrap the element in an array (`[1, 2] + [3]`), or use `<<` and `>>` to append and prepend.
 
+## Subtraction, Multiplication, Division, Modulo
+
+`-`, `*`, `/` and `%` map to `sub`, `mul`, `div` and `mod`. They never convert operands: convert strings, booleans or node text with `to_number` first. Any mix not listed is a runtime error.
+
+| Operands | Result |
+| :--- | :--- |
+| Number `-` `*` `/` `%` Number | Arithmetic. Dividing by zero is an error |
+| String, Array, Bytes or Markdown `*` non-negative integer | Repetition, in either order |
+| Number `-` `None` | The number |
+| `None` `-` Number | The number negated |
+| `None` `-` `None` | `None` |
+| `None` with `*`, `/` or `%` | `None` |
+
+```mq
+"ab" * 2              # => "abab"
+to_number("5") - 1    # => 4
+3 - None              # => 3
+2 * None              # => None
+```
+
 ## Pipe Operator
 
 A functional operator that allows chaining multiple filter operations together.
