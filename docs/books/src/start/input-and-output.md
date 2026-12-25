@@ -309,7 +309,7 @@ $ mq --error-format json 'error("boom")' a.md
 
 ## Exit codes
 
-Exit codes follow jq. `halt(code)` exits with `code`.
+Exit codes follow jq. `halt(code)` exits with `code`, which must be an integer from 0 to 255; any other number is a runtime error.
 
 | Code | Meaning                                                                             |
 | ---- | ----------------------------------------------------------------------------------- |
