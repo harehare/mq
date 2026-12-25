@@ -2096,12 +2096,11 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     stack.push(StackValue::Value(value));
                 }
                 OpCode::GetExternalGlobal(ident) => {
-                    stack.push(StackValue::Value(get_external_global(
-                        *ident,
-                        chunk,
-                        ip,
-                        execution.env,
-                    )?));
+                    let value = match get_external_global(*ident, chunk, ip, execution.env) {
+                        Err(_) if execution.host_functions.contains(ident) => RuntimeValue::NativeFunction(*ident),
+                        result => result?,
+                    };
+                    stack.push(StackValue::Value(value));
                 }
                 OpCode::InterpString(n) => {
                     let start = stack
@@ -2513,7 +2512,13 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                 <= 1
                         }
                         StackValue::Value(RuntimeValue::NativeFunction(ident)) => builtin::get_builtin_functions(ident)
-                            .is_some_and(|f| f.num_params.is_valid(0) || f.num_params.is_missing_one_params(0)),
+                            .map_or_else(
+                                || {
+                                    let host_fn = execution.host_functions.get(ident);
+                                    host_fn.is_some_and(|f| f.arity().is_none_or(|arity| arity <= 1))
+                                },
+                                |f| f.num_params.is_valid(0) || f.num_params.is_missing_one_params(0),
+                            ),
                         StackValue::Value(RuntimeValue::CoroutineBuiltin(ResumeBuiltin::Next)) => true,
                         _ => false,
                     };

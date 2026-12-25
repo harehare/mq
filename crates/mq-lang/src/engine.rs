@@ -279,6 +279,7 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
     ///   type is reported as a [`HostFunctionError`](crate::HostFunctionError) rather than panicking.
     ///   A call with one argument too few receives the piped value first, as in `"a" | f()`.
     ///   The raw form never does, since its argument count is unknown.
+    ///   Parentheses may be omitted when at most one argument is needed, as in `"a" | f`.
     ///
     /// Errors and panics raised by the function are caught at the call boundary and surfaced as
     /// a normal mq runtime error rather than aborting evaluation or unwinding through the

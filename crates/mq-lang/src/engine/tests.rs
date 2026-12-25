@@ -3338,6 +3338,11 @@ fn test_error_suppression_after_chained_dynamic_call() {
 #[case::typed_in_map(r#"["a", "b"] | map(fn(x): x | concat_typed();) | join("")"#, "ab")]
 #[case::raw_is_unchanged(r#""a" | count_raw() | to_string()"#, "0")]
 #[case::zero_arity_is_unchanged(r#""a" | zero()"#, "z")]
+#[case::bare_typed(r#""a" | concat_typed"#, "a")]
+#[case::bare_zero_arity(r#""a" | zero"#, "z")]
+#[case::bare_raw(r#""a" | count_raw | to_string()"#, "0")]
+#[case::bare_as_argument(r#"["a", "b"] | map(concat_typed) | join("")"#, "ab")]
+#[case::def_takes_precedence(r#"def zero(): "def"; | "a" | zero"#, "def")]
 fn test_host_function_piped_value(#[case] query: &str, #[case] expected: &str) {
     let mut engine = DefaultEngine::default();
     engine.load_builtin_module();
