@@ -1213,6 +1213,46 @@ fn test_run_external_subcommand_ignores_non_external() {
     assert!(Cli::run_external_subcommand(&args(&["mq", "no-such-external-cmd", "--flag"])).is_none());
 }
 
+#[rstest]
+#[case::native("len", true)]
+#[case::builtin_module("map", true)]
+#[case::keyword("self", true)]
+#[case::builtin_named_tool("update", false)]
+#[case::tool("fmt", false)]
+#[case::hyphenated("content-lint", false)]
+fn test_is_reserved_query(#[case] name: &str, #[case] expected: bool) {
+    assert_eq!(Cli::is_reserved_query(name), expected);
+}
+
+/// A new builtin named like an official tool would silently hide the tool.
+#[test]
+fn test_official_tools_are_not_reserved_queries() {
+    let tools = [
+        "check",
+        "content-lint",
+        "conv",
+        "crawl",
+        "db",
+        "dbg",
+        "docs",
+        "fmt",
+        "kv",
+        "lint",
+        "lsp",
+        "mcp",
+        "mount",
+        "serve",
+        "shell",
+        "task",
+        "test",
+        "tui",
+        "update",
+        "view",
+    ];
+    let hidden: Vec<_> = tools.into_iter().filter(|name| Cli::is_reserved_query(name)).collect();
+    assert!(hidden.is_empty(), "add to BUILTIN_NAMED_TOOLS: {hidden:?}");
+}
+
 #[test]
 fn test_external_command_execution() {
     // Create a temporary directory for testing

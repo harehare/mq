@@ -510,6 +510,11 @@ static IMPLICIT_FN_ARG: LazyLock<Ident> = LazyLock::new(|| Ident::new(crate::IMP
 static SOFT_BUILTIN_NAMES: LazyLock<FxHashSet<Ident>> =
     LazyLock::new(|| soft_builtin_definition_names(BUILTIN_FILE).map(Ident::new).collect());
 
+/// Whether `name` is defined in `builtin.mq`.
+pub(crate) fn is_soft_builtin(name: &str) -> bool {
+    SOFT_BUILTIN_NAMES.contains(&Ident::new(name))
+}
+
 /// Names of the `def`s that start a line of `source`, in order.
 fn soft_builtin_definition_names(source: &str) -> impl Iterator<Item = &str> {
     source.match_indices("def ").filter_map(move |(index, _)| {

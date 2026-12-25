@@ -215,6 +215,16 @@ pub fn is_builtin_function(name: &str) -> bool {
     name == NEXT || name == SEND || runtime::builtin::get_builtin_functions(&Ident::new(name)).is_some()
 }
 
+/// Returns whether `name` is a function of the builtin module, which is written in mq (e.g. `map`).
+///
+/// ```rust
+/// assert!(mq_lang::is_builtin_module_function("map"));
+/// assert!(!mq_lang::is_builtin_module_function("len"));
+/// ```
+pub fn is_builtin_module_function(name: &str) -> bool {
+    tarn::compiler::is_soft_builtin(name)
+}
+
 /// Returns whether a call of the native builtin `name` with `num_args` arguments takes the piped
 /// value as one more argument, or `None` when `name` is no native builtin.
 ///

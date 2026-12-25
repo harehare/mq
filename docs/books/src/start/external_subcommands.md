@@ -21,6 +21,8 @@ Files that contain only comments or whitespace pass `mq fmt --check`. Formatting
 
 Built-in subcommands such as `compile` and `help` take precedence over an external `mq-<subcommand>` of the same name.
 
+Builtin function names and keywords also take precedence, so `mq len file.md` runs the query even if `mq-len` is installed. `test` and `update` are the exceptions: they run `mq-test` and `mq-update`. To run a hidden command, call it directly, for example `mq-len`.
+
 ## Listing Available Subcommands
 
 Use the `commands` subcommand to see all available subcommands (add `--json` for machine-readable output):
