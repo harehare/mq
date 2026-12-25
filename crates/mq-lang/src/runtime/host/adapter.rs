@@ -76,7 +76,11 @@ impl ValueAdapter for String {
     fn from_runtime_value(value: &RuntimeValue) -> Result<Self, HostFunctionError> {
         match value {
             RuntimeValue::String(s) => Ok(s.to_string()),
-            RuntimeValue::Markdown(node, _) => Ok(node.value()),
+            RuntimeValue::Markdown(node, None) => Ok(node.value()),
+            value @ RuntimeValue::Markdown(..) => value
+                .markdown_node()
+                .map(|node| node.value())
+                .ok_or_else(|| type_mismatch("a string", value)),
             other => Err(type_mismatch("a string", other)),
         }
     }
@@ -88,10 +92,7 @@ impl ValueAdapter for String {
 
 impl ValueAdapter for mq_markdown::Node {
     fn from_runtime_value(value: &RuntimeValue) -> Result<Self, HostFunctionError> {
-        match value {
-            RuntimeValue::Markdown(node, _) => Ok((**node).clone()),
-            other => Err(type_mismatch("markdown", other)),
-        }
+        value.markdown_node().ok_or_else(|| type_mismatch("markdown", value))
     }
 
     fn into_runtime_value(self) -> RuntimeValue {
