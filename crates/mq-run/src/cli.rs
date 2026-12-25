@@ -1277,6 +1277,9 @@ impl Cli {
     /// selector, or module).
     const EXAMPLES_TOPIC: &'static str = "examples";
 
+    /// Official `mq-*` tools that share a builtin's name.
+    const BUILTIN_NAMED_TOOLS: &'static [&'static str] = &["test", "update"];
+
     /// Get the path to the external commands directory (~/.local/bin)
     fn get_external_commands_dir() -> Option<PathBuf> {
         let home_dir = dirs::home_dir()?;
@@ -1286,6 +1289,16 @@ impl Cli {
         } else {
             None
         }
+    }
+
+    /// Whether `name` is a query that an `mq-NAME` executable must not take over.
+    fn is_reserved_query(name: &str) -> bool {
+        // A hyphenated name is never a single token, so it cannot be a builtin or keyword.
+        !name.contains('-')
+            && !Self::BUILTIN_NAMED_TOOLS.contains(&name)
+            && (!mq_lang::is_valid_ident(name)
+                || mq_lang::is_builtin_function(name)
+                || mq_lang::is_builtin_module_function(name))
     }
 
     /// Resolve `mq-NAME` in `~/.local/bin` first, then `PATH`.
@@ -1409,7 +1422,7 @@ impl Cli {
     /// following argument through untouched so its options need no `--`.
     ///
     /// Returns `None` when the first argument is not an external subcommand. Built-in
-    /// subcommands take precedence.
+    /// subcommands, functions and keywords take precedence.
     pub fn run_external_subcommand(args: &[OsString]) -> Option<std::process::ExitCode> {
         let name = args.get(1)?.to_str()?;
         // An option is never a subcommand.
@@ -1417,6 +1430,7 @@ impl Cli {
             || name.starts_with('-')
             || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             || Self::command().find_subcommand(name).is_some()
+            || Self::is_reserved_query(name)
         {
             return None;
         }
@@ -1474,6 +1488,7 @@ impl Cli {
             .collect();
         let external: Vec<(String, Option<PathBuf>)> = Self::find_external_commands()
             .into_iter()
+            .filter(|name| !Self::is_reserved_query(name))
             .map(|name| {
                 let path = Self::external_command_path(&name);
                 (name, path)
