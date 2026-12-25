@@ -182,6 +182,8 @@ impl Cli {
             bail!("Unknown category `{slug}`, expected one of: {}", valid.join(", "));
         }
         let found = search(&index, terms, category);
+        // The index is third-party text.
+        let terminal = Filter::stdout(false, false);
 
         if json {
             let entries: Vec<Value> = found
@@ -195,7 +197,9 @@ impl Cli {
                     })
                 })
                 .collect();
-            println!("{}", serde_json::to_string_pretty(&entries).into_diagnostic()?);
+            // JSON leaves DEL and C1 unescaped.
+            let text = serde_json::to_string_pretty(&entries).into_diagnostic()?;
+            println!("{}", terminal.apply(&text));
             return Ok(());
         }
 
@@ -203,21 +207,28 @@ impl Cli {
             eprintln!("No modules found");
             return Ok(());
         }
-        let repo_width = found.iter().map(|e| e.repo.len()).max().unwrap_or(0);
-        let label_width = found
+        let rows: Vec<_> = found
             .iter()
-            .map(|e| index.category_label(&e.category).chars().count())
+            .map(|e| {
+                (
+                    terminal.apply(&e.repo),
+                    terminal.apply(index.category_label(&e.category)),
+                    plain_text(&e.description),
+                )
+            })
+            .collect();
+        let repo_width = rows.iter().map(|(repo, ..)| repo.chars().count()).max().unwrap_or(0);
+        let label_width = rows
+            .iter()
+            .map(|(_, label, _)| label.chars().count())
             .max()
             .unwrap_or(0);
-        // The index is third-party text.
-        let terminal = Filter::stdout(false, false);
-        for entry in found {
-            let label = index.category_label(&entry.category);
+        for (repo, label, description) in &rows {
             println!(
                 "{}  {}  {}",
-                format!("{:<repo_width$}", entry.repo).bold().cyan(),
+                format!("{repo:<repo_width$}").bold().cyan(),
                 format!("{label:<label_width$}").dimmed(),
-                terminal.apply(&plain_text(&entry.description))
+                terminal.apply(description)
             );
         }
         Ok(())

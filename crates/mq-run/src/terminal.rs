@@ -1,5 +1,6 @@
 //! Replaces control characters in text written to a terminal, so that a document cannot clear
-//! the screen, retitle the window or overwrite earlier lines.
+//! the screen, retitle the window or overwrite earlier lines. Bytes that are not UTF-8 are
+//! replaced too, as some terminals take 0x80 to 0x9f for controls.
 
 use std::borrow::Cow;
 use std::io::{self, IsTerminal, Write};
@@ -9,6 +10,7 @@ const MAX_SEQUENCE: usize = 64;
 const ESC: u8 = 0x1b;
 /// Lead byte of the UTF-8 encoding of U+0080 to U+00BF.
 const C1_LEAD: u8 = 0xc2;
+const MAX_CHAR: usize = 4;
 
 /// Cached, as `--stream` asks for every result.
 pub(crate) fn stdout_is_terminal() -> bool {
@@ -68,17 +70,39 @@ impl Filter {
     }
 }
 
-/// Bytes that may have to be replaced.
+/// Bytes that may have to be replaced in a `str`.
 fn is_suspect(byte: u8) -> bool {
     matches!(byte, 0..=0x08 | 0x0b..=0x1f | 0x7f | C1_LEAD)
+}
+
+/// What a run of non-ASCII bytes starts with.
+enum Decoded {
+    Char(char),
+    /// This many bytes are not UTF-8.
+    Invalid(usize),
+    /// More bytes are needed.
+    Incomplete,
+}
+
+fn decode(bytes: &[u8]) -> Decoded {
+    let head = &bytes[..bytes.len().min(MAX_CHAR)];
+    let valid = match std::str::from_utf8(head) {
+        Ok(text) => text,
+        Err(e) if e.valid_up_to() > 0 => std::str::from_utf8(&head[..e.valid_up_to()]).unwrap_or_default(),
+        Err(e) => return e.error_len().map_or(Decoded::Incomplete, Decoded::Invalid),
+    };
+    valid.chars().next().map_or(Decoded::Incomplete, Decoded::Char)
 }
 
 enum State {
     Text,
     /// A `\r`, allowed only before `\n`.
     CarriageReturn,
-    /// The first byte of what may be a C1 character.
-    C1,
+    /// A character cut off by the end of a write.
+    Char {
+        buf: [u8; MAX_CHAR],
+        len: usize,
+    },
     /// An escape sequence that may be a color.
     Escape {
         buf: [u8; MAX_SEQUENCE],
@@ -86,7 +110,8 @@ enum State {
     },
 }
 
-/// Filters while writing through, holding back at most [`MAX_SEQUENCE`] bytes.
+/// Filters while writing through, holding back at most [`MAX_SEQUENCE`] bytes. No write to
+/// the inner writer ends inside a character.
 /// Call [`finish`](Self::finish) once done.
 pub(crate) struct TerminalWriter<W: Write> {
     inner: W,
@@ -108,7 +133,7 @@ impl<W: Write> TerminalWriter<W> {
         match std::mem::replace(&mut self.state, State::Text) {
             State::Text => {}
             State::CarriageReturn => self.replace(b'\r')?,
-            State::C1 => self.inner.write_all(&[C1_LEAD])?,
+            State::Char { .. } => self.replace_invalid()?,
             State::Escape { buf, len } => self.reject(&buf[..len])?,
         }
         self.inner.flush()
@@ -119,6 +144,19 @@ impl<W: Write> TerminalWriter<W> {
         // Control Pictures block: U+2400 + code, and U+2421 for DEL.
         let picture = if byte == 0x7f { 0x21 } else { byte };
         self.inner.write_all(&[0xe2, 0x90, 0x80 + picture])
+    }
+
+    fn replace_invalid(&mut self) -> io::Result<()> {
+        self.inner.write_all("\u{fffd}".as_bytes())
+    }
+
+    /// Writes a complete non-ASCII character, unless it is a C1 control.
+    fn write_char(&mut self, c: char, bytes: &[u8]) -> io::Result<()> {
+        if c.is_control() {
+            self.replace_invalid()
+        } else {
+            self.inner.write_all(bytes)
+        }
     }
 
     /// Writes an unfinished or non-color sequence with its `ESC` made visible.
@@ -138,6 +176,35 @@ impl<W: Write> TerminalWriter<W> {
             let mut consumed = true;
 
             match std::mem::replace(&mut self.state, State::Text) {
+                State::Text if !byte.is_ascii() => {
+                    let decoded = decode(&data[i..]);
+                    if let Decoded::Char(c) = decoded
+                        && !c.is_control()
+                    {
+                        i += c.len_utf8();
+                        continue;
+                    }
+                    self.inner.write_all(&data[clean..i])?;
+                    match decoded {
+                        Decoded::Char(c) => {
+                            self.replace_invalid()?;
+                            i += c.len_utf8();
+                        }
+                        Decoded::Invalid(len) => {
+                            self.replace_invalid()?;
+                            i += len;
+                        }
+                        Decoded::Incomplete => {
+                            let rest = &data[i..];
+                            let mut buf = [0; MAX_CHAR];
+                            buf[..rest.len()].copy_from_slice(rest);
+                            self.state = State::Char { buf, len: rest.len() };
+                            i = data.len();
+                        }
+                    }
+                    clean = i;
+                    continue;
+                }
                 State::Text => {
                     if !is_suspect(byte) {
                         i += 1;
@@ -146,7 +213,6 @@ impl<W: Write> TerminalWriter<W> {
                     self.inner.write_all(&data[clean..i])?;
                     match byte {
                         b'\r' => self.state = State::CarriageReturn,
-                        C1_LEAD => self.state = State::C1,
                         ESC if self.filter == Filter::KeepColor => {
                             let mut buf = [0; MAX_SEQUENCE];
                             buf[0] = ESC;
@@ -163,12 +229,16 @@ impl<W: Write> TerminalWriter<W> {
                     }
                     consumed = false;
                 }
-                State::C1 => {
-                    if (0x80..=0x9f).contains(&byte) {
-                        self.inner.write_all("\u{fffd}".as_bytes())?;
-                    } else {
-                        self.inner.write_all(&[C1_LEAD])?;
-                        consumed = false;
+                State::Char { mut buf, len } => {
+                    buf[len] = byte;
+                    match decode(&buf[..=len]) {
+                        Decoded::Char(c) => self.write_char(c, &buf[..=len])?,
+                        Decoded::Incomplete => self.state = State::Char { buf, len: len + 1 },
+                        // The held bytes were a valid prefix, so `byte` is what broke it.
+                        Decoded::Invalid(_) => {
+                            self.replace_invalid()?;
+                            consumed = false;
+                        }
                     }
                 }
                 State::Escape { mut buf, len } => {
@@ -274,6 +344,50 @@ mod tests {
         }
         writer.finish().unwrap();
         writer.inner
+    }
+
+    #[rstest]
+    #[case::lone_c1(b"a\x9b2J", "a\u{fffd}2J")]
+    #[case::latin1(b"\xe9t", "\u{fffd}t")]
+    #[case::cut_off(b"a\xe3\x81", "a\u{fffd}")]
+    #[case::cut_off_before_escape(b"\xe3\x1b", "\u{fffd}\u{241b}")]
+    #[case::continuation_in_c1_range("\u{3041}".as_bytes(), "\u{3041}")]
+    fn test_bytes(#[case] input: &[u8], #[case] expected: &str) {
+        assert_eq!(filter_in_chunks(Filter::Plain, &[input]), expected.as_bytes());
+        let single: Vec<&[u8]> = input.chunks(1).collect();
+        assert_eq!(filter_in_chunks(Filter::Plain, &single), expected.as_bytes());
+    }
+
+    /// Rejects a write that is not UTF-8 by itself.
+    #[derive(Default)]
+    struct Utf8Sink(String);
+
+    impl Write for Utf8Sink {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0
+                .push_str(std::str::from_utf8(buf).map_err(|_| io::ErrorKind::InvalidData)?);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn test_every_write_is_utf8(chunks in proptest::collection::vec(
+            proptest::collection::vec(prop_oneof![any::<u8>(), Just(0xc2), Just(0xa9), Just(0xe3), Just(0x81)], 0..8),
+            0..8,
+        )) {
+            let mut writer = TerminalWriter::new(Utf8Sink::default(), Filter::KeepColor);
+            for chunk in &chunks {
+                writer.write_all(chunk).unwrap();
+            }
+            writer.finish().unwrap();
+            let whole = filter_in_chunks(Filter::KeepColor, &[&chunks.concat()]);
+            prop_assert_eq!(writer.inner.0.as_bytes(), whole.as_slice());
+        }
     }
 
     fn text() -> impl Strategy<Value = String> {

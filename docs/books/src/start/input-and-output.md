@@ -204,7 +204,7 @@ mq --color=never '.h' README.md # no color
 
 ## Control characters
 
-When stdout or stderr is a terminal, control characters other than newlines and tabs are shown as visible symbols (`ESC` as `␛`), so that a document cannot clear the screen, retitle the window or overwrite earlier lines. Color sequences pass while color is enabled, including ones in the document. Pipes, redirects, `-o` and `--in-place` are never changed, so a pager such as `less -R` receives the original bytes.
+When stdout or stderr is a terminal, control characters other than newlines and tabs are shown as visible symbols (`ESC` as `␛`), so that a document cannot clear the screen, retitle the window or overwrite earlier lines. Color sequences pass while color is enabled, including ones in the document. Bytes that are not valid UTF-8, as in `-F raw` output of a binary file, are shown as `�`. Pipes, redirects, `-o` and `--in-place` are never changed, so a pager such as `less -R` receives the original bytes.
 
 Pass `--raw-control-chars` to write them to the terminal as is.
 

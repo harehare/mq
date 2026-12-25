@@ -994,7 +994,7 @@ struct OutputArgs {
 
     /// Write control characters to a terminal as is. By default, all but newlines, tabs
     /// and colors are shown as visible symbols. Pipes and files are never changed
-    #[arg(long, default_value_t = false, conflicts_with = "quiet")]
+    #[arg(long, default_value_t = false)]
     raw_control_chars: bool,
 
     /// Show NUM nodes before each match. Only effective with -F grep.

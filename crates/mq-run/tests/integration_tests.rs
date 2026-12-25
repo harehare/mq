@@ -1845,6 +1845,16 @@ fn test_quiet_preserves_explicit_print_and_stderr_output() {
 }
 
 #[test]
+fn test_quiet_accepts_raw_control_chars() {
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+
+    cmd.args(["--quiet", "--raw-control-chars", "-I", "null", r#"print("a")"#])
+        .assert()
+        .success()
+        .stdout("a\n");
+}
+
+#[test]
 fn test_quiet_preserves_exit_status() {
     let mut cmd = cargo::cargo_bin_cmd!("mq");
 
