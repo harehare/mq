@@ -225,6 +225,8 @@ The longest matching `Allow`/`Disallow` rule wins (`Allow` on a tie). `*` and `$
 
 A `Crawl-delay` longer than `--crawl-delay` is used instead, up to 60 seconds.
 
+Redirect targets are checked against robots.txt too, and the delay applies to every page request, including redirects and retries. Browser-based fetching (headless Chrome or WebDriver) follows redirects on its own: the delay does not apply to them, and a page that ends up on a disallowed URL is discarded after loading.
+
 ### Response Limits
 
 ```bash
