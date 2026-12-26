@@ -67,6 +67,7 @@ fn replace_meta(bytes: &[u8], edit: impl FnOnce(&mut Meta)) -> Vec<u8> {
 #[case::recursion("def fact(n): if (n <= 1): 1 else: n * fact(n - 1); | fact(10)", "x\n")]
 #[case::loops("var s = 0 | foreach(x, range(1, 10)): s += x; | s", "x\n")]
 #[case::dict_literal(r#"{"a": 1, "b": [1, 2, {"c": true}]}"#, "x\n")]
+#[case::dict_key_shared_with_identifier(r#"let d = {"d": :d, "e": {"d": 1}} | d"#, "x\n")]
 #[case::string_interpolation(r#"let n = "mq" | s"hello ${n}""#, "x\n")]
 #[case::try_catch(r#"try: error("boom") catch(e): s"caught ${e}""#, "x\n")]
 #[case::generator("def gen(): yield: 1 | yield: 2; | let g = gen() | [next(g), next(g)]", "x\n")]
@@ -963,4 +964,24 @@ fn test_precompile_rejects_too_many_locals_before_closure_elimination() {
     let code = format!("let unused = fn(): 1; | let [{wildcards}] = [] | 0");
     let result = engine().precompile(&code, &[]);
     assert!(result.is_err(), "oversized local count must be a compile error");
+}
+
+#[cfg(feature = "owned-dict-keys")]
+#[test]
+fn test_round_trip_keeps_dict_keys_out_of_interner() {
+    let keys = ["mqc_owned_key_outer", "mqc_owned_key_inner"];
+    let [outer, inner] = keys;
+    let bytes = compile(&format!(r#"let d = {{"{outer}": {{"{inner}": 1}}}} | d"#));
+    assert_eq!(keys.map(Ident::lookup), [None, None], "interned on save");
+
+    let result = run_mqc(&bytes, vec!["x".to_string().into()]).unwrap();
+    assert_eq!(keys.map(Ident::lookup), [None, None], "interned on load");
+
+    let [RuntimeValue::Dict(map)] = result.values().as_slice() else {
+        panic!("expected a dict, got {result:?}");
+    };
+    let Some(RuntimeValue::Dict(nested)) = map.get(outer) else {
+        panic!("missing {outer}");
+    };
+    assert_eq!(nested.get(inner), Some(&RuntimeValue::Number(1.into())));
 }

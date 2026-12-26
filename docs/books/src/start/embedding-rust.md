@@ -92,3 +92,13 @@ let sections: Vec<Section> = output
     .map(mq_lang::from_value)
     .collect::<Result<_, _>>()?;
 ```
+
+## Long-running hosts
+
+Dict keys are interned by default and stay in memory until the process exits. This is fine for short runs, but memory grows in a host that keeps reading data with new keys, such as IDs. Enable the `owned-dict-keys` feature so that keys are freed with their dicts:
+
+```sh
+cargo add mq-lang --features owned-dict-keys
+```
+
+Cargo unifies features, so this applies to every crate in the build that depends on `mq-lang`. Strings turned into symbols are still interned.

@@ -1,7 +1,7 @@
-use crate::DictMap;
 use crate::Ident;
 use crate::Shared;
 use crate::runtime::runtime_value::RuntimeValue;
+use crate::{DictKey, DictMap};
 use regex::{Regex, RegexBuilder};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -78,7 +78,7 @@ pub(super) fn capture_re_inner(re: &Regex, input: &str) -> Result<RuntimeValue, 
             for name in names.flatten() {
                 if let Some(m) = caps.name(name) {
                     result.insert(
-                        Ident::new(name),
+                        DictKey::from(name),
                         RuntimeValue::String(Shared::new(m.as_str().to_string())),
                     );
                 }
@@ -150,7 +150,7 @@ fn match_info(re: &Regex, caps: &regex::Captures) -> RuntimeValue {
     for (index, group) in caps.iter().enumerate().skip(1) {
         if let Some(group) = group {
             captures.insert(
-                Ident::new(&index.to_string()),
+                DictKey::from(index.to_string()),
                 RuntimeValue::String(Shared::new(group.as_str().to_string())),
             );
         }
@@ -158,7 +158,7 @@ fn match_info(re: &Regex, caps: &regex::Captures) -> RuntimeValue {
     for name in re.capture_names().flatten() {
         if let Some(group) = caps.name(name) {
             captures.insert(
-                Ident::new(name),
+                DictKey::from(name),
                 RuntimeValue::String(Shared::new(group.as_str().to_string())),
             );
         }

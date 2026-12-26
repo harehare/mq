@@ -233,7 +233,7 @@ impl From<Vec<(String, Number)>> for RuntimeValue {
     fn from(v: Vec<(String, Number)>) -> Self {
         RuntimeValue::Dict(Shared::new(
             v.into_iter()
-                .map(|(k, v)| (Ident::new(&k), RuntimeValue::Number(v)))
+                .map(|(k, v)| (k, RuntimeValue::Number(v)))
                 .collect::<DictMap>(),
         ))
     }
@@ -295,7 +295,7 @@ impl From<yaml_rust2::Yaml> for RuntimeValue {
                 let mut btree = DictMap::default();
                 for (k, v) in map {
                     let key = yaml_key_to_string(&k);
-                    btree.insert(Ident::new(&key), RuntimeValue::from(v));
+                    btree.insert(key, RuntimeValue::from(v));
                 }
                 RuntimeValue::Dict(Shared::new(btree))
             }
@@ -323,7 +323,7 @@ impl From<serde_json::Value> for RuntimeValue {
             serde_json::Value::Object(obj) => {
                 let mut map = DictMap::default();
                 for (k, v) in obj {
-                    map.insert(Ident::new(&k), RuntimeValue::from(v));
+                    map.insert(k, RuntimeValue::from(v));
                 }
                 RuntimeValue::Dict(Shared::new(map))
             }
@@ -351,8 +351,8 @@ impl From<ciborium::Value> for RuntimeValue {
                 let mut map = DictMap::default();
                 for (k, v) in pairs {
                     let key = match k {
-                        ciborium::Value::Text(s) => Ident::new(&s),
-                        other => Ident::new(&format!("{:?}", other)),
+                        ciborium::Value::Text(s) => s,
+                        other => format!("{:?}", other),
                     };
                     map.insert(key, v.into());
                 }
@@ -1082,7 +1082,7 @@ impl RuntimeValues {
                             for (k, v) in map.iter() {
                                 if !v.is_none() && !v.is_empty() {
                                     new_dict.insert(
-                                        *k,
+                                        k.clone(),
                                         RuntimeValue::new_markdown(node.with_value(v.to_string().as_str())),
                                     );
                                 }
@@ -1124,7 +1124,7 @@ mod tests {
     fn dict(entries: &[(&str, RuntimeValue)]) -> RuntimeValue {
         let mut map = DictMap::default();
         for (key, value) in entries {
-            map.insert(Ident::new(key), value.clone());
+            map.insert(*key, value.clone());
         }
         RuntimeValue::Dict(Shared::new(map))
     }

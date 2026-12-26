@@ -10,10 +10,10 @@
 //! resolution filtered to publicly routable addresses so a hostname can't be rebound to
 //! an internal address after the initial check.
 
-use crate::DictMap;
 use crate::HttpResponse;
 use crate::Ident;
 use crate::io::read_response_body;
+use crate::{DictKey, DictMap};
 
 use super::Error;
 use super::io_context;
@@ -123,7 +123,7 @@ fn headers_to_dict(headers: Vec<(String, String)>) -> RuntimeValue {
     }
     let map: DictMap = joined
         .into_iter()
-        .map(|(name, value)| (Ident::new(&name), RuntimeValue::String(value.into())))
+        .map(|(name, value)| (DictKey::from(name), RuntimeValue::String(value.into())))
         .collect();
     RuntimeValue::Dict(Shared::new(map))
 }
@@ -293,7 +293,7 @@ mod tests {
     fn part(fields: &[(&str, RuntimeValue)]) -> RuntimeValue {
         let mut map = DictMap::default();
         for (key, value) in fields {
-            map.insert(Ident::new(key), value.clone());
+            map.insert(*key, value.clone());
         }
         RuntimeValue::Dict(Shared::new(map))
     }

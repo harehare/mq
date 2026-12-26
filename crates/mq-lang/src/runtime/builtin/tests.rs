@@ -6579,3 +6579,18 @@ fn test_read_response_body_limit(#[case] size: u64, #[case] accepted: bool) {
     let reader = std::io::Read::take(std::io::repeat(b'a'), size);
     assert_eq!(crate::io::read_response_body(reader).is_ok(), accepted);
 }
+
+#[test]
+fn test_del_removes_key_that_was_never_a_source_identifier() {
+    let key = "del_key_only_used_by_this_test";
+    let mut dict = DictMap::new();
+    dict.insert(key, RuntimeValue::NONE);
+    let args = vec![
+        RuntimeValue::Dict(Shared::new(dict)),
+        RuntimeValue::String(Shared::new(key.to_string())),
+    ];
+
+    let result = eval_builtin(&RuntimeValue::None, &Ident::new("del"), args.into(), &VmEnv::default());
+
+    assert_eq!(result.unwrap(), RuntimeValue::new_dict());
+}
