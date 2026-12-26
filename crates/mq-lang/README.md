@@ -125,6 +125,10 @@ assert_eq!(program.len(), 1);
 
 With the `cst` feature, `parse_recovery` and `CstParser` return a lossless tree that keeps comments and whitespace and recovers from syntax errors.
 
+### Long-running hosts
+
+Dict keys are interned by default and stay in memory until the process exits. A host that keeps reading data with new keys, such as IDs, can enable the `owned-dict-keys` feature so that keys are freed with their dicts. The feature is shared by every crate in the build that depends on `mq-lang`, and strings turned into symbols are still interned.
+
 ### Select HTML elements
 
 With the `html-parse` feature, the `html` module's `html_select` finds elements by CSS selector. It accepts an HTML string or a `html_parse` tree and returns the matching `{tag, attributes, children, text}` dicts in document order.

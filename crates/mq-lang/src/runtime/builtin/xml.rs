@@ -146,7 +146,7 @@ fn parse_attributes(e: &BytesStart<'_>) -> Result<DictMap, Error> {
             .normalized_value(XmlVersion::default())
             .map_err(|e| Error::Runtime(format!("XML attribute value error: {}", e)))?
             .to_string();
-        attrs.insert(Ident::new(&key), RuntimeValue::String(value.into()));
+        attrs.insert(key, RuntimeValue::String(value.into()));
     }
     Ok(attrs)
 }

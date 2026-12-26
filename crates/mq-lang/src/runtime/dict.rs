@@ -2,17 +2,111 @@
 
 use crate::{Ident, RuntimeValue};
 use hashbrown::HashTable;
+#[cfg(not(feature = "owned-dict-keys"))]
 use rustc_hash::FxBuildHasher;
+#[cfg(not(feature = "owned-dict-keys"))]
 use std::hash::BuildHasher;
+#[cfg(feature = "owned-dict-keys")]
+use std::{
+    hash::{BuildHasher, RandomState},
+    sync::LazyLock,
+};
 
-type Slot = Option<(Ident, RuntimeValue)>;
+#[cfg(not(feature = "owned-dict-keys"))]
+type Repr = Ident;
+#[cfg(feature = "owned-dict-keys")]
+type Repr = smol_str::SmolStr;
+
+/// Borrowed form of a key, as compared against the stored ones.
+#[cfg(not(feature = "owned-dict-keys"))]
+type Query<'a> = Ident;
+#[cfg(feature = "owned-dict-keys")]
+type Query<'a> = &'a str;
+
+type Slot = Option<(DictKey, RuntimeValue)>;
+
+/// An owned key of a [`DictMap`].
+///
+/// It is an interned [`Ident`] by default. With the `owned-dict-keys` feature it owns its string,
+/// which is freed along with the maps holding it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct DictKey(Repr);
+
+impl DictKey {
+    /// Passes the key string to `f`.
+    #[inline]
+    pub fn resolve_with<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return self.0.resolve_with(f);
+        #[cfg(feature = "owned-dict-keys")]
+        f(&self.0)
+    }
+
+    /// The key as an [`Ident`], interning it if needed.
+    #[inline]
+    pub fn to_ident(&self) -> Ident {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return self.0;
+        #[cfg(feature = "owned-dict-keys")]
+        Ident::new(&self.0)
+    }
+}
+
+impl From<&str> for DictKey {
+    #[inline]
+    fn from(s: &str) -> Self {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return Self(Ident::new(s));
+        #[cfg(feature = "owned-dict-keys")]
+        Self(s.into())
+    }
+}
+
+impl From<String> for DictKey {
+    #[inline]
+    fn from(s: String) -> Self {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return Self(Ident::new(&s));
+        #[cfg(feature = "owned-dict-keys")]
+        Self(s.into())
+    }
+}
+
+impl From<&String> for DictKey {
+    #[inline]
+    fn from(s: &String) -> Self {
+        Self::from(s.as_str())
+    }
+}
+
+impl From<Ident> for DictKey {
+    #[inline]
+    fn from(ident: Ident) -> Self {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return Self(ident);
+        #[cfg(feature = "owned-dict-keys")]
+        ident.resolve_with(|s| Self::from(s))
+    }
+}
+
+impl std::fmt::Display for DictKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.resolve_with(|s| f.write_str(s))
+    }
+}
+
+impl std::fmt::Debug for DictKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// Slot count below which removal never compacts.
 const COMPACT_MIN_SLOTS: usize = 32;
 
 /// An insertion-ordered map from keys to runtime values.
 ///
-/// Keys are interned [`Ident`]s. Lookups take any [`DictKey`]: a `&str` lookup never interns
+/// Keys are [`DictKey`]s. Lookups take any [`AsDictKey`]: a `&str` lookup never interns
 /// the key, so querying a dict with arbitrary strings does not grow the interner.
 ///
 /// Entries live in insertion order in `slots`. Removal leaves a hole that is reclaimed once holes
@@ -51,50 +145,84 @@ impl PartialEq for DictMap {
 
 mod sealed {
     pub trait Sealed {
-        fn to_ident(&self) -> Option<crate::Ident>;
+        /// Passes the form compared against stored keys to `f`, or returns `None` if no map can
+        /// hold this key.
+        fn with_query<R>(&self, f: impl FnOnce(super::Query<'_>) -> Option<R>) -> Option<R>;
     }
 }
 
-/// A type that can look up a [`DictMap`] entry: [`str`], [`String`] or [`Ident`].
+/// A type that can look up a [`DictMap`] entry: [`str`], [`String`], [`Ident`] or [`DictKey`].
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait DictKey: sealed::Sealed {}
+pub trait AsDictKey: sealed::Sealed {}
 
 impl sealed::Sealed for str {
     #[inline]
-    fn to_ident(&self) -> Option<Ident> {
-        Ident::lookup(self)
+    fn with_query<R>(&self, f: impl FnOnce(Query<'_>) -> Option<R>) -> Option<R> {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return f(Ident::lookup(self)?);
+        #[cfg(feature = "owned-dict-keys")]
+        f(self)
     }
 }
-impl DictKey for str {}
+impl AsDictKey for str {}
 
 impl sealed::Sealed for String {
     #[inline]
-    fn to_ident(&self) -> Option<Ident> {
-        Ident::lookup(self)
+    fn with_query<R>(&self, f: impl FnOnce(Query<'_>) -> Option<R>) -> Option<R> {
+        self.as_str().with_query(f)
     }
 }
-impl DictKey for String {}
+impl AsDictKey for String {}
 
 impl sealed::Sealed for Ident {
     #[inline]
-    fn to_ident(&self) -> Option<Ident> {
-        Some(*self)
+    fn with_query<R>(&self, f: impl FnOnce(Query<'_>) -> Option<R>) -> Option<R> {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return f(*self);
+        #[cfg(feature = "owned-dict-keys")]
+        self.resolve_with(f)
     }
 }
-impl DictKey for Ident {}
+impl AsDictKey for Ident {}
+
+impl sealed::Sealed for DictKey {
+    #[inline]
+    fn with_query<R>(&self, f: impl FnOnce(Query<'_>) -> Option<R>) -> Option<R> {
+        #[cfg(not(feature = "owned-dict-keys"))]
+        return f(self.0);
+        #[cfg(feature = "owned-dict-keys")]
+        f(&self.0)
+    }
+}
+impl AsDictKey for DictKey {}
 
 impl<T: sealed::Sealed + ?Sized> sealed::Sealed for &T {
     #[inline]
-    fn to_ident(&self) -> Option<Ident> {
-        (**self).to_ident()
+    fn with_query<R>(&self, f: impl FnOnce(Query<'_>) -> Option<R>) -> Option<R> {
+        (**self).with_query(f)
     }
 }
-impl<T: DictKey + ?Sized> DictKey for &T {}
+impl<T: AsDictKey + ?Sized> AsDictKey for &T {}
+
+/// Randomly keyed so that attacker-chosen keys cannot be crafted to collide.
+#[cfg(feature = "owned-dict-keys")]
+static HASHER: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 
 #[inline]
-fn hash_key(key: &Ident) -> u64 {
-    FxBuildHasher.hash_one(key)
+fn hash_query(query: Query<'_>) -> u64 {
+    #[cfg(not(feature = "owned-dict-keys"))]
+    return FxBuildHasher.hash_one(query);
+    #[cfg(feature = "owned-dict-keys")]
+    HASHER.hash_one(query)
+}
+
+#[inline]
+fn hash_key(key: &DictKey) -> u64 {
+    #[cfg(not(feature = "owned-dict-keys"))]
+    return hash_query(key.0);
+    #[cfg(feature = "owned-dict-keys")]
+    hash_query(&key.0)
 }
 
 #[inline]
@@ -128,28 +256,28 @@ impl DictMap {
 
     /// The value for `key`, if present.
     #[inline]
-    pub fn get<K: DictKey + ?Sized>(&self, key: &K) -> Option<&RuntimeValue> {
-        let slot = self.find(&key.to_ident()?)?;
+    pub fn get<K: AsDictKey + ?Sized>(&self, key: &K) -> Option<&RuntimeValue> {
+        let slot = self.find(key)?;
         self.slots[slot].as_ref().map(|(_, v)| v)
     }
 
     /// A mutable reference to the value for `key`, if present.
     #[inline]
-    pub fn get_mut<K: DictKey + ?Sized>(&mut self, key: &K) -> Option<&mut RuntimeValue> {
-        let slot = self.find(&key.to_ident()?)?;
+    pub fn get_mut<K: AsDictKey + ?Sized>(&mut self, key: &K) -> Option<&mut RuntimeValue> {
+        let slot = self.find(key)?;
         self.slots[slot].as_mut().map(|(_, v)| v)
     }
 
     /// Whether the map has an entry for `key`.
     #[inline]
-    pub fn contains_key<K: DictKey + ?Sized>(&self, key: &K) -> bool {
-        key.to_ident().is_some_and(|key| self.find(&key).is_some())
+    pub fn contains_key<K: AsDictKey + ?Sized>(&self, key: &K) -> bool {
+        self.find(key).is_some()
     }
 
     /// Inserts `value` under `key`, keeping the position of an existing key, and returns the
     /// previous value.
     #[inline]
-    pub fn insert(&mut self, key: impl Into<Ident>, value: RuntimeValue) -> Option<RuntimeValue> {
+    pub fn insert(&mut self, key: impl Into<DictKey>, value: RuntimeValue) -> Option<RuntimeValue> {
         let key = key.into();
         if let Some(slot) = self.find(&key) {
             return self.slots[slot].as_mut().map(|(_, v)| std::mem::replace(v, value));
@@ -163,18 +291,17 @@ impl DictMap {
 
     /// Removes the entry for `key`, keeping the order of the remaining entries, and returns its
     /// value.
-    pub fn remove<K: DictKey + ?Sized>(&mut self, key: &K) -> Option<RuntimeValue> {
-        let key = key.to_ident()?;
-        let slots = &self.slots;
-        let slot = self
-            .index
-            .find_entry(
-                hash_key(&key),
-                |&slot| matches!(&slots[slot], Some((k, _)) if *k == key),
-            )
-            .ok()?
-            .remove()
-            .0;
+    pub fn remove<K: AsDictKey + ?Sized>(&mut self, key: &K) -> Option<RuntimeValue> {
+        let slot = key.with_query(|query| {
+            let entry = self
+                .index
+                .find_entry(
+                    hash_query(query),
+                    |&slot| matches!(&self.slots[slot], Some((k, _)) if k.0 == query),
+                )
+                .ok()?;
+            Some(entry.remove().0)
+        })?;
         let (_, value) = self.slots[slot].take()?;
 
         if slot + 1 == self.slots.len() {
@@ -202,13 +329,15 @@ impl DictMap {
     }
 
     #[inline]
-    fn find(&self, key: &Ident) -> Option<usize> {
-        self.index
-            .find(
-                hash_key(key),
-                |&slot| matches!(&self.slots[slot], Some((k, _)) if k == key),
-            )
-            .copied()
+    fn find<K: AsDictKey + ?Sized>(&self, key: &K) -> Option<usize> {
+        key.with_query(|query| {
+            self.index
+                .find(
+                    hash_query(query),
+                    |&slot| matches!(&self.slots[slot], Some((k, _)) if k.0 == query),
+                )
+                .copied()
+        })
     }
 
     /// Iterates over the entries in insertion order.
@@ -228,7 +357,7 @@ impl DictMap {
     }
 
     /// Iterates over the keys in insertion order.
-    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &Ident> + ExactSizeIterator {
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &DictKey> + ExactSizeIterator {
         self.iter().map(|(k, _)| k)
     }
 
@@ -243,7 +372,7 @@ impl DictMap {
     }
 }
 
-impl<K: DictKey + ?Sized> std::ops::Index<&K> for DictMap {
+impl<K: AsDictKey + ?Sized> std::ops::Index<&K> for DictMap {
     type Output = RuntimeValue;
 
     /// Panics if `key` is not present.
@@ -252,7 +381,7 @@ impl<K: DictKey + ?Sized> std::ops::Index<&K> for DictMap {
     }
 }
 
-impl<K: Into<Ident>> FromIterator<(K, RuntimeValue)> for DictMap {
+impl<K: Into<DictKey>> FromIterator<(K, RuntimeValue)> for DictMap {
     fn from_iter<I: IntoIterator<Item = (K, RuntimeValue)>>(iter: I) -> Self {
         let mut map = Self::new();
         map.extend(iter);
@@ -260,7 +389,7 @@ impl<K: Into<Ident>> FromIterator<(K, RuntimeValue)> for DictMap {
     }
 }
 
-impl<K: Into<Ident>> Extend<(K, RuntimeValue)> for DictMap {
+impl<K: Into<DictKey>> Extend<(K, RuntimeValue)> for DictMap {
     fn extend<I: IntoIterator<Item = (K, RuntimeValue)>>(&mut self, iter: I) {
         for (key, value) in iter {
             self.insert(key, value);
@@ -327,12 +456,12 @@ macro_rules! slot_iterator {
     };
 }
 
-slot_iterator!(DictIntoIter, (Ident, RuntimeValue), slot => slot);
-slot_iterator!(DictIter<'a>, (&'a Ident, &'a RuntimeValue), slot => slot.as_ref().map(|(k, v)| (k, v)));
-slot_iterator!(DictIterMut<'a>, (&'a Ident, &'a mut RuntimeValue), slot => slot.as_mut().map(|(k, v)| (&*k, v)));
+slot_iterator!(DictIntoIter, (DictKey, RuntimeValue), slot => slot);
+slot_iterator!(DictIter<'a>, (&'a DictKey, &'a RuntimeValue), slot => slot.as_ref().map(|(k, v)| (k, v)));
+slot_iterator!(DictIterMut<'a>, (&'a DictKey, &'a mut RuntimeValue), slot => slot.as_mut().map(|(k, v)| (&*k, v)));
 
 impl IntoIterator for DictMap {
-    type Item = (Ident, RuntimeValue);
+    type Item = (DictKey, RuntimeValue);
     type IntoIter = DictIntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -344,7 +473,7 @@ impl IntoIterator for DictMap {
 }
 
 impl<'a> IntoIterator for &'a DictMap {
-    type Item = (&'a Ident, &'a RuntimeValue);
+    type Item = (&'a DictKey, &'a RuntimeValue);
     type IntoIter = DictIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -353,7 +482,7 @@ impl<'a> IntoIterator for &'a DictMap {
 }
 
 impl<'a> IntoIterator for &'a mut DictMap {
-    type Item = (&'a Ident, &'a mut RuntimeValue);
+    type Item = (&'a DictKey, &'a mut RuntimeValue);
     type IntoIter = DictIterMut<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -383,6 +512,21 @@ mod tests {
         assert!(dict.contains_key("b"));
     }
 
+    #[cfg(feature = "owned-dict-keys")]
+    #[test]
+    fn test_owned_keys_are_not_interned() {
+        let mut dict = DictMap::new();
+        dict.insert("owned_key_only_used_by_this_test", RuntimeValue::NONE);
+        dict.insert(
+            String::from("owned_string_key_only_used_by_this_test"),
+            RuntimeValue::NONE,
+        );
+
+        assert!(dict.contains_key("owned_key_only_used_by_this_test"));
+        assert!(Ident::lookup("owned_key_only_used_by_this_test").is_none());
+        assert!(Ident::lookup("owned_string_key_only_used_by_this_test").is_none());
+    }
+
     #[test]
     fn test_str_lookup_does_not_intern_missing_key() {
         let mut dict = sample();
@@ -400,7 +544,7 @@ mod tests {
         dict.insert("c", RuntimeValue::Number(3.into()));
 
         assert_eq!(dict.remove("a"), Some(RuntimeValue::Number(1.into())));
-        assert_eq!(dict.keys().map(Ident::to_string).collect::<Vec<_>>(), vec!["b", "c"]);
+        assert_eq!(dict.keys().map(DictKey::to_string).collect::<Vec<_>>(), vec!["b", "c"]);
     }
 
     #[test]
@@ -426,7 +570,7 @@ mod tests {
         dict.remove("a");
         dict.insert("a", RuntimeValue::Number(1.into()));
 
-        assert_eq!(dict.keys().map(Ident::to_string).collect::<Vec<_>>(), vec!["b", "a"]);
+        assert_eq!(dict.keys().map(DictKey::to_string).collect::<Vec<_>>(), vec!["b", "a"]);
         assert_eq!(dict.len(), 2);
     }
 
@@ -452,7 +596,7 @@ mod tests {
         assert_eq!(dict.len(), 10);
         assert!(dict.slots.len() <= 32.max(dict.len() * 2 + 1));
         let expected: Vec<_> = (190..200).map(|i| format!("k{i}")).collect();
-        assert_eq!(dict.keys().map(Ident::to_string).collect::<Vec<_>>(), expected);
+        assert_eq!(dict.keys().map(DictKey::to_string).collect::<Vec<_>>(), expected);
         assert_eq!(dict.iter().rev().count(), 10);
         assert_eq!(dict.get("k195"), Some(&RuntimeValue::Number(195.into())));
     }
@@ -480,8 +624,8 @@ mod tests {
             }
         }
 
-        let forward: Vec<_> = dict.keys().map(Ident::to_string).collect();
-        let mut backward: Vec<_> = dict.keys().rev().map(Ident::to_string).collect();
+        let forward: Vec<_> = dict.keys().map(DictKey::to_string).collect();
+        let mut backward: Vec<_> = dict.keys().rev().map(DictKey::to_string).collect();
         backward.reverse();
 
         assert_eq!(forward, expected);

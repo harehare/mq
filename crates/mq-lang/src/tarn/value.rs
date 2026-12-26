@@ -182,7 +182,9 @@ pub(crate) fn resolve_weak_coroutines(value: &RuntimeValue) -> RuntimeValue {
             RuntimeValue::Array(Shared::new(array.iter().map(resolve_weak_coroutines).collect()))
         }
         RuntimeValue::Dict(map) if map.values().any(contains_weak_coroutine) => RuntimeValue::Dict(Shared::new(
-            map.iter().map(|(k, v)| (*k, resolve_weak_coroutines(v))).collect(),
+            map.iter()
+                .map(|(k, v)| (k.clone(), resolve_weak_coroutines(v)))
+                .collect(),
         )),
         _ => value.clone(),
     }

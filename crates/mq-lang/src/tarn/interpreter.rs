@@ -28,6 +28,7 @@ use super::value::{
     Cell, Closure, Locals, StackValue, add_number_to_cell, add_path_in_cell, add_to_cell_in_place, path_exists_in_cell,
     read_cell, resolve_weak_coroutines, set_index_in_cell, set_path_in_cell, write_cell,
 };
+use crate::DictKey;
 #[cfg(feature = "debugger")]
 use crate::ast::TokenId;
 use crate::ast::constants::builtins;
@@ -2879,7 +2880,7 @@ fn dict_spread(mut arr: RuntimeValue, source: RuntimeValue, chunk: &Chunk, ip: u
             RuntimeValue::Array(array) => runtime_value::array_mut(array).extend(
                 Shared::unwrap_or_clone(map)
                     .into_iter()
-                    .map(|(k, v)| RuntimeValue::Array(Shared::new(vec![RuntimeValue::Symbol(k), v]))),
+                    .map(|(k, v)| RuntimeValue::Array(Shared::new(vec![RuntimeValue::Symbol(k.to_ident()), v]))),
             ),
             _ => {
                 return Err(locate(
@@ -2917,8 +2918,8 @@ fn dict_insert(
         ));
     };
     let key = match key {
-        RuntimeValue::Symbol(key) => key,
-        other => Ident::new(&other.to_string()),
+        RuntimeValue::Symbol(key) => key.into(),
+        other => DictKey::from(other.to_string()),
     };
     runtime_value::dict_mut(map).insert(key, value);
     Ok(dict)

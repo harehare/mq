@@ -263,7 +263,7 @@ fn encode_constant(
             writer.u8(tags::constant::DICT);
             writer.len(map.len())?;
             for (key, value) in map.iter() {
-                tables.ident(writer, *key);
+                tables.ident(writer, key.to_ident());
                 encode_constant(writer, tables, value, depth + 1)?;
             }
         }
