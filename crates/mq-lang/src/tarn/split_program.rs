@@ -5,7 +5,7 @@ use super::compiler::CompileSeeds;
 use super::nodes_split::{
     immutable_let_names_before_nodes, is_declaration, let_names_before_nodes, program_after_nodes, split_at_nodes,
 };
-use super::{EngineRunContext, Error, VmEnv, compiler, interpreter, map_input_values, nodes_input, remaining_timeout};
+use super::{EngineRunContext, Error, VmEnv, compiler, interpreter, map_input_values, remaining_timeout};
 use crate::ast::node::Node;
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::{Ident, ModuleResolver, Shared, SharedCell};
@@ -189,7 +189,7 @@ impl SplitProgram {
         let mut values = Vec::new();
         let mut let_bindings: Vec<(Ident, RuntimeValue)> = Vec::new();
         for input in inputs {
-            let result = map_input_values(input, |value| {
+            let result = map_input_values(input, self.after.is_some(), |value| {
                 let execution_pools = std::mem::take(pools);
                 if self.let_names.is_empty() {
                     let (result, next_pools) = interpreter::run_with_env_and_pools(
@@ -226,7 +226,7 @@ impl SplitProgram {
         let Some(after) = &self.after else {
             return Ok(values);
         };
-        let input = nodes_input(values);
+        let input = RuntimeValue::Array(Shared::new(values));
         let result = if self.let_names.is_empty() {
             let (result, next_pools) = interpreter::run_with_env_and_pools(
                 after,

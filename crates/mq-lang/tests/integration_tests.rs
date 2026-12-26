@@ -913,6 +913,11 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
         RuntimeValue::new_markdown(mq_markdown::Node::from("text")),
       ],
       Ok(vec![RuntimeValue::Number(1.into())].into()))]
+#[case::empty_fragment_before_nodes_is_kept("to_md_fragment([]) | nodes | compact | len",
+      vec![
+        RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{ values: vec!["title".to_string().into()], position: None, depth: mq_markdown::HeadingDepth::H1 })),
+      ],
+      Ok(vec![RuntimeValue::Number(1.into())].into()))]
 #[case::def_before_nodes_split("def f(x): x + 1 end | nodes | f(1)",
       vec![RuntimeValue::None, RuntimeValue::None],
       Ok(vec![RuntimeValue::Number(2.into())].into()))]
