@@ -1,10 +1,13 @@
-use crate::http_client::{FetchErrorKind, HttpClient};
+use crate::http_client::{FetchErrorKind, FetchOptions, HttpClient};
 use rules::Rules;
 use std::path::Path;
 use std::time::Duration;
 use url::Url;
 
 mod rules;
+
+/// Upper bound on a fetched robots.txt. RFC 9309 requires at least 500 KiB.
+const MAX_ROBOTS_BYTES: usize = 1024 * 1024;
 
 /// What a site's robots.txt permits.
 #[derive(Debug)]
@@ -34,7 +37,7 @@ impl RobotsTxt {
     /// Otherwise, it uses `/robots.txt` on the same scheme, host and port.
     ///
     /// Follows RFC 9309: a `4xx` response (other than `429`) means no rules apply,
-    /// while an unreachable file or a `5xx` response disallows everything.
+    /// while an unreachable file, a `5xx` response or a file over 1 MiB disallows everything.
     pub async fn fetch(
         http_client: &HttpClient,
         target_url: &Url,
@@ -62,7 +65,11 @@ impl RobotsTxt {
 
         tracing::info!("Fetching robots.txt from: {}", robots_url);
 
-        let policy = match http_client.fetch_with(robots_url, Default::default()).await {
+        let options = FetchOptions {
+            max_bytes: Some(MAX_ROBOTS_BYTES),
+            ..Default::default()
+        };
+        let policy = match http_client.fetch_with(robots_url, options).await {
             Ok(response) => {
                 tracing::debug!("robots.txt content for {}:\n{}", origin, response.content);
                 Policy::Rules(Rules::parse(&response.content))
@@ -73,7 +80,7 @@ impl RobotsTxt {
                     Policy::AllowAll
                 }
                 _ => {
-                    tracing::warn!("robots.txt for {} is unreachable ({}), disallowing all.", origin, e);
+                    tracing::warn!("robots.txt for {} is unusable ({}), disallowing all.", origin, e);
                     Policy::DisallowAll
                 }
             },
@@ -269,6 +276,26 @@ mod tests {
             assert!(matches!(robots.policy, Policy::DisallowAll));
             assert!(!robots.is_allowed(&url, "*"));
             mock.assert_async().await;
+        });
+    }
+
+    #[test]
+    fn test_fetch_oversized_disallows_all() {
+        init_tracing();
+        let rt = Runtime::new().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.method(GET).path("/robots.txt");
+                    then.status(200).body("#".repeat(MAX_ROBOTS_BYTES + 1));
+                })
+                .await;
+
+            let url = Url::parse(&format!("http://{}", server.address())).unwrap();
+            let robots = RobotsTxt::fetch(&no_retry_client(), &url, None).await.unwrap();
+
+            assert!(matches!(robots.policy, Policy::DisallowAll));
         });
     }
 

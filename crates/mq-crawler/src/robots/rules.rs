@@ -3,11 +3,13 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+/// Consecutive `user-agent` lines and the `Crawl-delay` that follows them.
 #[derive(Debug, Default)]
 struct Group {
     agents: Vec<String>,
-    rules: Vec<Rule>,
     crawl_delay: Option<Duration>,
+    /// Index into [`Rules::rule_sets`]. Groups separated only by `Crawl-delay` share one.
+    rule_set: usize,
 }
 
 #[derive(Debug)]
@@ -19,10 +21,10 @@ struct Rule {
 /// A path pattern with `*` wildcards and an optional `$` end anchor.
 #[derive(Debug)]
 struct Pattern {
-    segments: Vec<String>,
+    /// Normalized, so every remaining `*` is a wildcard.
+    /// Kept unsplit because a hostile file could hold millions of segments.
+    value: String,
     anchored: bool,
-    /// Octet count of the whole pattern; the longest match wins.
-    len: usize,
 }
 
 impl Pattern {
@@ -31,37 +33,40 @@ impl Pattern {
             Some(body) => (body, true),
             None => (value, false),
         };
-        let segments: Vec<String> = body.split('*').map(normalize).collect();
-        let len = segments.iter().map(String::len).sum::<usize>() + segments.len() - 1 + usize::from(anchored);
+        let value = body.split('*').map(normalize).collect::<Vec<_>>().join("*");
         Self {
-            segments,
+            value: unescape_query(&value),
             anchored,
-            len,
         }
+    }
+
+    /// Octet count of the whole pattern; the longest match wins.
+    fn len(&self) -> usize {
+        self.value.len() + usize::from(self.anchored)
     }
 
     /// `path` must already be normalized.
     fn matches(&self, path: &str) -> bool {
-        let Some((first, rest)) = self.segments.split_first() else {
+        let Some((first, rest)) = self.value.split_once('*') else {
+            return path
+                .strip_prefix(self.value.as_str())
+                .is_some_and(|remaining| !self.anchored || remaining.is_empty());
+        };
+        let Some(mut remaining) = path.strip_prefix(first) else {
             return false;
         };
-        let Some(mut remaining) = path.strip_prefix(first.as_str()) else {
-            return false;
-        };
-        let Some((last, middle)) = rest.split_last() else {
-            return !self.anchored || remaining.is_empty();
-        };
+        let (middle, last) = rest.rsplit_once('*').unwrap_or(("", rest));
         // Taking the leftmost occurrence leaves the most room for later segments.
-        for segment in middle {
-            match remaining.find(segment.as_str()) {
+        for segment in middle.split('*') {
+            match remaining.find(segment) {
                 Some(at) => remaining = &remaining[at + segment.len()..],
                 None => return false,
             }
         }
         if self.anchored {
-            remaining.ends_with(last.as_str())
+            remaining.ends_with(last)
         } else {
-            remaining.contains(last.as_str())
+            remaining.contains(last)
         }
     }
 }
@@ -98,6 +103,40 @@ fn normalize(value: &str) -> String {
     out
 }
 
+/// Unescapes reserved characters in the query of a normalized `value`, so that
+/// `?url=https%3A%2F%2Fa` equals `?url=https://a`. Characters that may separate
+/// parameters or stand for a space (`&`, `=`, `;`, `+`, `#`) stay escaped.
+fn unescape_query(value: &str) -> String {
+    let (path, mut query) = value.split_at(value.find('?').unwrap_or(value.len()));
+    let mut out = String::with_capacity(value.len());
+    out.push_str(path);
+    while let Some(at) = query.find('%') {
+        out.push_str(&query[..at]);
+        let raw = match query.get(at..at + 3) {
+            Some("%21") => '!',
+            Some("%27") => '\'',
+            Some("%28") => '(',
+            Some("%29") => ')',
+            Some("%2C") => ',',
+            Some("%2F") => '/',
+            Some("%3A") => ':',
+            Some("%3F") => '?',
+            Some("%40") => '@',
+            Some("%5B") => '[',
+            Some("%5D") => ']',
+            _ => {
+                out.push('%');
+                query = &query[at + 1..];
+                continue;
+            }
+        };
+        out.push(raw);
+        query = &query[at + 3..];
+    }
+    out.push_str(query);
+    out
+}
+
 fn hex_digit(byte: u8) -> Option<u8> {
     char::from(byte).to_digit(16).map(|d| d as u8)
 }
@@ -123,12 +162,16 @@ fn product_tokens(user_agent: &str) -> Vec<String> {
 #[derive(Debug, Default)]
 pub(super) struct Rules {
     groups: Vec<Group>,
+    rule_sets: Vec<Vec<Rule>>,
 }
 
 impl Rules {
     pub(super) fn parse(text: &str) -> Self {
         let mut groups: Vec<Group> = Vec::new();
-        // Consecutive `user-agent` lines share the rules that follow them.
+        let mut rule_sets: Vec<Vec<Rule>> = Vec::new();
+        // Only `allow` and `disallow` end the agents sharing a rule set (RFC 9309, 2.2.4),
+        // while `crawl-delay` applies just to the agent lines directly above it.
+        let mut sharing_rules = false;
         let mut collecting_agents = false;
 
         for line in text.trim_start_matches('\u{feff}').split(['\n', '\r']) {
@@ -139,8 +182,15 @@ impl Rules {
             let (key, value) = (key.trim().to_ascii_lowercase(), value.trim());
 
             if key == "user-agent" {
+                if !sharing_rules {
+                    rule_sets.push(Vec::new());
+                    sharing_rules = true;
+                }
                 if !collecting_agents {
-                    groups.push(Group::default());
+                    groups.push(Group {
+                        rule_set: rule_sets.len() - 1,
+                        ..Default::default()
+                    });
                     collecting_agents = true;
                 }
                 if let Some(group) = groups.last_mut() {
@@ -154,7 +204,7 @@ impl Rules {
                 continue;
             }
             collecting_agents = false;
-            let Some(group) = groups.last_mut() else {
+            let (Some(group), Some(rules)) = (groups.last_mut(), rule_sets.last_mut()) else {
                 continue;
             };
             if key == "crawl-delay" {
@@ -163,15 +213,18 @@ impl Rules {
                     .ok()
                     .and_then(|secs| Duration::try_from_secs_f64(secs).ok());
                 group.crawl_delay = delay.or(group.crawl_delay);
-            } else if !value.is_empty() {
-                group.rules.push(Rule {
+                continue;
+            }
+            sharing_rules = false;
+            if !value.is_empty() {
+                rules.push(Rule {
                     allow: key == "allow",
                     pattern: Pattern::new(value),
                 });
             }
         }
 
-        Self { groups }
+        Self { groups, rule_sets }
     }
 
     /// Every group naming the most specific matching token, or else every `*` group.
@@ -195,12 +248,14 @@ impl Rules {
             return true;
         }
         let target = normalize(target);
+        // A rule without `?` cannot tell that it targets the query, so both forms are tried.
+        let unescaped = unescape_query(&target);
         self.groups_for(user_agent)
             .into_iter()
-            .flat_map(|group| &group.rules)
-            .filter(|rule| rule.pattern.matches(&target))
+            .flat_map(|group| &self.rule_sets[group.rule_set])
+            .filter(|rule| rule.pattern.matches(&target) || rule.pattern.matches(&unescaped))
             // On equal length, `true` sorts higher, so `Allow` wins.
-            .max_by_key(|rule| (rule.pattern.len, rule.allow))
+            .max_by_key(|rule| (rule.pattern.len(), rule.allow))
             .is_none_or(|rule| rule.allow)
     }
 
@@ -243,6 +298,11 @@ mod tests {
     #[case::encoded_unreserved("Disallow: /%7Ejoe", "/~joe", false)]
     #[case::encoded_hex_case("Disallow: /a%2fb", "/a%2Fb", false)]
     #[case::encoded_slash_is_distinct("Disallow: /a%2Fb", "/a/b", true)]
+    #[case::query_escaped_rule("Disallow: /f?url=https%3A%2F%2Fa.b$", "/f?url=https://a.b", false)]
+    #[case::query_escaped_target("Disallow: /f?url=https://a.b$", "/f?url=https%3a%2f%2Fa.b", false)]
+    #[case::query_rule_without_question_mark("Disallow: /*url=https://", "/f?url=https://a.b", false)]
+    #[case::query_escaped_rule_without_question_mark("Disallow: /*url=https%3A", "/f?url=https%3A//a.b", false)]
+    #[case::query_separator_is_distinct("Disallow: /f?a=1%26b", "/f?a=1&b", true)]
     #[case::literal_star("Disallow: /a%2Ab", "/a*b", false)]
     #[case::literal_star_is_not_wildcard("Disallow: /a%2Ab", "/axb", true)]
     #[case::literal_dollar("Disallow: /a$b", "/a$b", false)]
@@ -265,6 +325,8 @@ mod tests {
     #[case::shared_group("User-agent: mq\nUser-agent: other\nDisallow: /", false)]
     #[case::merged_groups("User-agent: *\nAllow: /b\nUser-agent: *\nDisallow: /", false)]
     #[case::sitemap_keeps_group("User-agent: mq\nSitemap: /s.xml\nUser-agent: b\nDisallow: /", false)]
+    #[case::crawl_delay_keeps_group("User-agent: mq\nCrawl-delay: 2\nUser-agent: b\nDisallow: /", false)]
+    #[case::empty_disallow_ends_group("User-agent: mq\nDisallow:\nUser-agent: b\nDisallow: /", true)]
     #[case::rule_before_group("Disallow: /", true)]
     #[case::bom_and_cr("\u{feff}User-agent: *\rDisallow: /", false)]
     fn test_group_selection(#[case] text: &str, #[case] expected: bool) {
@@ -274,6 +336,11 @@ mod tests {
     #[rstest]
     #[case::own("User-agent: *\nCrawl-delay: 9\nUser-agent: mq\nCrawl-delay: 2.5", Some(2.5))]
     #[case::wildcard("User-agent: *\nCrawl-delay: 3", Some(3.0))]
+    #[case::first_of_shared_rules(
+        "User-agent: mq\nCrawl-delay: 2\nUser-agent: b\nCrawl-delay: 9\nDisallow: /",
+        Some(2.0)
+    )]
+    #[case::after_rules("User-agent: mq\nUser-agent: b\nDisallow: /\nCrawl-delay: 2", Some(2.0))]
     #[case::negative("User-agent: *\nCrawl-delay: -1", None)]
     #[case::not_a_number("User-agent: *\nCrawl-delay: NaN", None)]
     #[case::other_agent("User-agent: other\nCrawl-delay: 3", None)]
