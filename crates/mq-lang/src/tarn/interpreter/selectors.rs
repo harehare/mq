@@ -3,6 +3,7 @@
 use crate::Shared;
 use crate::number::Number;
 use crate::runtime::builtin;
+use crate::runtime::dict::lookup_key;
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::selector::Selector;
 use crate::{AsDictKey, DictKey, DictMap};
@@ -155,9 +156,11 @@ fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<Runtime
                 .unwrap_or(RuntimeValue::None),
         ),
         (RuntimeValue::String(s), RuntimeValue::Number(n)) => Some(string_char_at(s, *n)),
-        (RuntimeValue::Array(_) | RuntimeValue::Dict(_), RuntimeValue::String(key)) => {
-            Some(eval_property_selector_expr(value, key.as_str()))
-        }
+        (RuntimeValue::Array(_) | RuntimeValue::Dict(_), RuntimeValue::String(key)) => Some(match lookup_key(key) {
+            Some(key) => eval_property_selector_expr(value, &key),
+            None if matches!(value, RuntimeValue::Array(_)) => RuntimeValue::Array(Shared::new(Vec::new())),
+            None => RuntimeValue::None,
+        }),
         (RuntimeValue::Array(_) | RuntimeValue::Dict(_), RuntimeValue::Symbol(key)) => {
             Some(eval_property_selector_expr(value, key))
         }
@@ -226,7 +229,7 @@ pub(super) fn eval_compact_selector_expr(value: &RuntimeValue, selector: Selecto
     }
 }
 
-fn eval_property_selector_expr<K: AsDictKey + ?Sized>(value: &RuntimeValue, property_name: &K) -> RuntimeValue {
+fn eval_property_selector_expr<K: AsDictKey>(value: &RuntimeValue, property_name: &K) -> RuntimeValue {
     match value {
         RuntimeValue::Array(values) => RuntimeValue::Array(Shared::new(
             values
@@ -416,6 +419,10 @@ mod tests {
         let key = RuntimeValue::String(Shared::new("index_key_only_used_by_this_test".to_string()));
 
         assert_eq!(eval_index_expr(&dict, &key), Some(RuntimeValue::None));
+        assert_eq!(
+            eval_index_expr(&RuntimeValue::Array(Shared::new(vec![dict])), &key),
+            Some(RuntimeValue::Array(Shared::new(Vec::new())))
+        );
         assert!(Ident::lookup("index_key_only_used_by_this_test").is_none());
     }
 }

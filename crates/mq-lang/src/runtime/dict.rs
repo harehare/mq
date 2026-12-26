@@ -21,9 +21,18 @@ type Repr = smol_str::SmolStr;
 
 /// Borrowed form of a key, as compared against the stored ones.
 #[cfg(not(feature = "owned-dict-keys"))]
-type Query<'a> = Ident;
+pub(crate) type Query<'a> = Ident;
 #[cfg(feature = "owned-dict-keys")]
-type Query<'a> = &'a str;
+pub(crate) type Query<'a> = &'a str;
+
+/// Resolves `key` once for lookups in many maps, or returns `None` if no map can hold it.
+#[inline]
+pub(crate) fn lookup_key(key: &str) -> Option<Query<'_>> {
+    #[cfg(not(feature = "owned-dict-keys"))]
+    return Ident::lookup(key);
+    #[cfg(feature = "owned-dict-keys")]
+    Some(key)
+}
 
 type Slot = Option<(DictKey, RuntimeValue)>;
 
@@ -178,10 +187,7 @@ pub trait AsDictKey: sealed::Sealed {}
 impl sealed::Sealed for str {
     #[inline]
     fn with_query<R>(&self, f: impl FnOnce(Query<'_>) -> Option<R>) -> Option<R> {
-        #[cfg(not(feature = "owned-dict-keys"))]
-        return f(Ident::lookup(self)?);
-        #[cfg(feature = "owned-dict-keys")]
-        f(self)
+        f(lookup_key(self)?)
     }
 }
 impl AsDictKey for str {}
