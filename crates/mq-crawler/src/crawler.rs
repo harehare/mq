@@ -287,6 +287,7 @@ pub struct Crawler {
     skip_extensions: bool,
     start_url: Url,
     mq_query: String,
+    query_timeout: Option<Duration>,
     output_path: Option<String>,
     result: Arc<RwLock<CrawlResult>>,
     robots_cache: Arc<DashMap<String, Arc<RobotsTxt>>>,
@@ -305,6 +306,8 @@ pub struct CrawlerOptions {
     pub custom_robots_path: Option<String>,
     /// mq query applied to each page. Defaults to `identity()`.
     pub mq_query: Option<String>,
+    /// Maximum evaluation time of the query per page. Unlimited when unset.
+    pub query_timeout: Option<Duration>,
     /// Directory to write converted pages to. Pages go to stdout when unset.
     pub output_path: Option<String>,
     /// Maximum number of concurrent requests. Values below 1 are treated as 1.
@@ -350,6 +353,7 @@ impl Crawler {
             crawl_delay_secs,
             custom_robots_path,
             mq_query,
+            query_timeout,
             output_path,
             concurrency,
             format,
@@ -438,6 +442,7 @@ impl Crawler {
             skip_extensions,
             start_url,
             mq_query: mq_query.unwrap_or("identity()".to_string()),
+            query_timeout,
             user_agent,
             output_path,
             initial_domain,
@@ -825,7 +830,12 @@ impl Crawler {
                             .err()
                             .map(|e| format!("Failed to output URL {}: {}", without_userinfo(&current_url_clone), e))
                     } else {
-                        match Self::execute_query(&query, &html_content_clone, conversion_options) {
+                        match Self::execute_query(
+                            &query,
+                            &html_content_clone,
+                            conversion_options,
+                            self_clone.query_timeout,
+                        ) {
                             Ok(md) => self_clone
                                 .output_markdown(&current_url_clone, md.as_str())
                                 .err()
@@ -901,9 +911,15 @@ impl Crawler {
         }
     }
 
-    fn execute_query(query: &str, input: &str, conversion_options: ConversionOptions) -> miette::Result<String> {
+    fn execute_query(
+        query: &str,
+        input: &str,
+        conversion_options: ConversionOptions,
+        timeout: Option<Duration>,
+    ) -> miette::Result<String> {
         let input = mq_lang::parse_html_input_with_options(input, conversion_options)?;
         let mut mq_engine = mq_lang::DefaultEngine::default();
+        mq_engine.set_timeout(timeout);
         mq_engine.load_builtin_module();
 
         match mq_engine
@@ -1771,6 +1787,37 @@ mod tests {
         assert_eq!(stats.pages_crawled, 0);
         assert_eq!(stats.pages_failed, 1);
         assert!(crawler.first_failure().await.unwrap().contains("mq query"));
+    }
+
+    #[tokio::test]
+    async fn test_crawl_counts_timed_out_query_as_failed() {
+        let server = MockServer::start_async().await;
+        let port = server.address().port();
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/");
+                then.status(200)
+                    .header("content-type", "text/html")
+                    .body("<html><body>ok</body></html>");
+            })
+            .await;
+
+        let start_url = Url::parse(&format!("http://localhost:{}/", port)).unwrap();
+        let mut crawler = Crawler::new(
+            HttpClient::new_reqwest(30.0).unwrap(),
+            start_url,
+            CrawlerOptions {
+                mq_query: Some("while(true): 1;".to_string()),
+                query_timeout: Some(Duration::from_millis(50)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        crawler.run().await.unwrap();
+
+        assert_eq!(crawler.stats().await.pages_failed, 1);
+        assert!(crawler.first_failure().await.unwrap().contains("timed out"));
     }
 
     #[tokio::test]

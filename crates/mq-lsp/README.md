@@ -72,6 +72,10 @@ mq-lsp
 | `-L, --enable-lint`              | Enable `mq-lint` diagnostics                                 |
 | `--disable-lint-rule <RULE_ID>`  | Disable a specific lint rule by ID (repeatable, requires `--enable-lint`) |
 
+### Running Queries
+
+`mq/run` (`workspace/executeCommand`) runs a query without file, environment or network access. A query that takes longer than 10 seconds is stopped and returned as an error.
+
 ## Development
 
 ### Building from Source

@@ -1,7 +1,12 @@
 use std::borrow::Cow;
+use std::time::Duration;
 use tower_lsp_server::jsonrpc;
 use tower_lsp_server::ls_types::ExecuteCommandParams;
 
+/// Maximum evaluation time of a query run by `mq/run`.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Runs the command. Blocks until a query finishes, so call it off the async runtime.
 pub(crate) fn response(params: ExecuteCommandParams) -> jsonrpc::Result<Option<serde_json::Value>> {
     if params.arguments.is_empty() {
         return Err(jsonrpc::Error {
@@ -19,8 +24,8 @@ pub(crate) fn response(params: ExecuteCommandParams) -> jsonrpc::Result<Option<s
             .collect::<Vec<_>>()
             .as_slice()
         {
-            [Some(code), Some(input), Some(input_format)] => execute(code, input, Some(input_format)),
-            [Some(code), Some(input)] => execute(code, input, None),
+            [Some(code), Some(input), Some(input_format)] => execute(code, input, Some(input_format), QUERY_TIMEOUT),
+            [Some(code), Some(input)] => execute(code, input, None, QUERY_TIMEOUT),
             _ => Err(jsonrpc::Error {
                 code: jsonrpc::ErrorCode::InvalidParams,
                 message: Cow::Borrowed("Invalid arguments"),
@@ -62,8 +67,14 @@ pub(crate) fn response(params: ExecuteCommandParams) -> jsonrpc::Result<Option<s
     }
 }
 
-fn execute(code: &str, input: &str, input_format: Option<&str>) -> jsonrpc::Result<Option<serde_json::Value>> {
+fn execute(
+    code: &str,
+    input: &str,
+    input_format: Option<&str>,
+    timeout: Duration,
+) -> jsonrpc::Result<Option<serde_json::Value>> {
     let mut engine = mq_lang::DefaultEngine::default();
+    engine.set_timeout(timeout);
     let input = match input_format.unwrap_or("markdown") {
         "markdown" => mq_lang::parse_markdown_input(input)
             .unwrap_or_else(|_| vec![mq_lang::RuntimeValue::String(input.to_string().into())]),
@@ -129,6 +140,15 @@ mod tests {
         let response = response(params);
         assert!(response.is_ok());
     }
+
+    #[test]
+    fn test_run_stops_infinite_loop() {
+        let error = execute("while(true): 1;", "# Test", None, Duration::from_millis(50)).unwrap_err();
+
+        assert_eq!(error.code, jsonrpc::ErrorCode::InternalError);
+        assert!(error.message.contains("timed out"), "{}", error.message);
+    }
+
     #[test]
     fn test_no_arguments() {
         let params = ExecuteCommandParams {

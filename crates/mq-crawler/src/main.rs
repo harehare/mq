@@ -70,6 +70,9 @@ struct CliArgs {
     /// Optional mq_lang query to process the crawled Markdown content.
     #[clap(short = 'q', long)]
     mq_query: Option<String>,
+    /// Timeout (in seconds) for running the mq query on a single page. 0 means unlimited.
+    #[clap(long, default_value_t = 10.0, value_name = "SECONDS")]
+    query_timeout: f64,
     /// Timeout (in seconds) for loading a single page.
     #[clap(long, default_value_t = 30.0)]
     page_load_timeout: f64,
@@ -262,6 +265,9 @@ async fn main() -> ExitCode {
 async fn run(mut args: CliArgs) -> miette::Result<()> {
     tracing::info!("Initializing crawler for URL: {}", without_userinfo(&args.url));
 
+    let query_timeout = std::time::Duration::try_from_secs_f64(args.query_timeout)
+        .map_err(|e| miette!("Invalid value for --query-timeout ({}): {}", args.query_timeout, e))?;
+
     // Build the effective allowed domains list.
     // When --allowed-domains is provided, always include the start URL's domain as well.
     let effective_allowed = args.allowed_domains.map(|v| {
@@ -426,6 +432,7 @@ async fn run(mut args: CliArgs) -> miette::Result<()> {
             crawl_delay_secs: args.crawl_delay,
             custom_robots_path: args.robots_path.clone(),
             mq_query: args.mq_query.clone(),
+            query_timeout: Some(query_timeout).filter(|timeout| !timeout.is_zero()),
             output_path: args.output,
             concurrency: args.concurrency,
             format,
