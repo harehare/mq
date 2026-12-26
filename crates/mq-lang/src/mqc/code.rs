@@ -1193,7 +1193,7 @@ impl Decoder<'_> {
             }
             tags::constant::DICT => {
                 let count = self.reader.len(2)?;
-                let mut map = DictMap::with_capacity(count);
+                let mut map = DictMap::with_capacity(count.min(MAX_PREALLOCATED));
                 for _ in 0..count {
                     let key = self.dict_key()?;
                     let value = self.constant(depth + 1)?;
@@ -1689,6 +1689,25 @@ mod tests {
         };
         assert_eq!(map.keys().map(ToString::to_string).collect::<Vec<_>>(), ["b", "a"]);
         assert!(map.contains_key("a") && map.contains_key("b"));
+    }
+
+    #[test]
+    fn test_constant_dict_grows_past_preallocation() {
+        let count = MAX_PREALLOCATED * 2;
+        let keys: Vec<_> = (0..count).map(|i| i.to_string()).collect();
+        let mut writer = Writer::default();
+        writer.u8(tags::constant::DICT);
+        writer.len(count).unwrap();
+        for index in 0..count {
+            writer.var_u32(index as u32);
+            writer.u8(tags::constant::NONE);
+        }
+        let strings: Vec<_> = keys.iter().map(String::as_str).collect();
+        let RuntimeValue::Dict(map) = decode_dict(&strings, &writer.into_bytes()).unwrap() else {
+            panic!("expected a dict");
+        };
+        assert_eq!(map.len(), count);
+        assert!(strings.iter().all(|key| map.contains_key(*key)));
     }
 
     #[test]
