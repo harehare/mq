@@ -25,6 +25,8 @@ struct Pattern {
     /// Kept unsplit because a hostile file could hold millions of segments.
     value: String,
     anchored: bool,
+    /// Specificity: the longest matching pattern wins.
+    octets: usize,
 }
 
 impl Pattern {
@@ -35,14 +37,10 @@ impl Pattern {
         };
         let value = body.split('*').map(normalize).collect::<Vec<_>>().join("*");
         Self {
+            octets: octet_count(&value) + usize::from(anchored),
             value: unescape_query(&value),
             anchored,
         }
-    }
-
-    /// Octet count of the whole pattern; the longest match wins.
-    fn len(&self) -> usize {
-        self.value.len() + usize::from(self.anchored)
     }
 
     /// `path` must already be normalized.
@@ -135,6 +133,17 @@ fn unescape_query(value: &str) -> String {
     }
     out.push_str(query);
     out
+}
+
+/// Length of a normalized `value`, counting `%XX` as the one octet it stands for.
+/// Escaped and literal forms must rank alike, as `*` can match either in a query.
+fn octet_count(value: &str) -> usize {
+    let escapes = value
+        .as_bytes()
+        .windows(3)
+        .filter(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+        .count();
+    value.len() - 2 * escapes
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {
@@ -242,6 +251,18 @@ impl Rules {
             .unwrap_or_default()
     }
 
+    /// Indices of the rule sets for `user_agent`, each listed once however many groups share it.
+    fn rule_sets_for(&self, user_agent: &str) -> Vec<usize> {
+        let mut indices: Vec<_> = self
+            .groups_for(user_agent)
+            .into_iter()
+            .map(|group| group.rule_set)
+            .collect();
+        // Groups are in file order, so equal indices are adjacent.
+        indices.dedup();
+        indices
+    }
+
     /// `target` is the URL path, followed by `?query` if there is one.
     pub(super) fn is_allowed(&self, target: &str, user_agent: &str) -> bool {
         if target == "/robots.txt" {
@@ -250,12 +271,12 @@ impl Rules {
         let target = normalize(target);
         // A rule without `?` cannot tell that it targets the query, so both forms are tried.
         let unescaped = unescape_query(&target);
-        self.groups_for(user_agent)
+        self.rule_sets_for(user_agent)
             .into_iter()
-            .flat_map(|group| &self.rule_sets[group.rule_set])
+            .flat_map(|index| &self.rule_sets[index])
             .filter(|rule| rule.pattern.matches(&target) || rule.pattern.matches(&unescaped))
             // On equal length, `true` sorts higher, so `Allow` wins.
-            .max_by_key(|rule| (rule.pattern.len(), rule.allow))
+            .max_by_key(|rule| (rule.pattern.octets, rule.allow))
             .is_none_or(|rule| rule.allow)
     }
 
@@ -302,6 +323,10 @@ mod tests {
     #[case::query_escaped_target("Disallow: /f?url=https://a.b$", "/f?url=https%3a%2f%2Fa.b", false)]
     #[case::query_rule_without_question_mark("Disallow: /*url=https://", "/f?url=https://a.b", false)]
     #[case::query_escaped_rule_without_question_mark("Disallow: /*url=https%3A", "/f?url=https%3A//a.b", false)]
+    #[case::query_escaped_beats_wildcard("Allow: /*%2F%2F\nDisallow: /?q=%2F%2Fa", "/?q=%2F%2Fa", false)]
+    #[case::query_literal_beats_wildcard("Allow: /*%2F%2F\nDisallow: /?q=//a", "/?q=%2F%2Fa", false)]
+    #[case::query_literal_target_beats_wildcard("Allow: /*//\nDisallow: /?q=%2F%2Fa", "/?q=//a", false)]
+    #[case::query_longer_wildcard_wins("Allow: /*=%2F%2Fab\nDisallow: /?q=//", "/?q=%2F%2Fab", true)]
     #[case::query_separator_is_distinct("Disallow: /f?a=1%26b", "/f?a=1&b", true)]
     #[case::literal_star("Disallow: /a%2Ab", "/a*b", false)]
     #[case::literal_star_is_not_wildcard("Disallow: /a%2Ab", "/axb", true)]
@@ -331,6 +356,14 @@ mod tests {
     #[case::bom_and_cr("\u{feff}User-agent: *\rDisallow: /", false)]
     fn test_group_selection(#[case] text: &str, #[case] expected: bool) {
         assert_eq!(Rules::parse(text).is_allowed("/a", UA), expected);
+    }
+
+    #[test]
+    fn test_shared_rule_set_is_selected_once() {
+        let text = "User-agent: mq\nCrawl-delay: 1\n".repeat(3) + "Disallow: /a\nUser-agent: mq\nDisallow: /b";
+        let rules = Rules::parse(&text);
+        assert_eq!(rules.groups_for(UA).len(), 4);
+        assert_eq!(rules.rule_sets_for(UA), [0, 1]);
     }
 
     #[rstest]
