@@ -990,10 +990,14 @@ pub(super) fn shell_escape(input: &str) -> Result<RuntimeValue, Error> {
 
 pub(super) fn flatten(args: Vec<RuntimeValue>) -> Vec<RuntimeValue> {
     let mut result = Vec::new();
-    for arg in args {
-        match arg {
-            RuntimeValue::Array(arr) => result.extend(flatten(crate::Shared::unwrap_or_clone(arr))),
-            other => result.push(other),
+    let mut stack = vec![args.into_iter()];
+    while let Some(values) = stack.last_mut() {
+        match values.next() {
+            Some(RuntimeValue::Array(arr)) => stack.push(crate::Shared::unwrap_or_clone(arr).into_iter()),
+            Some(other) => result.push(other),
+            None => {
+                stack.pop();
+            }
         }
     }
     result

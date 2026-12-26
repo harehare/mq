@@ -10,6 +10,8 @@ use crate::markdown_tree::Document;
 
 const MAX_DEPTH: u32 = 5;
 const MAX_WIDTH: usize = 4;
+/// Levels one `Expr::Nest` adds. Dropping a value still recurses, which bounds this.
+const MAX_NEST: u16 = 2000;
 const VARS: &[&str] = &["a", "b", "c", "xs", "d"];
 const BINARY_OPS: &[&str] = &[
     "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??",
@@ -115,6 +117,8 @@ pub enum Expr {
     Select(usize, Vec<usize>, Option<usize>),
     /// `.h(from..to)`
     HeadingRange(u8, u8),
+    /// A value wrapped in that many arrays, or dicts when the flag is set.
+    Nest(bool, u16, Box<Expr>),
 }
 
 fn ident(u: &mut Unstructured) -> Result<usize> {
@@ -159,7 +163,7 @@ impl Expr {
                 _ => Expr::HeadingRange(u.int_in_range(1..=6)?, u.int_in_range(1..=6)?),
             });
         }
-        Ok(match u.int_in_range(0..=13)? {
+        Ok(match u.int_in_range(0..=14)? {
             0 => {
                 let len = u.int_in_range(0..=MAX_WIDTH)?;
                 Expr::Array(list(u, len)?)
@@ -192,6 +196,7 @@ impl Expr {
                 Expr::Match(sub(u)?, arms, sub(u)?)
             }
             12 => Expr::Try(sub(u)?, sub(u)?),
+            13 => Expr::Nest(u.arbitrary()?, u.int_in_range(1..=MAX_NEST)?, sub(u)?),
             _ => Expr::Pipe(sub(u)?, sub(u)?),
         })
     }
@@ -340,6 +345,14 @@ impl Expr {
                 out.push(')');
             }
             Expr::HeadingRange(from, to) => out.push_str(&format!("(.h({from}..{to}))")),
+            Expr::Nest(dict, levels, seed) => {
+                out.push_str("do var deep = (");
+                seed.render(out);
+                let wrapped = if *dict { "{\"k\": deep}" } else { "[deep]" };
+                out.push_str(&format!(
+                    ") | var n = 0 | while (n < {levels}): deep = {wrapped} | n += 1 end | deep end"
+                ));
+            }
         }
     }
 

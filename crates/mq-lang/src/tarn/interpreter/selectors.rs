@@ -4,9 +4,10 @@ use crate::DictMap;
 use crate::number::Number;
 use crate::runtime::builtin;
 use crate::runtime::runtime_value::RuntimeValue;
+use crate::runtime::traverse;
 use crate::selector::Selector;
 use crate::{Ident, Shared};
-use std::sync::LazyLock;
+use std::{ops::ControlFlow, sync::LazyLock};
 
 fn type_ident() -> &'static Ident {
     static TYPE: LazyLock<Ident> = LazyLock::new(|| Ident::new("type"));
@@ -166,12 +167,7 @@ fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<Runtime
 }
 
 fn contains_markdown(value: &RuntimeValue) -> bool {
-    match value {
-        RuntimeValue::Markdown(..) => true,
-        RuntimeValue::Array(values) => values.iter().any(contains_markdown),
-        RuntimeValue::Dict(map) => map.values().any(contains_markdown),
-        _ => false,
-    }
+    traverse::any(value, |item| matches!(item, RuntimeValue::Markdown(..)))
 }
 
 /// `.[a][b]` on a plain array or dict reads like `value[a][b]`. Containers holding Markdown keep
@@ -198,12 +194,12 @@ fn string_char_at(s: &Shared<String>, index: Number) -> RuntimeValue {
 
 /// True for `none` and for arrays/dicts that contain nothing but blank values.
 fn is_blank(value: &RuntimeValue) -> bool {
-    match value {
-        RuntimeValue::None => true,
-        RuntimeValue::Array(items) => items.iter().all(is_blank),
-        RuntimeValue::Dict(map) => map.values().all(is_blank),
-        _ => false,
-    }
+    !traverse::any(value, |item| {
+        !matches!(
+            item,
+            RuntimeValue::None | RuntimeValue::Array(_) | RuntimeValue::Dict(_)
+        )
+    })
 }
 
 pub(super) fn eval_selector_expr(value: &RuntimeValue, selector: &Selector) -> RuntimeValue {
@@ -243,25 +239,11 @@ fn eval_property_selector_expr(value: &RuntimeValue, property_name: &Ident) -> R
 
 fn collect_recursive(value: &RuntimeValue) -> Vec<RuntimeValue> {
     let mut result = Vec::new();
-    collect_recursive_into(value, &mut result);
+    let _ = traverse::walk(value, |item, _| {
+        result.push(item.clone());
+        ControlFlow::<()>::Continue(())
+    });
     result
-}
-
-fn collect_recursive_into(value: &RuntimeValue, result: &mut Vec<RuntimeValue>) {
-    result.push(value.clone());
-    match value {
-        RuntimeValue::Array(items) => {
-            for item in items.iter() {
-                collect_recursive_into(item, result);
-            }
-        }
-        RuntimeValue::Dict(map) => {
-            for v in map.values() {
-                collect_recursive_into(v, result);
-            }
-        }
-        _ => {}
-    }
 }
 
 #[cfg(test)]

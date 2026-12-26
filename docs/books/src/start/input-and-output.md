@@ -330,3 +330,7 @@ With `-e` / `--exit-status` the exit code also reflects the result:
 ```sh
 mq -e 'select(.h2)' doc.md || echo "exit: $?"
 ```
+
+## Deeply nested values
+
+Arrays and dicts nested more than 1024 levels deep cannot be written as JSON, YAML, TOML, TOON, XML, CSV, gron, table or shell output, nor converted by the TOON and CBOR functions. This is an error. Text output such as `-F raw` and Markdown has no such limit.
