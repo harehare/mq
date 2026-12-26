@@ -294,6 +294,8 @@ pub struct Crawler {
     output_path: Option<String>,
     result: Arc<RwLock<CrawlResult>>,
     robots_cache: Arc<DashMap<String, Arc<RobotsTxt>>>,
+    /// `http_client`, or its plain HTTP stand-in if that is a browser.
+    robots_client: HttpClient,
     to_visit: Arc<SegQueue<(Url, usize)>>,
     notify: Arc<Notify>,
     user_agent: String,
@@ -431,6 +433,7 @@ impl Crawler {
             include_patterns,
             checkpoint_interval_pages: checkpoint_interval_pages.max(1),
             checkpoint_path,
+            robots_client: http_client.plain_http(&start_url)?,
             http_client,
             to_visit: Arc::new(to_visit),
             visited: Arc::new(visited),
@@ -471,7 +474,7 @@ impl Crawler {
         }
 
         // Use the stored custom_robots_path
-        let robots = RobotsTxt::fetch(&self.http_client, url_to_check, self.custom_robots_path.as_deref()).await?;
+        let robots = RobotsTxt::fetch(&self.robots_client, url_to_check, self.custom_robots_path.as_deref()).await?;
         let arc_robots = Arc::new(robots);
 
         // Cache the result

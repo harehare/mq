@@ -38,6 +38,8 @@ impl RobotsTxt {
     ///
     /// Follows RFC 9309: a `4xx` response (other than `429`) means no rules apply,
     /// while an unreachable file, a `5xx` response or a file over 1 MiB disallows everything.
+    ///
+    /// Browser clients fetch it over plain HTTP too, with the userinfo of `target_url` as Basic auth.
     pub async fn fetch(
         http_client: &HttpClient,
         target_url: &Url,
@@ -69,7 +71,11 @@ impl RobotsTxt {
             max_bytes: Some(MAX_ROBOTS_BYTES),
             ..Default::default()
         };
-        let policy = match http_client.fetch_with(robots_url, options).await {
+        let policy = match http_client
+            .plain_http(target_url)?
+            .fetch_with(robots_url, options)
+            .await
+        {
             Ok(response) => {
                 tracing::debug!("robots.txt content for {}:\n{}", origin, response.content);
                 Policy::Rules(Rules::parse(&response.content))
@@ -137,7 +143,10 @@ impl RobotsTxt {
 mod tests {
     use super::*;
     use crate::http_client::RetryConfig;
-    use httpmock::{Method::GET, MockServer};
+    use httpmock::{
+        Method::{GET, POST},
+        MockServer,
+    };
     use std::sync::Once;
     use tokio::runtime::Runtime;
 
@@ -296,6 +305,47 @@ mod tests {
             let robots = RobotsTxt::fetch(&no_retry_client(), &url, None).await.unwrap();
 
             assert!(matches!(robots.policy, Policy::DisallowAll));
+        });
+    }
+
+    #[test]
+    fn test_fetch_with_browser_client_uses_raw_response() {
+        init_tracing();
+        let rt = Runtime::new().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start_async().await;
+            // Just enough WebDriver to connect; navigating would fail.
+            server
+                .mock_async(|when, then| {
+                    when.method(POST).path("/session");
+                    then.status(200)
+                        .header("content-type", "application/json")
+                        .body(r#"{"value":{"sessionId":"1","capabilities":{}}}"#);
+                })
+                .await;
+            let rules = "User-agent: *\nDisallow: /private\n#";
+            let robots_mock = server
+                .mock_async(|when, then| {
+                    when.method(GET)
+                        .path("/robots.txt")
+                        .header("authorization", "Basic dXNlcjpwYXNz");
+                    then.status(200)
+                        .body(format!("{rules}{}", "&".repeat(MAX_ROBOTS_BYTES - rules.len())));
+                })
+                .await;
+
+            let browser = fantoccini::ClientBuilder::rustls()
+                .unwrap()
+                .connect(&server.base_url())
+                .await
+                .unwrap();
+            let client = HttpClient::Fantoccini(browser, RetryConfig::disabled());
+            let url = Url::parse(&format!("http://user:pass@{}/", server.address())).unwrap();
+            let robots = RobotsTxt::fetch(&client, &url, None).await.unwrap();
+
+            robots_mock.assert_async().await;
+            assert!(robots.is_allowed(&url.join("/ok").unwrap(), "*"));
+            assert!(!robots.is_allowed(&url.join("/private").unwrap(), "*"));
         });
     }
 

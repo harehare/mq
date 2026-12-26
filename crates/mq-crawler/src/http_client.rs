@@ -13,6 +13,9 @@ use url::Url;
 
 const MAX_REDIRECTS: usize = 10;
 
+/// Timeout in seconds of the plain client that stands in for a browser.
+const PLAIN_HTTP_TIMEOUT: f64 = 30.0;
+
 /// Exponential backoff config for retrying failed requests.
 ///
 /// Retries on network errors, `429`, and `5xx`; other client errors (e.g. `404`) are not retried.
@@ -371,6 +374,22 @@ impl HttpClient {
             retry_config,
             Some(Arc::new(temp_dir)),
         ))
+    }
+
+    /// A client that returns response bodies as sent, since browsers only return rendered markup.
+    ///
+    /// Stands in for a browser with the same retries and Basic auth from the userinfo of
+    /// `origin`, sent to that origin only. A `reqwest` client is returned as is.
+    pub(crate) fn plain_http(&self, origin: &Url) -> Result<Self, String> {
+        match self {
+            HttpClient::Reqwest(..) => Ok(self.clone()),
+            HttpClient::Fantoccini(..) | HttpClient::Chromium(..) => Self::new_reqwest_with_options(
+                PLAIN_HTTP_TIMEOUT,
+                3,
+                self.retry_config().clone(),
+                Some(Credentials::new(origin.clone(), HeaderMap::new(), None)?),
+            ),
+        }
     }
 
     fn retry_config(&self) -> &RetryConfig {
