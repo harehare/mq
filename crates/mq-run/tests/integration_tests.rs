@@ -1859,6 +1859,16 @@ fn test_quiet_preserves_explicit_print_and_stderr_output() {
 }
 
 #[test]
+fn test_quiet_accepts_raw_control_chars() {
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+
+    cmd.args(["--quiet", "--raw-control-chars", "-I", "null", r#"print("a")"#])
+        .assert()
+        .success()
+        .stdout("a\n");
+}
+
+#[test]
 fn test_quiet_preserves_exit_status() {
     let mut cmd = cargo::cargo_bin_cmd!("mq");
 
@@ -2986,6 +2996,23 @@ fn test_stream_utf16_bom_is_decoded(#[case] bom: &[u8], #[case] to_bytes: fn(u16
         .assert()
         .success()
         .stdout("# あ\n# い\n");
+}
+
+#[rstest]
+#[case::link("link", "[a]\n\n# h\n\n[a]: /u\n", "[a]\n")]
+#[case::quoted("link_quoted", "[a]\n\n# h\n\n> [a]: /u\n", "[a]\n")]
+#[case::multiline_label("link_multiline", "[a b]\n\n# h\n\n[a\nb]: /u\n", "[a b]\n")]
+fn test_stream_resolves_later_definitions(#[case] name: &str, #[case] input: &str, #[case] expected: &str) {
+    let path = std::env::temp_dir().join(format!("stream_later_definition_{name}.md"));
+    std::fs::write(&path, input).expect("Failed to write temp file");
+    defer! { std::fs::remove_file(&path).ok(); }
+
+    let mut cmd = cargo::cargo_bin_cmd!("mq");
+    cmd.args(["--stream", ".link_ref"])
+        .arg(&path)
+        .assert()
+        .success()
+        .stdout(expected.to_string());
 }
 
 #[test]

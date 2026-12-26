@@ -1,6 +1,7 @@
 #[cfg(feature = "http")]
 use super::HttpRequestSpec;
-use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader};
+use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader, StdStream};
+use crate::io::{process_stderr, process_stdout};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,12 @@ pub struct NativeIo {
     /// Replaces the shared agent.
     #[cfg(all(test, feature = "http"))]
     pub(crate) agent: Option<ureq::Agent>,
+    stdout_filter: Option<OutputFilter>,
+    stderr_filter: Option<OutputFilter>,
 }
+
+/// Rewrites text before [`NativeIo`] writes it to a standard stream.
+type OutputFilter = fn(&str) -> Cow<'_, str>;
 
 #[cfg(feature = "http-import-ureq")]
 impl Default for NativeIo {
@@ -29,7 +35,21 @@ impl Default for NativeIo {
             timeout: std::time::Duration::from_secs(10),
             #[cfg(test)]
             agent: None,
+            stdout_filter: None,
+            stderr_filter: None,
         }
+    }
+}
+
+impl NativeIo {
+    /// Passes what `print` (stdout) or `stderr` writes through `filter`. Stdin is ignored.
+    pub fn with_output_filter(mut self, stream: StdStream, filter: fn(&str) -> Cow<'_, str>) -> Self {
+        match stream {
+            StdStream::Stdout => self.stdout_filter = Some(filter),
+            StdStream::Stderr => self.stderr_filter = Some(filter),
+            StdStream::Stdin => {}
+        }
+        self
     }
 }
 
@@ -166,6 +186,20 @@ impl NativeIo {
 }
 
 impl Io for NativeIo {
+    fn write_stdout(&self, text: &str) -> Result<(), IoError> {
+        match self.stdout_filter {
+            Some(filter) => process_stdout(&filter(text)),
+            None => process_stdout(text),
+        }
+    }
+
+    fn write_stderr(&self, text: &str) -> Result<(), IoError> {
+        match self.stderr_filter {
+            Some(filter) => process_stderr(&filter(text)),
+            None => process_stderr(text),
+        }
+    }
+
     fn read_to_string(&self, path: &Path) -> Result<String, IoError> {
         std::fs::read_to_string(path).map_err(|e| io_err(e, path))
     }
