@@ -873,11 +873,13 @@ mod tests {
         engine
     }
 
-    /// Whether `name` is a native function whose examples need the seeded filesystem above.
+    /// Whether the examples need the in-memory filesystem above.
     fn needs_file_example_engine(name: &str) -> bool {
-        BUILTIN_DOC
-            .function(name)
-            .is_some_and(|doc| doc.capability == Some("file-io"))
+        // load_markdown is defined in builtin.mq, so it has no native capability entry.
+        name == "load_markdown"
+            || BUILTIN_DOC
+                .function(name)
+                .is_some_and(|doc| doc.capability == Some("file-io"))
     }
 
     /// Every example shown by `mq help` is a real, runnable snippet; this evaluates each

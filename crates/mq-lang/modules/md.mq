@@ -312,6 +312,12 @@ def html(value): to_md_html(value);
 
 # Creates a hard line break node.
 #
+# Example:
+# ```
+# import "md" | md::linebreak() | to_md_name()
+# #=> break
+# ```
+#
 # Returns: markdown
 def linebreak(): to_break();
 
