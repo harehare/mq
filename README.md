@@ -391,6 +391,25 @@ mq -A 'section::sections() | section::by_level(2)' README.md
 mq -A 'section::sections() | section::by_level(1..2)' README.md
 ```
 
+### Per node or all at once
+
+By default, the query runs once for each top-level node. With `-A`, it runs once with all nodes in an array.
+
+```sh
+# Extract and transform: per node (default)
+mq '.h' doc.md
+mq -U '.h | upcase()' doc.md
+
+# First and second match
+mq --limit 1 '.code' doc.md
+mq --skip 1 --limit 1 '.code' doc.md
+
+# Work on all matches together: -A, then compact to drop non-matches
+mq -A '.code | compact | len' doc.md
+```
+
+Without `-A`, `first(.code)` asks for the first child of each code block, not the first code block. See the [Evaluation Model](https://mqlang.org/book/start/evaluation-model/) for details.
+
 ### Composing Workflows with Subcommands
 
 `mq` subcommands are designed to work together via Unix pipes.
