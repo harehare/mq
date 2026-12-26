@@ -81,6 +81,7 @@
   - [Scan a large file lazily and stop early](cookbook/scan-large-files-lazily.md)
   - [Find skipped heading levels with a generator](cookbook/find-skipped-heading-levels.md)
 - [Reference](reference/index.md)
+    - [Common pitfalls](reference/common-pitfalls.md)
   - [CLI](reference/cli.md)
   - [Values and Types](reference/types_and_values.md)
   - [Conditionals and Comparisons](reference/conditionals_and_comparisons.md)

@@ -333,6 +333,10 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://mqlang.org/book/reference/common-pitfalls</loc>
+    <priority>1.0</priority>
+  </url>
+  <url>
     <loc>https://mqlang.org/book/reference/cli</loc>
     <priority>1.0</priority>
   </url>
