@@ -76,12 +76,27 @@ impl ValueAdapter for String {
     fn from_runtime_value(value: &RuntimeValue) -> Result<Self, HostFunctionError> {
         match value {
             RuntimeValue::String(s) => Ok(s.to_string()),
+            RuntimeValue::Markdown(node, None) => Ok(node.value()),
+            value @ RuntimeValue::Markdown(..) => value
+                .markdown_node()
+                .map(|node| node.value())
+                .ok_or_else(|| type_mismatch("a string", value)),
             other => Err(type_mismatch("a string", other)),
         }
     }
 
     fn into_runtime_value(self) -> RuntimeValue {
         RuntimeValue::String(self.into())
+    }
+}
+
+impl ValueAdapter for mq_markdown::Node {
+    fn from_runtime_value(value: &RuntimeValue) -> Result<Self, HostFunctionError> {
+        value.markdown_node().ok_or_else(|| type_mismatch("markdown", value))
+    }
+
+    fn into_runtime_value(self) -> RuntimeValue {
+        RuntimeValue::new_markdown(self)
     }
 }
 
@@ -135,6 +150,21 @@ where
     }
 }
 
+struct FixedArity<F>(usize, F);
+
+impl<F> HostFunction for FixedArity<F>
+where
+    F: Fn(&[RuntimeValue]) -> HostFnResult + HostFunctionSyncBound + 'static,
+{
+    fn call(&self, args: &[RuntimeValue]) -> HostFnResult {
+        (self.1)(args)
+    }
+
+    fn arity(&self) -> Option<usize> {
+        Some(self.0)
+    }
+}
+
 macro_rules! impl_into_host_fn {
     ($n:expr; $($T:ident),*) => {
         impl<Func, R, $($T),*> IntoHostFunction<($($T,)*)> for Func
@@ -145,7 +175,7 @@ macro_rules! impl_into_host_fn {
         {
             #[allow(non_snake_case)]
             fn into_host_fn(self) -> Shared<dyn HostFunction> {
-                Shared::new(move |args: &[RuntimeValue]| -> HostFnResult {
+                Shared::new(FixedArity($n, move |args: &[RuntimeValue]| -> HostFnResult {
                     if args.len() != $n {
                         return Err(HostFunctionError::new(format!(
                             "expected {} argument(s), got {}",
@@ -157,7 +187,7 @@ macro_rules! impl_into_host_fn {
                     let mut iter = args.iter();
                     $(let $T = $T::from_runtime_value(iter.next().unwrap())?;)*
                     (self)($($T),*).map(ValueAdapter::into_runtime_value)
-                })
+                }))
             }
         }
     };

@@ -80,7 +80,7 @@ for _ in 0..3 {
 
 ### Call Rust from mq
 
-`register_fn` makes a Rust closure callable as `name(...)`. Arguments and results are converted for you, and a wrong argument count or type becomes a normal mq runtime error. A function registered this way never overrides a `def` or a builtin of the same name.
+`register_fn` makes a Rust closure callable as `name(...)`. Arguments and results are converted for you, and a wrong argument count or type becomes a normal mq runtime error. With typed arguments, a call that is one argument short receives the piped value first (`"a" | f()` or `"a" | f`); the `&[RuntimeValue]` form receives only the written arguments. A function registered this way never overrides a `def` or a builtin of the same name.
 
 ```rust
 use mq_lang::{DefaultEngine, RuntimeValue, parse_text_input};
