@@ -699,6 +699,30 @@ fn diagnostic(error: &error::Error) -> (String, String, usize) {
 }
 
 #[test]
+fn test_regex_replace_non_function_callback_error_points_at_caller() {
+    let mut engine = DefaultEngine::default();
+    engine.load_builtin_module();
+
+    for query in [
+        r#"regex_replace("aaa", "a", "b")"#,
+        r#""aaa" | regex_replace("a", "b")"#,
+        r#"regex_replace("bbb", "a", "b")"#,
+    ] {
+        let error = engine.eval(query, null_input().into_iter()).unwrap_err();
+        let (name, source, offset) = diagnostic(&error);
+        assert_eq!((name.as_str(), source.as_str()), ("", query));
+        assert!(
+            query[offset..].starts_with("regex_replace"),
+            "label at {offset}: {query}"
+        );
+
+        let message = error.to_string();
+        assert!(message.contains("third argument must be a function"), "{message}");
+        assert!(message.contains("fn("), "{message}");
+    }
+}
+
+#[test]
 fn test_query_session_error_in_an_earlier_def_shows_its_query() {
     let mut engine = DefaultEngine::default();
     engine.load_builtin_module();
