@@ -2394,9 +2394,9 @@ dependencies = [
  "mq-lang",
  "mq-markdown",
  "mq-syntax",
+ "proptest",
  "quick-xml",
  "reqwest",
- "robots_txt",
  "rstest",
  "scraper",
  "serde",
@@ -3465,16 +3465,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "robots_txt"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e8e523889c75c35b3a018da4dbe311d9b248db161786624141b10859800fa0d"
-dependencies = [
- "unicase",
- "url",
 ]
 
 [[package]]
@@ -4603,12 +4593,6 @@ name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
-
-[[package]]
-name = "unicase"
-version = "2.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-id"

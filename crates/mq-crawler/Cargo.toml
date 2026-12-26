@@ -30,7 +30,6 @@ mq-syntax = {workspace = true}
 mq-markdown = {workspace = true}
 quick-xml = {workspace = true}
 reqwest = {workspace = true, features = ["json"]}
-robots_txt = {workspace = true}
 scraper = {workspace = true}
 serde = {workspace = true, features = ["derive"]}
 serde_json = {workspace = true}
@@ -53,4 +52,5 @@ disabled-strategies = ["quick-install"]
 
 [dev-dependencies]
 httpmock = {workspace = true}
+proptest = {workspace = true}
 rstest = {workspace = true}

@@ -13,6 +13,9 @@ use url::Url;
 
 const MAX_REDIRECTS: usize = 10;
 
+/// Timeout in seconds of the plain client that stands in for a browser.
+const PLAIN_HTTP_TIMEOUT: f64 = 30.0;
+
 /// Exponential backoff config for retrying failed requests.
 ///
 /// Retries on network errors, `429`, and `5xx`; other client errors (e.g. `404`) are not retried.
@@ -76,11 +79,13 @@ pub enum AuthConfig {
 /// Every redirect hop is checked, so they never follow a request to another host or port.
 #[derive(Debug, Clone)]
 pub struct Credentials {
-    origin: Url,
+    /// `None` if there is nothing to send and only `timeout` matters.
+    origin: Option<Url>,
     headers: HeaderMap,
     /// Basic auth from the origin's userinfo, set by the client constructor.
     fallback_auth: Option<HeaderValue>,
-    /// Limit for one fetch including every redirect hop, set by the client constructor.
+    /// Limit for one fetch including every redirect hop but not the waits before them,
+    /// set by the client constructor.
     timeout: Option<Duration>,
 }
 
@@ -106,7 +111,7 @@ impl Credentials {
         }
 
         Ok(Self {
-            origin,
+            origin: Some(origin),
             headers,
             fallback_auth: None,
             timeout: None,
@@ -114,7 +119,7 @@ impl Credentials {
     }
 
     fn applies_to(&self, url: &Url) -> bool {
-        is_same_origin(&self.origin, url)
+        self.origin.as_ref().is_some_and(|origin| is_same_origin(origin, url))
     }
 }
 
@@ -139,6 +144,10 @@ pub enum FetchErrorKind {
     NotHtml,
     /// The response body exceeds [`FetchOptions::max_bytes`].
     TooLarge,
+    /// The redirect chain is too long.
+    TooManyRedirects,
+    /// robots.txt disallows the URL or one it redirects to.
+    Disallowed,
 }
 
 /// A failed fetch.
@@ -151,11 +160,11 @@ pub struct FetchError {
 }
 
 impl FetchError {
-    fn new(kind: FetchErrorKind, message: String) -> Self {
+    pub(crate) fn new(kind: FetchErrorKind, message: String) -> Self {
         Self { kind, message }
     }
 
-    fn network(message: String) -> Self {
+    pub(crate) fn network(message: String) -> Self {
         Self::new(FetchErrorKind::Network, message)
     }
 
@@ -164,7 +173,10 @@ impl FetchError {
         match self.kind {
             FetchErrorKind::Network => true,
             FetchErrorKind::Status(code) => code == 429 || code >= 500,
-            FetchErrorKind::NotHtml | FetchErrorKind::TooLarge => false,
+            FetchErrorKind::NotHtml
+            | FetchErrorKind::TooLarge
+            | FetchErrorKind::TooManyRedirects
+            | FetchErrorKind::Disallowed => false,
         }
     }
 }
@@ -172,6 +184,22 @@ impl FetchError {
 impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
+    }
+}
+
+/// Awaited before every request of a fetch: the first one, each redirect hop and each retry.
+///
+/// Browser clients follow redirects on their own, so there it sees only the requested URL.
+pub(crate) trait RequestGate: Sync {
+    /// Waits until `url` may be requested, or fails if it must not be.
+    fn before_request(&self, url: &Url) -> impl Future<Output = Result<(), FetchError>> + Send;
+}
+
+struct NoGate;
+
+impl RequestGate for NoGate {
+    async fn before_request(&self, _: &Url) -> Result<(), FetchError> {
+        Ok(())
     }
 }
 
@@ -222,8 +250,9 @@ pub struct Fetched {
 pub enum HttpClient {
     /// Plain HTTP client with retry settings and origin-scoped credentials.
     ///
-    /// With credentials, the client must not follow redirects itself
-    /// ([`reqwest::redirect::Policy::none`]); use [`HttpClient::new_reqwest_with_options`].
+    /// The client must not follow redirects itself ([`reqwest::redirect::Policy::none`]), or
+    /// credentials and crawl delays are not checked per hop; prefer
+    /// [`HttpClient::new_reqwest_with_options`].
     Reqwest(ReqwestClient, RetryConfig, Option<Arc<Credentials>>),
     /// WebDriver-driven browser with retry settings.
     Fantoccini(fantoccini::Client, RetryConfig),
@@ -244,6 +273,7 @@ impl Default for HttpClient {
         Self::Reqwest(
             ReqwestClient::builder()
                 .user_agent(format!("mq crawler/0.1 ({})", env!("CARGO_PKG_HOMEPAGE")))
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("Failed to build default reqwest client"),
             RetryConfig::default(),
@@ -271,30 +301,29 @@ impl HttpClient {
         credentials: Option<Credentials>,
     ) -> Result<Self, String> {
         let timeout = Duration::from_secs(timeout as u64);
-        let mut builder = ReqwestClient::builder()
+        let client = ReqwestClient::builder()
             .user_agent(format!("mq crawler/0.1 ({})", env!("CARGO_PKG_HOMEPAGE")))
             .pool_max_idle_per_host(max_idle_per_host)
             .pool_idle_timeout(Duration::from_secs(90))
             .timeout(timeout)
             .connect_timeout(Duration::from_secs(10))
-            .tcp_keepalive(Duration::from_secs(120));
-
-        let credentials = credentials.filter(|c| !c.headers.is_empty() || without_userinfo(&c.origin) != c.origin);
-        if credentials.is_some() {
-            // Redirects are followed in `send` so that each hop is checked against the origin.
-            builder = builder.redirect(reqwest::redirect::Policy::none());
-        }
-
-        let client = builder
+            .tcp_keepalive(Duration::from_secs(120))
+            // Followed in `send`, which checks each hop.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| format!("Failed to build reqwest client: {}", e))?;
-        let credentials = credentials.map(|mut c| {
-            c.fallback_auth = url_auth(&client, &c.origin);
-            c.origin = without_userinfo(&c.origin);
-            c.timeout = Some(timeout);
-            Arc::new(c)
+        let mut credentials = credentials.unwrap_or_else(|| Credentials {
+            origin: None,
+            headers: HeaderMap::new(),
+            fallback_auth: None,
+            timeout: None,
         });
-        Ok(Self::Reqwest(client, retry_config, credentials))
+        if let Some(origin) = &mut credentials.origin {
+            credentials.fallback_auth = url_auth(&client, origin);
+            *origin = without_userinfo(origin);
+        }
+        credentials.timeout = Some(timeout);
+        Ok(Self::Reqwest(client, retry_config, Some(Arc::new(credentials))))
     }
 
     /// Create a headless Chrome client that launches Chrome/Chromium automatically.
@@ -347,6 +376,22 @@ impl HttpClient {
         ))
     }
 
+    /// A client that returns response bodies as sent, since browsers only return rendered markup.
+    ///
+    /// Stands in for a browser with the same retries and Basic auth from the userinfo of
+    /// `origin`, sent to that origin only. A `reqwest` client is returned as is.
+    pub(crate) fn plain_http(&self, origin: &Url) -> Result<Self, String> {
+        match self {
+            HttpClient::Reqwest(..) => Ok(self.clone()),
+            HttpClient::Fantoccini(..) | HttpClient::Chromium(..) => Self::new_reqwest_with_options(
+                PLAIN_HTTP_TIMEOUT,
+                3,
+                self.retry_config().clone(),
+                Some(Credentials::new(origin.clone(), HeaderMap::new(), None)?),
+            ),
+        }
+    }
+
     fn retry_config(&self) -> &RetryConfig {
         match self {
             HttpClient::Reqwest(_, retry_config, _) => retry_config,
@@ -366,12 +411,22 @@ impl HttpClient {
 
     /// Like [`HttpClient::fetch`], with `options` applied and a typed error.
     pub async fn fetch_with(&self, url: Url, options: FetchOptions) -> Result<Fetched, FetchError> {
+        self.fetch_gated(url, options, &NoGate).await
+    }
+
+    /// Like [`HttpClient::fetch_with`], awaiting `gate` before every request.
+    pub(crate) async fn fetch_gated(
+        &self,
+        url: Url,
+        options: FetchOptions,
+        gate: &impl RequestGate,
+    ) -> Result<Fetched, FetchError> {
         let retry_config = self.retry_config().clone();
         let mut backoff = retry_config.initial_backoff;
         let mut attempt: u32 = 0;
 
         loop {
-            match self.fetch_once(url.clone(), options).await {
+            match self.fetch_once(url.clone(), options, gate).await {
                 Ok(content) => return Ok(content),
                 Err(err) if err.is_retryable() && attempt < retry_config.max_retries => {
                     attempt += 1;
@@ -391,8 +446,13 @@ impl HttpClient {
         }
     }
 
-    async fn fetch_once(&self, url: Url, options: FetchOptions) -> Result<Fetched, FetchError> {
-        let fetched = self.fetch_raw(url.clone(), options).await?;
+    async fn fetch_once(
+        &self,
+        url: Url,
+        options: FetchOptions,
+        gate: &impl RequestGate,
+    ) -> Result<Fetched, FetchError> {
+        let fetched = self.fetch_raw(url.clone(), options, gate).await?;
         match (self, options.max_bytes) {
             (HttpClient::Reqwest(..), _) | (_, None) => Ok(fetched),
             (_, Some(max)) if fetched.content.len() <= max => Ok(fetched),
@@ -400,10 +460,10 @@ impl HttpClient {
         }
     }
 
-    async fn fetch_raw(&self, url: Url, options: FetchOptions) -> Result<Fetched, FetchError> {
+    async fn fetch_raw(&self, url: Url, options: FetchOptions, gate: &impl RequestGate) -> Result<Fetched, FetchError> {
         match self {
             HttpClient::Reqwest(client, _, credentials) => {
-                let mut response = send(client, credentials.as_deref(), &url).await?;
+                let mut response = send(client, credentials.as_deref(), &url, gate).await?;
 
                 let final_url = response.url().clone();
                 let status = response.status();
@@ -460,6 +520,7 @@ impl HttpClient {
                 })
             }
             HttpClient::Fantoccini(client, _) => {
+                gate.before_request(&url).await?;
                 let url_str = url.as_str();
                 let shown = without_userinfo(&url);
 
@@ -480,6 +541,7 @@ impl HttpClient {
                 })
             }
             HttpClient::Chromium(browser, config, _, _) => {
+                gate.before_request(&url).await?;
                 // Open a blank page first so we can register event listeners
                 // BEFORE navigating. This eliminates the race condition where
                 // networkIdle fires between the `load` event and listener
@@ -584,7 +646,7 @@ impl HttpClient {
     }
 }
 
-/// Sends a GET request, following redirects here when `credentials` are set.
+/// Sends a GET request, following redirects here so that `gate` sees every hop.
 ///
 /// Keeps what reqwest's own redirect handling provides: Basic auth from the URL's
 /// userinfo on the same origin, `Referer` (same origin only), and one timeout for all hops.
@@ -592,45 +654,46 @@ async fn send(
     client: &ReqwestClient,
     credentials: Option<&Credentials>,
     url: &Url,
+    gate: &impl RequestGate,
 ) -> Result<reqwest::Response, FetchError> {
     let failed =
         |reason: String| FetchError::network(format!("Failed to fetch URL {}: {}", without_userinfo(url), reason));
-    let Some(credentials) = credentials else {
-        return client.get(url.clone()).send().await.map_err(|e| failed(e.to_string()));
-    };
 
-    let deadline = credentials.timeout.map(|timeout| Instant::now() + timeout);
+    // Counts only time spent on requests: `gate` may wait longer than the timeout.
+    let mut remaining = credentials.and_then(|c| c.timeout);
     // A `Location` without userinfo would otherwise lose it.
     let url_auth = url_auth(client, url);
     let mut next = url.clone();
     let mut referer = None;
 
     for _ in 0..=MAX_REDIRECTS {
+        gate.before_request(&next).await?;
         let mut headers = HeaderMap::new();
         if let Some(referer) = referer.take() {
             headers.insert(REFERER, referer);
         }
         // Later inserts win: start URL userinfo, then `url`'s userinfo, then configured headers.
-        let scoped = credentials.applies_to(&next);
-        if let Some(auth) = credentials.fallback_auth.as_ref().filter(|_| scoped) {
+        let scoped = credentials.filter(|c| c.applies_to(&next));
+        if let Some(auth) = scoped.and_then(|c| c.fallback_auth.as_ref()) {
             headers.insert(AUTHORIZATION, auth.clone());
         }
         if let Some(url_auth) = url_auth.as_ref().filter(|_| is_same_origin(url, &next)) {
             headers.insert(AUTHORIZATION, url_auth.clone());
         }
-        if scoped {
-            headers.extend(credentials.headers.clone());
+        if let Some(scoped) = scoped {
+            headers.extend(scoped.headers.clone());
         }
 
         let mut request = client.get(next.clone()).headers(headers);
-        if let Some(deadline) = deadline {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+        if let Some(remaining) = remaining {
             if remaining.is_zero() {
                 return Err(failed("operation timed out".to_string()));
             }
             request = request.timeout(remaining);
         }
+        let started = Instant::now();
         let response = request.send().await.map_err(|e| failed(e.to_string()))?;
+        remaining = remaining.map(|remaining| remaining.saturating_sub(started.elapsed()));
 
         if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             return Ok(response);
@@ -649,7 +712,10 @@ async fn send(
         next = location;
     }
 
-    Err(failed("too many redirects".to_string()))
+    Err(FetchError::new(
+        FetchErrorKind::TooManyRedirects,
+        failed("too many redirects".to_string()).message,
+    ))
 }
 
 /// The Basic auth header reqwest derives from `url`'s userinfo.

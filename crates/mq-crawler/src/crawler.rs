@@ -1,4 +1,4 @@
-use crate::http_client::{FetchErrorKind, FetchOptions, HttpClient, without_userinfo};
+use crate::http_client::{FetchError, FetchErrorKind, FetchOptions, HttpClient, RequestGate, without_userinfo};
 use crate::robots::{RobotsTxt, origin_key};
 use crossbeam::queue::SegQueue;
 use dashmap::mapref::entry::Entry;
@@ -250,6 +250,9 @@ fn extract_links(html_content: &str, base_url: &Url) -> Vec<Url> {
     found_urls
 }
 
+/// Upper bound on a robots.txt `Crawl-delay`, so a site cannot stall the crawl.
+const MAX_ROBOTS_CRAWL_DELAY: Duration = Duration::from_secs(60);
+
 /// Returns whether `url`'s path and query pass the include/exclude globs.
 /// An empty include list admits every URL; exclude always wins.
 fn matches_path_filters(include: &[glob::Pattern], exclude: &[glob::Pattern], url: &Url) -> bool {
@@ -291,6 +294,8 @@ pub struct Crawler {
     output_path: Option<String>,
     result: Arc<RwLock<CrawlResult>>,
     robots_cache: Arc<DashMap<String, Arc<RobotsTxt>>>,
+    /// `http_client`, or its plain HTTP stand-in if that is a browser.
+    robots_client: HttpClient,
     to_visit: Arc<SegQueue<(Url, usize)>>,
     notify: Arc<Notify>,
     user_agent: String,
@@ -428,6 +433,7 @@ impl Crawler {
             include_patterns,
             checkpoint_interval_pages: checkpoint_interval_pages.max(1),
             checkpoint_path,
+            robots_client: http_client.plain_http(&start_url)?,
             http_client,
             to_visit: Arc::new(to_visit),
             visited: Arc::new(visited),
@@ -468,12 +474,29 @@ impl Crawler {
         }
 
         // Use the stored custom_robots_path
-        let robots = RobotsTxt::fetch(&self.http_client, url_to_check, self.custom_robots_path.as_deref()).await?;
+        let robots = RobotsTxt::fetch(&self.robots_client, url_to_check, self.custom_robots_path.as_deref()).await?;
         let arc_robots = Arc::new(robots);
 
         // Cache the result
         self.robots_cache.insert(origin, arc_robots.clone());
         Ok(arc_robots)
+    }
+
+    /// Whether robots.txt lets this crawler request `url`.
+    async fn is_allowed_by_robots(&self, url: &Url) -> Result<bool, String> {
+        match self.get_or_fetch_robots(url).await {
+            Ok(robots) => Ok(robots.is_allowed(url, &self.user_agent)),
+            Err(e) => Err(format!(
+                "Failed to fetch robots.txt for {}: {}",
+                without_userinfo(url),
+                e
+            )),
+        }
+    }
+
+    async fn skip_disallowed(&self, url: &Url) {
+        tracing::warn!("Skipping URL disallowed by robots.txt: {}", without_userinfo(url));
+        self.result.write().await.pages_skipped_robots += 1;
     }
 
     /// Statistics for the crawl so far. Call after [`Crawler::run`] for the final counts.
@@ -579,7 +602,7 @@ impl Crawler {
                     let notify_clone = self.notify.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        crawler.process_url_with_rate_limit(url, depth).await;
+                        crawler.process_url(url, depth).await;
                         active_tasks_clone.fetch_sub(1, Ordering::SeqCst);
                         // Wake the main loop so it can either spawn new tasks or
                         // detect the termination condition.
@@ -713,8 +736,8 @@ impl Crawler {
         false
     }
 
-    async fn wait_for_domain_rate_limit(&self, domain: &str) {
-        if self.crawl_delay.is_zero() {
+    async fn wait_for_domain_rate_limit(&self, domain: &str, delay: Duration) {
+        if delay.is_zero() {
             return;
         }
         loop {
@@ -725,11 +748,11 @@ impl Crawler {
             let wait = match self.domain_last_request.entry(domain.to_string()) {
                 Entry::Occupied(mut e) => {
                     let elapsed = now.duration_since(*e.get());
-                    if elapsed >= self.crawl_delay {
+                    if elapsed >= delay {
                         e.insert(now);
                         None
                     } else {
-                        Some(self.crawl_delay - elapsed)
+                        Some(delay - elapsed)
                     }
                 }
                 Entry::Vacant(e) => {
@@ -745,13 +768,6 @@ impl Crawler {
         }
     }
 
-    async fn process_url_with_rate_limit(&self, url: Url, depth: usize) {
-        if let Some(domain) = url.host_str() {
-            self.wait_for_domain_rate_limit(domain).await;
-        }
-        self.process_url(url, depth).await;
-    }
-
     async fn process_url(&self, current_url: Url, current_depth: usize) {
         // Browser clients keep userinfo in URLs, so messages use this instead.
         let shown = without_userinfo(&current_url);
@@ -764,25 +780,14 @@ impl Crawler {
         }
 
         // URL is already marked as visited in run_parallel, no need to check again
-        let robots_rules = match self.get_or_fetch_robots(&current_url).await {
-            Ok(rules) => rules,
-            Err(e) => {
-                tracing::error!("Failed to fetch robots.txt for {}: {}", shown, e);
-                self.result
-                    .write()
-                    .await
-                    .record_failure(format!("Failed to fetch robots.txt for {}: {}", shown, e));
+        match self.is_allowed_by_robots(&current_url).await {
+            Ok(true) => {}
+            Ok(false) => return self.skip_disallowed(&current_url).await,
+            Err(message) => {
+                tracing::error!("{}", message);
+                self.result.write().await.record_failure(message);
                 return;
             }
-        };
-
-        if !robots_rules.is_allowed(&current_url, &self.user_agent) {
-            tracing::warn!("Skipping URL disallowed by robots.txt: {}", shown);
-            {
-                let mut result = self.result.write().await;
-                result.pages_skipped_robots += 1;
-            }
-            return;
         }
 
         let fetch_options = FetchOptions {
@@ -790,11 +795,27 @@ impl Crawler {
             max_bytes: self.max_response_bytes,
         };
         let requested_url = current_url.clone();
-        match self.http_client.fetch_with(current_url.clone(), fetch_options).await {
+        match self
+            .http_client
+            .fetch_gated(current_url.clone(), fetch_options, self)
+            .await
+        {
             Ok(fetched) => {
                 let html_content = fetched.content;
                 // Resolve links and name output after the URL actually served, not the requested one.
                 let current_url = fetched.final_url;
+                // Browser clients follow redirects before the gate can check them.
+                if current_url != requested_url {
+                    match self.is_allowed_by_robots(&current_url).await {
+                        Ok(true) => {}
+                        Ok(false) => return self.skip_disallowed(&current_url).await,
+                        Err(message) => {
+                            tracing::error!("{}", message);
+                            self.result.write().await.record_failure(message);
+                            return;
+                        }
+                    }
+                }
                 if current_url != requested_url
                     && requested_url != self.start_url
                     && !matches_path_filters(&self.include_patterns, &self.exclude_patterns, &current_url)
@@ -896,6 +917,10 @@ impl Crawler {
                     }
                 }
             }
+            Err(e) if e.kind == FetchErrorKind::Disallowed => {
+                tracing::warn!("Skipping {}: {}", shown, e);
+                self.result.write().await.pages_skipped_robots += 1;
+            }
             Err(e) if e.kind == FetchErrorKind::NotHtml => {
                 tracing::warn!("Skipping {}: {}", shown, e);
                 let mut result = self.result.write().await;
@@ -991,6 +1016,29 @@ impl Crawler {
             handle
                 .flush()
                 .map_err(|e| format!("Failed to flush stdout after writing markdown: {}", e))?;
+        }
+        Ok(())
+    }
+}
+
+impl RequestGate for Crawler {
+    async fn before_request(&self, url: &Url) -> Result<(), FetchError> {
+        let shown = without_userinfo(url);
+        let robots = self
+            .get_or_fetch_robots(url)
+            .await
+            .map_err(|e| FetchError::network(format!("Failed to fetch robots.txt for {}: {}", shown, e)))?;
+        if !robots.is_allowed(url, &self.user_agent) {
+            return Err(FetchError::new(
+                FetchErrorKind::Disallowed,
+                format!("{} is disallowed by robots.txt", shown),
+            ));
+        }
+
+        if let Some(domain) = url.host_str() {
+            let requested = robots.crawl_delay(&self.user_agent).unwrap_or_default();
+            let delay = self.crawl_delay.max(requested.min(MAX_ROBOTS_CRAWL_DELAY));
+            self.wait_for_domain_rate_limit(domain, delay).await;
         }
         Ok(())
     }
@@ -2169,5 +2217,89 @@ mod tests {
         assert_eq!(files.len(), 3);
         assert!(files.iter().any(|c| c.contains("from-slash-a-b")));
         assert!(files.iter().any(|c| c.contains("from-ab")));
+    }
+
+    /// Serves canned responses in order and records when each request for a page arrived.
+    async fn timed_server(
+        robots: &'static str,
+        responses: Vec<&'static str>,
+    ) -> (Url, Arc<std::sync::Mutex<Vec<Instant>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let arrivals = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = arrivals.clone();
+        tokio::spawn(async move {
+            let mut responses = responses.into_iter();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                }
+                let response = if request.starts_with(b"GET /robots.txt ") {
+                    format!("200 OK\r\nContent-Length: {}\r\n\r\n{}", robots.len(), robots)
+                } else {
+                    recorded.lock().unwrap().push(Instant::now());
+                    format!("{}\r\nContent-Length: 0\r\n\r\n", responses.next().unwrap())
+                };
+                let response = format!("HTTP/1.1 {}", response.replacen("\r\n", "\r\nConnection: close\r\n", 1));
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        (url, arrivals)
+    }
+
+    /// The client timeout is shorter than the delay, so waiting must not count towards it.
+    #[rstest]
+    #[case::redirect("302 Found\r\nLocation: /home")]
+    #[case::retry("429 Too Many Requests")]
+    #[tokio::test]
+    async fn test_crawl_delay_applies_to_every_request(#[case] first: &'static str) {
+        let delay = Duration::from_millis(1500);
+        let (start_url, arrivals) = timed_server(
+            "User-agent: *\nCrawl-delay: 1.5",
+            vec![first, "200 OK\r\nContent-Type: text/html"],
+        )
+        .await;
+        let retry = crate::http_client::RetryConfig {
+            initial_backoff: Duration::from_millis(1),
+            ..Default::default()
+        };
+        let client = HttpClient::new_reqwest_with_options(1.0, 3, retry, None).unwrap();
+        let options = CrawlerOptions {
+            crawl_delay_secs: 0.0,
+            ..Default::default()
+        };
+        let mut crawler = Crawler::new(client, start_url, options).await.unwrap();
+        crawler.run().await.unwrap();
+
+        assert_eq!(crawler.stats().await.pages_crawled, 1);
+        let arrivals = arrivals.lock().unwrap();
+        assert_eq!(arrivals.len(), 2);
+        // Arrival times lag the send times slightly.
+        assert!(arrivals[1] - arrivals[0] >= delay - Duration::from_millis(200));
+    }
+
+    #[tokio::test]
+    async fn test_crawl_does_not_follow_redirect_to_disallowed_path() {
+        let (start_url, arrivals) = timed_server(
+            "User-agent: *\nDisallow: /private/",
+            vec!["302 Found\r\nLocation: /private/a"],
+        )
+        .await;
+        let mut crawler = Crawler::new(
+            HttpClient::new_reqwest(30.0).unwrap(),
+            start_url,
+            CrawlerOptions::default(),
+        )
+        .await
+        .unwrap();
+        crawler.run().await.unwrap();
+
+        let stats = crawler.stats().await;
+        assert_eq!(stats.pages_skipped_robots, 1);
+        assert_eq!(stats.pages_failed, 0);
+        assert_eq!(arrivals.lock().unwrap().len(), 1);
     }
 }

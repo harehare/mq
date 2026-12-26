@@ -98,7 +98,6 @@ rayon = "1.11.0"
 ignore = "0.4.31"
 regex = {version = "1.13", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case", "unicode-gencat", "unicode-script"]}
 reqwest = {version = "0.13"}
-robots_txt = "0.7"
 rstest = "0.29.0"
 hashbrown = {version = "0.17.1", default-features = false}
 rustc-hash = "2.1.2"

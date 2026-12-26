@@ -219,7 +219,15 @@ mq-crawl --robots-path ./custom-robots.txt https://example.com
 mq-crawl --robots-path file:///etc/robots.txt https://example.com
 ```
 
-robots.txt is fetched per origin (scheme, host and port) and follows RFC 9309: a `4xx` response (except `429`) allows everything, while an unreachable file or a `5xx`/`429` response disallows everything.
+robots.txt is fetched per origin (scheme, host and port) and follows RFC 9309: a `4xx` response (except `429`) allows everything, while an unreachable file, a `5xx`/`429` response or a file over 1 MiB disallows everything.
+
+It is always fetched over plain HTTP, even with `--headless` or `-U/--webdriver-url`, so the machine running `mq-crawl` must be able to reach the site. If only a remote WebDriver can, pass a local file with `--robots-path`.
+
+The longest matching `Allow`/`Disallow` rule wins (`Allow` on a tie). `*` and `$` are supported, and rules are matched against the path and query. Groups named `mq-crawler`, `mq crawler` or `mq` apply in that order of preference, otherwise the `*` group.
+
+A `Crawl-delay` longer than `--crawl-delay` is used instead, up to 60 seconds.
+
+Redirect targets are checked against robots.txt too, and the delay applies to every page request, including redirects and retries. Browser-based fetching (headless Chrome or WebDriver) follows redirects on its own: the delay does not apply to them, and a page that ends up on a disallowed URL is discarded after loading.
 
 ### Response Limits
 

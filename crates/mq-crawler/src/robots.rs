@@ -1,12 +1,18 @@
-use crate::http_client::{FetchErrorKind, HttpClient};
-use robots_txt::{Robots, matcher::SimpleMatcher};
+use crate::http_client::{FetchErrorKind, FetchOptions, HttpClient};
+use rules::Rules;
 use std::path::Path;
+use std::time::Duration;
 use url::Url;
+
+mod rules;
+
+/// Upper bound on a fetched robots.txt. RFC 9309 requires at least 500 KiB.
+const MAX_ROBOTS_BYTES: usize = 1024 * 1024;
 
 /// What a site's robots.txt permits.
 #[derive(Debug)]
 enum Policy {
-    Rules(String),
+    Rules(Rules),
     AllowAll,
     DisallowAll,
 }
@@ -31,7 +37,9 @@ impl RobotsTxt {
     /// Otherwise, it uses `/robots.txt` on the same scheme, host and port.
     ///
     /// Follows RFC 9309: a `4xx` response (other than `429`) means no rules apply,
-    /// while an unreachable file or a `5xx` response disallows everything.
+    /// while an unreachable file, a `5xx` response or a file over 1 MiB disallows everything.
+    ///
+    /// Browser clients fetch it over plain HTTP too, with the userinfo of `target_url` as Basic auth.
     pub async fn fetch(
         http_client: &HttpClient,
         target_url: &Url,
@@ -59,10 +67,18 @@ impl RobotsTxt {
 
         tracing::info!("Fetching robots.txt from: {}", robots_url);
 
-        let policy = match http_client.fetch_with(robots_url, Default::default()).await {
+        let options = FetchOptions {
+            max_bytes: Some(MAX_ROBOTS_BYTES),
+            ..Default::default()
+        };
+        let policy = match http_client
+            .plain_http(target_url)?
+            .fetch_with(robots_url, options)
+            .await
+        {
             Ok(response) => {
                 tracing::debug!("robots.txt content for {}:\n{}", origin, response.content);
-                Policy::Rules(response.content)
+                Policy::Rules(Rules::parse(&response.content))
             }
             Err(e) => match e.kind {
                 FetchErrorKind::Status(code) if (400..500).contains(&code) && code != 429 => {
@@ -70,7 +86,7 @@ impl RobotsTxt {
                     Policy::AllowAll
                 }
                 _ => {
-                    tracing::warn!("robots.txt for {} is unreachable ({}), disallowing all.", origin, e);
+                    tracing::warn!("robots.txt for {} is unusable ({}), disallowing all.", origin, e);
                     Policy::DisallowAll
                 }
             },
@@ -84,7 +100,7 @@ impl RobotsTxt {
             .map_err(|e| format!("Failed to read robots.txt file '{}': {}", path.display(), e))?;
         tracing::info!("Using robots.txt from local file: {}", path.display());
         Ok(RobotsTxt {
-            policy: Policy::Rules(text),
+            policy: Policy::Rules(Rules::parse(&text)),
             origin,
         })
     }
@@ -104,11 +120,21 @@ impl RobotsTxt {
         match &self.policy {
             Policy::AllowAll => true,
             Policy::DisallowAll => false,
-            Policy::Rules(text) => {
-                let robots = Robots::from_str_lossy(text);
-                let section = robots.choose_section(user_agent);
-                SimpleMatcher::new(&section.rules).check_path(url_to_check.path())
+            Policy::Rules(rules) => {
+                let target = match url_to_check.query() {
+                    Some(query) => format!("{}?{}", url_to_check.path(), query),
+                    None => url_to_check.path().to_string(),
+                };
+                rules.is_allowed(&target, user_agent)
             }
+        }
+    }
+
+    /// The `Crawl-delay` requested for `user_agent`, if any.
+    pub fn crawl_delay(&self, user_agent: &str) -> Option<Duration> {
+        match &self.policy {
+            Policy::Rules(rules) => rules.crawl_delay(user_agent),
+            Policy::AllowAll | Policy::DisallowAll => None,
         }
     }
 }
@@ -117,7 +143,10 @@ impl RobotsTxt {
 mod tests {
     use super::*;
     use crate::http_client::RetryConfig;
-    use httpmock::{Method::GET, MockServer};
+    use httpmock::{
+        Method::{GET, POST},
+        MockServer,
+    };
     use std::sync::Once;
     use tokio::runtime::Runtime;
 
@@ -136,7 +165,7 @@ mod tests {
     }
 
     fn robots_with_rules(rules: &str) -> RobotsTxt {
-        robots_with(Policy::Rules(rules.to_string()))
+        robots_with(Policy::Rules(Rules::parse(rules)))
     }
 
     fn no_retry_client() -> HttpClient {
@@ -187,7 +216,7 @@ mod tests {
             let robots = RobotsTxt::fetch(&http_client, &url, None).await.unwrap();
 
             assert_eq!(robots.origin, format!("http://{}", server.address()));
-            assert!(matches!(&robots.policy, Policy::Rules(text) if text == robots_body));
+            assert!(!robots.is_allowed(&url.join("/private/x").unwrap(), "*"));
             mock.assert_async().await;
         });
     }
@@ -260,6 +289,67 @@ mod tests {
     }
 
     #[test]
+    fn test_fetch_oversized_disallows_all() {
+        init_tracing();
+        let rt = Runtime::new().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.method(GET).path("/robots.txt");
+                    then.status(200).body("#".repeat(MAX_ROBOTS_BYTES + 1));
+                })
+                .await;
+
+            let url = Url::parse(&format!("http://{}", server.address())).unwrap();
+            let robots = RobotsTxt::fetch(&no_retry_client(), &url, None).await.unwrap();
+
+            assert!(matches!(robots.policy, Policy::DisallowAll));
+        });
+    }
+
+    #[test]
+    fn test_fetch_with_browser_client_uses_raw_response() {
+        init_tracing();
+        let rt = Runtime::new().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start_async().await;
+            // Just enough WebDriver to connect; navigating would fail.
+            server
+                .mock_async(|when, then| {
+                    when.method(POST).path("/session");
+                    then.status(200)
+                        .header("content-type", "application/json")
+                        .body(r#"{"value":{"sessionId":"1","capabilities":{}}}"#);
+                })
+                .await;
+            let rules = "User-agent: *\nDisallow: /private\n#";
+            let robots_mock = server
+                .mock_async(|when, then| {
+                    when.method(GET)
+                        .path("/robots.txt")
+                        .header("authorization", "Basic dXNlcjpwYXNz");
+                    then.status(200)
+                        .body(format!("{rules}{}", "&".repeat(MAX_ROBOTS_BYTES - rules.len())));
+                })
+                .await;
+
+            let browser = fantoccini::ClientBuilder::rustls()
+                .unwrap()
+                .connect(&server.base_url())
+                .await
+                .unwrap();
+            let client = HttpClient::Fantoccini(browser, RetryConfig::disabled());
+            let url = Url::parse(&format!("http://user:pass@{}/", server.address())).unwrap();
+            let robots = RobotsTxt::fetch(&client, &url, None).await.unwrap();
+
+            robots_mock.assert_async().await;
+            assert!(robots.is_allowed(&url.join("/ok").unwrap(), "*"));
+            assert!(!robots.is_allowed(&url.join("/private").unwrap(), "*"));
+        });
+    }
+
+    #[test]
     fn test_fetch_too_many_requests_disallows_all() {
         init_tracing();
         let rt = Runtime::new().unwrap();
@@ -316,7 +406,7 @@ mod tests {
             let url = Url::parse(&format!("http://{}", server.address())).unwrap();
             let robots = RobotsTxt::fetch(&http_client, &url, Some(&custom_url)).await.unwrap();
 
-            assert!(matches!(&robots.policy, Policy::Rules(text) if text == robots_body));
+            assert!(!robots.is_allowed(&url.join("/foo/x").unwrap(), "*"));
             mock.assert_async().await;
         });
     }
