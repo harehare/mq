@@ -461,6 +461,10 @@ impl<Inner: Io> Io for SandboxedIo<Inner> {
         self.inner.write_stderr(text)
     }
 
+    fn sleep(&self, duration: std::time::Duration) -> Result<(), IoError> {
+        self.inner.sleep(duration)
+    }
+
     fn read_stdin_line(&self) -> Result<String, IoError> {
         self.inner.read_stdin_line()
     }

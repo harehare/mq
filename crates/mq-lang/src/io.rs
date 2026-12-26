@@ -372,6 +372,12 @@ pub trait Io: std::fmt::Debug + IoSyncBound + 'static {
         process_stderr(text)
     }
 
+    /// Backs `sleep`. Blocks for `duration`. The default sleeps the thread, or fails on hosts
+    /// that cannot block (wasm).
+    fn sleep(&self, duration: std::time::Duration) -> Result<(), IoError> {
+        process_sleep(duration)
+    }
+
     /// Backs `input`. Defaults to the process stdin, without the trailing newline.
     fn read_stdin_line(&self) -> Result<String, IoError> {
         process_stdin_line()
@@ -449,6 +455,19 @@ pub(crate) fn process_is_terminal(stream: StdStream) -> bool {
             StdStream::Stdout => std::io::stdout().is_terminal(),
             StdStream::Stderr => std::io::stderr().is_terminal(),
         }
+    }
+}
+
+pub(crate) fn process_sleep(duration: std::time::Duration) -> Result<(), IoError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = duration;
+        Err(IoError::Other(Cow::Borrowed("sleep is not supported on this platform")))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::sleep(duration);
+        Ok(())
     }
 }
 
