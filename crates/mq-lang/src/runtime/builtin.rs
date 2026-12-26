@@ -230,7 +230,17 @@ fn partial_impl(
 #[mq_macros::mq_fn(name = "halt", params = Fixed(1))]
 fn halt_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
-        [RuntimeValue::Number(exit_code)] => Err(Error::Halt(exit_code.value() as i32)),
+        [RuntimeValue::Number(exit_code)] => {
+            let code = exit_code.value();
+            // Only the low 8 bits of an exit status reach the parent on Unix.
+            if code.fract() == 0.0 && (0.0..=255.0).contains(&code) {
+                Err(Error::Halt(code as i32))
+            } else {
+                Err(Error::Runtime(format!(
+                    "{ident}: exit code must be an integer from 0 to 255, got {exit_code}"
+                )))
+            }
+        }
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
         _ => Err(invalid_arity(ident, 1, args.len())),
     }

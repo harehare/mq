@@ -46,6 +46,7 @@ pub fn create_gzip_file(name: &str, content: &str) -> (PathBuf, PathBuf) {
 #[case::nonzero("halt(3)", 3, "")]
 #[case::zero(r#"print("hi") | halt(0)"#, 0, "hi\n")]
 #[case::inside_try("try: halt(4) catch: 0", 4, "")]
+#[case::max("halt(255)", 255, "")]
 fn test_cli_halt_exits_with_code(#[case] query: &str, #[case] code: i32, #[case] stdout: &str) {
     cargo::cargo_bin_cmd!("mq")
         .args(["-I", "null", query])
@@ -53,6 +54,19 @@ fn test_cli_halt_exits_with_code(#[case] query: &str, #[case] code: i32, #[case]
         .code(code)
         .stdout(stdout.to_owned())
         .stderr("");
+}
+
+#[rstest]
+#[case::too_large("halt(256)")]
+#[case::negative("halt(-1)")]
+#[case::fraction("halt(1.5)")]
+#[case::nan("halt(nan())")]
+#[case::infinite("halt(infinite())")]
+fn test_cli_halt_rejects_codes_outside_exit_status_range(#[case] query: &str) {
+    let assert = cargo::cargo_bin_cmd!("mq").args(["-I", "null", query]).assert().code(5);
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr);
+    // The diagnostic wraps the message, so only its start is stable.
+    assert!(stderr.contains("exit code must be"), "{stderr}");
 }
 
 #[rstest]
