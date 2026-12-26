@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use bimap::BiMap;
 use rustc_hash::FxHashSet;
-use tower_lsp_server::ls_types::{self, Location, OneOf, Position, Range, SymbolKind, SymbolTag, WorkspaceSymbol};
+use tower_lsp_server::ls_types::{Location, OneOf, Position, Range, SymbolKind, SymbolTag, WorkspaceSymbol};
 use url::Url;
+
+use crate::uri::to_uri;
 
 /// Maximum number of symbols returned for an empty query.
 const EMPTY_QUERY_LIMIT: usize = 1000;
@@ -19,6 +20,11 @@ pub(crate) fn disk_symbols(
     query: &str,
     remaining: usize,
 ) -> Vec<WorkspaceSymbol> {
+    // Compared as paths, since clients and `Url` percent-encode differently.
+    let open = open
+        .iter()
+        .filter_map(|url| Url::parse(url).ok()?.to_file_path().ok())
+        .collect::<FxHashSet<_>>();
     let mut files = Vec::new();
     let mut seen = FxHashSet::default();
     for root in roots {
@@ -31,10 +37,10 @@ pub(crate) fn disk_symbols(
             break;
         }
         let Ok(path) = std::path::absolute(&path) else { continue };
-        let Ok(url) = Url::from_file_path(&path) else { continue };
-        if open.contains(url.as_str()) {
+        if open.contains(&path) {
             continue;
         }
+        let Ok(url) = Url::from_file_path(&path) else { continue };
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -121,7 +127,7 @@ pub(crate) fn collect(
                 },
                 container_name: None,
                 location: OneOf::Left(Location {
-                    uri: ls_types::Uri::from_str(url).unwrap(),
+                    uri: to_uri(&Url::parse(url).ok()?)?,
                     range: Range {
                         start: Position {
                             line: text_range.start.line - 1,
@@ -186,6 +192,25 @@ mod tests {
         let mut files = Vec::new();
         collect_mq_files(dir.path(), &mut files, &mut FxHashSet::default());
         assert_eq!(files, vec![dir.path().join("main.mq")]);
+    }
+
+    #[rstest::rstest]
+    #[case::brackets("[id].mq", "%5Bid%5D.mq")]
+    #[case::caret("a^b.mq", "a%5Eb.mq")]
+    fn test_disk_symbols_escapes_uri(#[case] file_name: &str, #[case] encoded: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(file_name);
+        std::fs::write(&path, "def escaped(): 1;").unwrap();
+        let roots = vec![dir.path().to_path_buf()];
+
+        let symbols = disk_symbols(&roots, &FxHashSet::default(), "escaped", 10);
+        let OneOf::Left(location) = &symbols[0].location else {
+            panic!("expected a location");
+        };
+        assert!(location.uri.as_str().ends_with(encoded));
+
+        let open = std::iter::once(location.uri.as_str().to_string()).collect();
+        assert!(disk_symbols(&roots, &open, "escaped", 10).is_empty());
     }
 
     #[test]

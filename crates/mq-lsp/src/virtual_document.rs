@@ -3,6 +3,8 @@ use std::{path::Path, str::FromStr};
 use tower_lsp_server::ls_types::Uri;
 use url::Url;
 
+use crate::uri::to_uri;
+
 /// URI scheme for the built-in sources that have no file on disk.
 pub(crate) const SCHEME: &str = "mq-std";
 const BUILTIN: &str = "builtin";
@@ -16,14 +18,14 @@ pub(crate) fn uri_for_source(hir: &mq_hir::Hir, source_id: mq_hir::SourceId) -> 
     let url = hir.url_by_source(&source_id)?;
     match standard_module_name(url) {
         Some(name) => virtual_uri(name),
-        None => Uri::from_str(url.as_ref()).ok(),
+        None => to_uri(url),
     }
 }
 
 /// Returns true if `uri` points at a document that can be opened.
 pub(crate) fn is_openable(uri: &Uri) -> bool {
     match Url::parse(uri.as_str()) {
-        Ok(url) if url.scheme() == "file" => Path::new(url.path()).exists(),
+        Ok(url) if url.scheme() == "file" => url.to_file_path().is_ok_and(|path| path.exists()),
         Ok(_) => true,
         Err(_) => false,
     }

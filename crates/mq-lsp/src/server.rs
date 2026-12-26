@@ -1,6 +1,5 @@
 use crate::lock::RwLockExt;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::RwLock;
 
@@ -12,6 +11,7 @@ use url::Url;
 
 use crate::error::LspError;
 use crate::position::{LineIndex, lsp_range};
+use crate::uri::to_uri;
 use crate::{
     capabilities, code_action, completions, document_highlight, document_link, document_symbol, execute_command,
     folding_range, goto_definition, hover, inlay_hints, references, rename, selection_range, semantic_tokens,
@@ -23,10 +23,6 @@ use tower_lsp_server::{Client, LanguageServer, LspService, Server, jsonrpc, ls_t
 fn to_url(uri: &ls_types::Uri) -> jsonrpc::Result<Url> {
     Url::parse(uri.as_str())
         .map_err(|e| jsonrpc::Error::invalid_params(format!("invalid document URI `{}`: {e}", uri.as_str())))
-}
-
-fn to_uri(uri: &Url) -> Option<ls_types::Uri> {
-    ls_types::Uri::from_str(uri.as_ref()).ok()
 }
 
 /// End position of `text` in UTF-16 columns.

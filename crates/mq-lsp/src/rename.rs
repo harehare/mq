@@ -1,10 +1,12 @@
 use crate::lock::RwLockExt;
 use std::sync::RwLock;
-use std::{collections::HashMap, str::FromStr, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use bimap::BiMap;
 use tower_lsp_server::ls_types::{self, Position, PrepareRenameResponse, Range, TextEdit, WorkspaceEdit};
 use url::Url;
+
+use crate::uri::to_uri;
 
 fn to_range(text_range: mq_syntax::Range) -> Range {
     Range::new(
@@ -161,7 +163,7 @@ fn rename(
         let Some(file_url) = source_map.get_by_right(&source_id) else {
             continue;
         };
-        let Ok(uri) = ls_types::Uri::from_str(file_url) else {
+        let Some(uri) = Url::parse(file_url).ok().as_ref().and_then(to_uri) else {
             continue;
         };
 
