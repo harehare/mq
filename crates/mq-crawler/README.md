@@ -221,6 +221,10 @@ mq-crawl --robots-path file:///etc/robots.txt https://example.com
 
 robots.txt is fetched per origin (scheme, host and port) and follows RFC 9309: a `4xx` response (except `429`) allows everything, while an unreachable file or a `5xx`/`429` response disallows everything.
 
+The longest matching `Allow`/`Disallow` rule wins (`Allow` on a tie). `*` and `$` are supported, and rules are matched against the path and query. Groups named `mq-crawler`, `mq crawler` or `mq` apply in that order of preference, otherwise the `*` group.
+
+A `Crawl-delay` longer than `--crawl-delay` is used instead, up to 60 seconds.
+
 ### Response Limits
 
 ```bash

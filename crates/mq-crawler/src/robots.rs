@@ -1,12 +1,15 @@
 use crate::http_client::{FetchErrorKind, HttpClient};
-use robots_txt::{Robots, matcher::SimpleMatcher};
+use rules::Rules;
 use std::path::Path;
+use std::time::Duration;
 use url::Url;
+
+mod rules;
 
 /// What a site's robots.txt permits.
 #[derive(Debug)]
 enum Policy {
-    Rules(String),
+    Rules(Rules),
     AllowAll,
     DisallowAll,
 }
@@ -62,7 +65,7 @@ impl RobotsTxt {
         let policy = match http_client.fetch_with(robots_url, Default::default()).await {
             Ok(response) => {
                 tracing::debug!("robots.txt content for {}:\n{}", origin, response.content);
-                Policy::Rules(response.content)
+                Policy::Rules(Rules::parse(&response.content))
             }
             Err(e) => match e.kind {
                 FetchErrorKind::Status(code) if (400..500).contains(&code) && code != 429 => {
@@ -84,7 +87,7 @@ impl RobotsTxt {
             .map_err(|e| format!("Failed to read robots.txt file '{}': {}", path.display(), e))?;
         tracing::info!("Using robots.txt from local file: {}", path.display());
         Ok(RobotsTxt {
-            policy: Policy::Rules(text),
+            policy: Policy::Rules(Rules::parse(&text)),
             origin,
         })
     }
@@ -104,11 +107,21 @@ impl RobotsTxt {
         match &self.policy {
             Policy::AllowAll => true,
             Policy::DisallowAll => false,
-            Policy::Rules(text) => {
-                let robots = Robots::from_str_lossy(text);
-                let section = robots.choose_section(user_agent);
-                SimpleMatcher::new(&section.rules).check_path(url_to_check.path())
+            Policy::Rules(rules) => {
+                let target = match url_to_check.query() {
+                    Some(query) => format!("{}?{}", url_to_check.path(), query),
+                    None => url_to_check.path().to_string(),
+                };
+                rules.is_allowed(&target, user_agent)
             }
+        }
+    }
+
+    /// The `Crawl-delay` requested for `user_agent`, if any.
+    pub fn crawl_delay(&self, user_agent: &str) -> Option<Duration> {
+        match &self.policy {
+            Policy::Rules(rules) => rules.crawl_delay(user_agent),
+            Policy::AllowAll | Policy::DisallowAll => None,
         }
     }
 }
@@ -136,7 +149,7 @@ mod tests {
     }
 
     fn robots_with_rules(rules: &str) -> RobotsTxt {
-        robots_with(Policy::Rules(rules.to_string()))
+        robots_with(Policy::Rules(Rules::parse(rules)))
     }
 
     fn no_retry_client() -> HttpClient {
@@ -187,7 +200,7 @@ mod tests {
             let robots = RobotsTxt::fetch(&http_client, &url, None).await.unwrap();
 
             assert_eq!(robots.origin, format!("http://{}", server.address()));
-            assert!(matches!(&robots.policy, Policy::Rules(text) if text == robots_body));
+            assert!(!robots.is_allowed(&url.join("/private/x").unwrap(), "*"));
             mock.assert_async().await;
         });
     }
@@ -316,7 +329,7 @@ mod tests {
             let url = Url::parse(&format!("http://{}", server.address())).unwrap();
             let robots = RobotsTxt::fetch(&http_client, &url, Some(&custom_url)).await.unwrap();
 
-            assert!(matches!(&robots.policy, Policy::Rules(text) if text == robots_body));
+            assert!(!robots.is_allowed(&url.join("/foo/x").unwrap(), "*"));
             mock.assert_async().await;
         });
     }

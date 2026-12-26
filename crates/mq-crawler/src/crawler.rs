@@ -250,6 +250,9 @@ fn extract_links(html_content: &str, base_url: &Url) -> Vec<Url> {
     found_urls
 }
 
+/// Upper bound on a robots.txt `Crawl-delay`, so a site cannot stall the crawl.
+const MAX_ROBOTS_CRAWL_DELAY: Duration = Duration::from_secs(60);
+
 /// Returns whether `url`'s path and query pass the include/exclude globs.
 /// An empty include list admits every URL; exclude always wins.
 fn matches_path_filters(include: &[glob::Pattern], exclude: &[glob::Pattern], url: &Url) -> bool {
@@ -579,7 +582,7 @@ impl Crawler {
                     let notify_clone = self.notify.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        crawler.process_url_with_rate_limit(url, depth).await;
+                        crawler.process_url(url, depth).await;
                         active_tasks_clone.fetch_sub(1, Ordering::SeqCst);
                         // Wake the main loop so it can either spawn new tasks or
                         // detect the termination condition.
@@ -713,8 +716,8 @@ impl Crawler {
         false
     }
 
-    async fn wait_for_domain_rate_limit(&self, domain: &str) {
-        if self.crawl_delay.is_zero() {
+    async fn wait_for_domain_rate_limit(&self, domain: &str, delay: Duration) {
+        if delay.is_zero() {
             return;
         }
         loop {
@@ -725,11 +728,11 @@ impl Crawler {
             let wait = match self.domain_last_request.entry(domain.to_string()) {
                 Entry::Occupied(mut e) => {
                     let elapsed = now.duration_since(*e.get());
-                    if elapsed >= self.crawl_delay {
+                    if elapsed >= delay {
                         e.insert(now);
                         None
                     } else {
-                        Some(self.crawl_delay - elapsed)
+                        Some(delay - elapsed)
                     }
                 }
                 Entry::Vacant(e) => {
@@ -743,13 +746,6 @@ impl Crawler {
                 Some(dur) => sleep(dur).await,
             }
         }
-    }
-
-    async fn process_url_with_rate_limit(&self, url: Url, depth: usize) {
-        if let Some(domain) = url.host_str() {
-            self.wait_for_domain_rate_limit(domain).await;
-        }
-        self.process_url(url, depth).await;
     }
 
     async fn process_url(&self, current_url: Url, current_depth: usize) {
@@ -783,6 +779,12 @@ impl Crawler {
                 result.pages_skipped_robots += 1;
             }
             return;
+        }
+
+        if let Some(domain) = current_url.host_str() {
+            let requested = robots_rules.crawl_delay(&self.user_agent).unwrap_or_default();
+            let delay = self.crawl_delay.max(requested.min(MAX_ROBOTS_CRAWL_DELAY));
+            self.wait_for_domain_rate_limit(domain, delay).await;
         }
 
         let fetch_options = FetchOptions {

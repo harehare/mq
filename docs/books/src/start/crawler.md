@@ -5,7 +5,7 @@ mq-crawler is a web crawler that fetches HTML content from websites, converts it
 ## Key Features
 
 - **HTML to Markdown conversion**: Automatically converts crawled HTML pages to clean Markdown
-- **robots.txt compliance**: Respects robots.txt rules per origin (including non-default ports), following RFC 9309 for missing or unreachable files
+- **robots.txt compliance**: Respects robots.txt rules per origin (including non-default ports), following RFC 9309 (longest match, `*` and `$`, path and query) and honouring `Crawl-delay` up to 60 seconds
 - **mq-lang integration**: Processes content with mq-lang queries for filtering and transformation
 - **Configurable crawling**: Customizable delays, domain restrictions, and link discovery
 - **Flexible output**: Save to files or output to stdout
