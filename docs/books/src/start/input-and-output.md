@@ -141,6 +141,8 @@ A Markdown node is written as its Markdown source. For its plain text, use `-F t
 
 `-F html` renders the result as HTML.
 
+Table rows shorter than the header are filled with empty cells, up to 65,536 per document. Rows after that end at their last cell.
+
 ### Callouts
 
 A block quote that starts with `[!TYPE]` is a callout. It becomes a `div` with the class `callout` and the type in `data-callout`. A fold marker (`-` or `+`) makes it a `details` element instead, open when the marker is `+`.

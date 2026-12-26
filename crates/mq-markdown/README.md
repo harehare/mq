@@ -26,6 +26,8 @@ The examples that do not match are intentional differences, not parse failures:
 
 Nesting is bounded (128 levels for block containers and inline emphasis), so a hostile document cannot exhaust the stack.
 
+`to_html` fills short table rows with at most 65,536 empty cells per document. Rows after that end at their last cell, so a small document cannot produce a huge table.
+
 ## Performance
 
 Rough numbers from a `--release` build, median of 31 runs for the small inputs and 7 for the large one. The `parse` column is `str::parse::<Markdown>()`, `to_html` renders an already parsed document, and `to_string` writes it back as Markdown.
