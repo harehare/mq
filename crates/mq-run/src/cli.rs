@@ -43,6 +43,7 @@ mod text_input;
 
 /// A file's query prefix and, for a `.mqc` program, its input format.
 type ProgramKey = (Option<String>, Option<String>);
+type PartialContents = (Vec<(Option<PathBuf>, ContentData)>, Vec<miette::Report>);
 
 /// Programs prepared for one engine, reused across its inputs.
 #[derive(Default)]
@@ -3134,7 +3135,12 @@ impl Cli {
     fn process_batch(&self) -> Result<(), miette::Error> {
         let query = self.get_query()?;
         self.precompile_before_stdin(&query)?;
-        let files = self.read_contents()?;
+        let (files, mut read_errors) = self.read_contents_partial()?;
+        if files.is_empty()
+            && let Some(err) = Self::drain_read_errors(&mut read_errors)
+        {
+            return Err(err);
+        }
         // Checked for every file first, so a later one cannot fail after an earlier one is rewritten.
         for (file, _) in &files {
             self.check_section_input(file)?;
@@ -3174,7 +3180,22 @@ impl Cli {
             }
         }
 
+        if let Some(err) = Self::drain_read_errors(&mut read_errors) {
+            return Err(err);
+        }
+
         Ok(())
+    }
+
+    /// Prints all but the first read error and returns the first, leaving `errors` empty.
+    fn drain_read_errors(errors: &mut Vec<miette::Report>) -> Option<miette::Report> {
+        let mut iter = std::mem::take(errors).into_iter();
+        let first = iter.next()?;
+        let mut stderr = io::stderr().lock();
+        for err in iter {
+            let _ = Self::write_human_error(&mut stderr, &err);
+        }
+        Some(first)
     }
 
     /// Rejects inputs `--in-place` cannot write back to, before any file is modified.
@@ -3761,20 +3782,38 @@ impl Cli {
         }
     }
 
-    fn read_contents(&self) -> miette::Result<Vec<(Option<PathBuf>, ContentData)>> {
+    fn read_contents_partial(&self) -> miette::Result<PartialContents> {
         if matches!(self.explicit_input_format(), Some(InputFormat::Null)) {
-            return Ok(vec![(None, ContentData::empty())]);
+            return Ok((vec![(None, ContentData::empty())], Vec::new()));
         }
 
-        self.resolved_files()?
-            .map(|files| self.read_files_content(&files))
-            .unwrap_or_else(|| {
+        match self.resolved_files()? {
+            Some(files) if files.len() > 1 && !self.output.in_place && !self.input.eval_all => {
+                let results: Vec<_> =
+                    if files.len() > self.parallel_threshold && !files.iter().any(|file| Self::is_stdin_path(file)) {
+                        files.par_iter().map(|file| self.read_file_content(file)).collect()
+                    } else {
+                        files.iter().map(|file| self.read_file_content(file)).collect()
+                    };
+                let mut ok_files = Vec::with_capacity(results.len());
+                let mut errors = Vec::new();
+                for res in results {
+                    match res {
+                        Ok(item) => ok_files.push(item),
+                        Err(err) => errors.push(err),
+                    }
+                }
+                Ok((ok_files, errors))
+            }
+            Some(files) => Ok((self.read_files_content(&files)?, Vec::new())),
+            None => {
                 if io::stdin().is_terminal() {
-                    return Ok(vec![(None, ContentData::empty())]);
+                    return Ok((vec![(None, ContentData::empty())], Vec::new()));
                 }
 
-                Ok(vec![(None, self.read_stdin()?)])
-            })
+                Ok((vec![(None, self.read_stdin()?)], Vec::new()))
+            }
+        }
     }
 
     /// Whether stdout output should be colorized. `NO_COLOR` wins over `--color=always`.
