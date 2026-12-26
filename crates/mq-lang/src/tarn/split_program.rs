@@ -189,7 +189,7 @@ impl SplitProgram {
         let mut values = Vec::new();
         let mut let_bindings: Vec<(Ident, RuntimeValue)> = Vec::new();
         for input in inputs {
-            let result = map_input_values(input, |value| {
+            let result = map_input_values(input, self.after.is_some(), |value| {
                 let execution_pools = std::mem::take(pools);
                 if self.let_names.is_empty() {
                     let (result, next_pools) = interpreter::run_with_env_and_pools(

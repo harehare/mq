@@ -213,27 +213,56 @@ pub(crate) fn vm_error_to_runtime_error(
     err.to_runtime_error(token, token_id, token_arena)
 }
 
-fn map_input_values<F>(input: RuntimeValue, mut run_one: F) -> Result<RuntimeValue, interpreter::VmError>
+fn map_input_values<F>(
+    input: RuntimeValue,
+    before_nodes: bool,
+    mut run_one: F,
+) -> Result<RuntimeValue, interpreter::VmError>
 where
     F: FnMut(RuntimeValue) -> Result<RuntimeValue, interpreter::VmError>,
 {
     match input {
         // `input` owns its shared node. In the common case it is uniquely held, so move the
         // Markdown tree into the transform instead of cloning it before walking every value.
-        RuntimeValue::Markdown(node, _) => Shared::unwrap_or_clone(node)
-            .map_values_into_owned(
-                &mut |child_node: mq_markdown::Node| -> Result<mq_markdown::Node, interpreter::VmError> {
+        RuntimeValue::Markdown(node, _) => {
+            let mut matched = false;
+            let node =
+                Shared::unwrap_or_clone(node).map_values_into_owned(&mut |child_node: mq_markdown::Node| -> Result<
+                    mq_markdown::Node,
+                    interpreter::VmError,
+                > {
                     // The VM receives one shared reference and this fallback keeps the other.
                     // Read-only work and no-match results move the same node back out without a
                     // deep clone, while mutations naturally take the existing copy-on-write path.
                     let child_node = Shared::new(child_node);
                     let fallback = Shared::clone(&child_node);
                     let value = run_one(RuntimeValue::Markdown(child_node, None))?;
+                    matched |= is_match(&value);
                     Ok(markdown_child_result(value, fallback))
-                },
-            )
-            .map(RuntimeValue::new_markdown),
+                })?;
+            // `nodes` collects a no-match as `None`, while other outputs keep the placeholder.
+            Ok(if before_nodes && !matched {
+                RuntimeValue::None
+            } else {
+                RuntimeValue::new_markdown(node)
+            })
+        }
         other => run_one(other),
+    }
+}
+
+/// Whether `markdown_child_result` renders `value` itself instead of a placeholder.
+fn is_match(value: &RuntimeValue) -> bool {
+    match value {
+        RuntimeValue::None
+        | RuntimeValue::NativeFunction(_)
+        | RuntimeValue::CoroutineBuiltin(_)
+        | RuntimeValue::Closure(_)
+        | RuntimeValue::Coroutine(_)
+        | RuntimeValue::WeakCoroutine(_) => false,
+        #[cfg(any(feature = "file-io", feature = "http"))]
+        RuntimeValue::ReaderHandle(_) => false,
+        _ => true,
     }
 }
 
@@ -1043,6 +1072,7 @@ type CapturedBindings = Vec<(Ident, RuntimeValue)>;
 fn run_inputs_with_captures<I, F>(
     inputs: I,
     initial_values: Vec<RuntimeValue>,
+    before_nodes: bool,
     mut run_one: F,
 ) -> Result<(Vec<RuntimeValue>, Option<CapturedBindings>), interpreter::VmError>
 where
@@ -1053,7 +1083,7 @@ where
     let mut current_values = initial_values;
     let mut captured = None;
     for input in inputs {
-        let value = map_input_values(input, |value| {
+        let value = map_input_values(input, before_nodes, |value| {
             let (value, newly_captured) = run_one(value, &current_values)?;
             current_values = binding_values(&newly_captured);
             captured = Some(newly_captured);
@@ -1066,12 +1096,14 @@ where
 
 /// Runs each input through a single stateless evaluation step.
 #[cfg(feature = "debugger")]
-fn run_inputs<I, F>(inputs: I, mut run_one: F) -> Result<Vec<RuntimeValue>, interpreter::VmError>
+fn run_inputs<I, F>(inputs: I, before_nodes: bool, mut run_one: F) -> Result<Vec<RuntimeValue>, interpreter::VmError>
 where
     I: Iterator<Item = RuntimeValue>,
     F: FnMut(RuntimeValue) -> Result<RuntimeValue, interpreter::VmError>,
 {
-    inputs.map(|input| map_input_values(input, &mut run_one)).collect()
+    inputs
+        .map(|input| map_input_values(input, before_nodes, &mut run_one))
+        .collect()
 }
 
 fn session_nodes_immutable_names(seed: &SessionSeed, before: ProgramSlice<'_>) -> Vec<Ident> {
@@ -1128,18 +1160,19 @@ where
         &context.preresolved_module_vars,
     )?;
 
-    let (values, before_bindings) = run_inputs_with_captures(inputs, seed.seed_values.clone(), |value, bindings| {
-        let (result, captured, _) = interpreter::run_with_globals_capturing_locals(
-            &before_compiled,
-            value,
-            bindings,
-            context.run_options(remaining_timeout(deadline)),
-            &before_names,
-            interpreter::ExecutionPools::default(),
-        );
-        result.map(|value| (value, captured))
-    })
-    .map_err(Error::from)?;
+    let (values, before_bindings) =
+        run_inputs_with_captures(inputs, seed.seed_values.clone(), true, |value, bindings| {
+            let (result, captured, _) = interpreter::run_with_globals_capturing_locals(
+                &before_compiled,
+                value,
+                bindings,
+                context.run_options(remaining_timeout(deadline)),
+                &before_names,
+                interpreter::ExecutionPools::default(),
+            );
+            result.map(|value| (value, captured))
+        })
+        .map_err(Error::from)?;
     let before_bindings = before_bindings.unwrap_or_default();
 
     let aggregate_program = program_after_nodes(before, after);
@@ -1199,7 +1232,7 @@ where
         &context.preresolved_module_vars,
     )?;
 
-    let (values, captured) = run_inputs_with_captures(inputs, seed.seed_values.clone(), |value, bindings| {
+    let (values, captured) = run_inputs_with_captures(inputs, seed.seed_values.clone(), false, |value, bindings| {
         let (result, newly_captured, _) = interpreter::run_with_globals_capturing_locals(
             &compiled,
             value,
@@ -1261,7 +1294,7 @@ where
         engine.host_functions.clone(),
     );
 
-    let input_result = run_inputs_with_captures(inputs, seed.seed_values.clone(), |value, bindings| {
+    let input_result = run_inputs_with_captures(inputs, seed.seed_values.clone(), true, |value, bindings| {
         let (result, captured) = interpreter::run_with_debug_hook_and_globals_capturing_locals(
             &before_compiled,
             value,
@@ -1354,7 +1387,7 @@ where
         context.engine.host_functions.clone(),
     );
 
-    let input_result = run_inputs_with_captures(inputs, seed.seed_values.clone(), |value, bindings| {
+    let input_result = run_inputs_with_captures(inputs, seed.seed_values.clone(), false, |value, bindings| {
         let (result, newly_captured) = interpreter::run_with_debug_hook_and_globals_capturing_locals(
             &compiled,
             value,
@@ -1426,7 +1459,7 @@ where
             context.engine.module_loader.with_same_resolver(),
             context.engine.host_functions.clone(),
         );
-        return run_inputs(inputs, |value| {
+        return run_inputs(inputs, false, |value| {
             interpreter::run_with_debug_hook_and_globals(
                 &compiled,
                 value,
@@ -1458,7 +1491,7 @@ where
     let let_names = let_names_before_nodes(before);
     let mut let_bindings: Vec<(Ident, RuntimeValue)> = Vec::new();
     let values = if let_names.is_empty() {
-        run_inputs(inputs, |value| {
+        run_inputs(inputs, true, |value| {
             interpreter::run_with_debug_hook_and_globals(
                 &compiled,
                 value,
@@ -1473,7 +1506,7 @@ where
     } else {
         inputs
             .map(|input| {
-                match map_input_values(input, |v| {
+                match map_input_values(input, true, |v| {
                     let (result, captured) = interpreter::run_with_debug_hook_and_globals_capturing_locals(
                         &compiled,
                         v,
