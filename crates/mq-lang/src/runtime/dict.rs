@@ -2,6 +2,8 @@
 
 use crate::{Ident, RuntimeValue};
 use hashbrown::HashTable;
+#[cfg(feature = "mqc")]
+use hashbrown::hash_table::Entry;
 #[cfg(not(feature = "owned-dict-keys"))]
 use rustc_hash::FxBuildHasher;
 #[cfg(not(feature = "owned-dict-keys"))]
@@ -98,6 +100,23 @@ impl std::fmt::Display for DictKey {
 impl std::fmt::Debug for DictKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+/// A [`DictKey`] stored with its hash, for inserting one key into many maps without rehashing it.
+#[cfg(feature = "mqc")]
+#[derive(Clone)]
+pub(crate) struct HashedDictKey {
+    key: DictKey,
+    hash: u64,
+}
+
+#[cfg(feature = "mqc")]
+impl From<&str> for HashedDictKey {
+    fn from(s: &str) -> Self {
+        let key = DictKey::from(s);
+        let hash = hash_key(&key);
+        Self { key, hash }
     }
 }
 
@@ -287,6 +306,28 @@ impl DictMap {
             .insert_unique(hash_key(&key), slots.len(), |&slot| slot_hash(slots, slot));
         self.slots.push(Some((key, value)));
         None
+    }
+
+    /// Inserts `value` under a key the map does not hold yet, or returns `false` and leaves the map
+    /// unchanged. Hashes no key while the map stays within its capacity.
+    #[cfg(feature = "mqc")]
+    pub(crate) fn insert_unique_hashed(
+        &mut self,
+        HashedDictKey { key, hash }: HashedDictKey,
+        value: RuntimeValue,
+    ) -> bool {
+        let slots = &self.slots;
+        let entry = self.index.entry(
+            hash,
+            |&slot| matches!(&slots[slot], Some((k, _)) if *k == key),
+            |&slot| slot_hash(slots, slot),
+        );
+        let Entry::Vacant(entry) = entry else {
+            return false;
+        };
+        entry.insert(slots.len());
+        self.slots.push(Some((key, value)));
+        true
     }
 
     /// Removes the entry for `key`, keeping the order of the remaining entries, and returns its
