@@ -1,3 +1,4 @@
+use std::str::FromStr;
 use tower_lsp_server::ls_types::{self, TextDocumentIdentifier};
 
 use super::*;

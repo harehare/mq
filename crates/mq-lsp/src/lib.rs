@@ -57,6 +57,7 @@ pub mod server;
 pub mod signature_help;
 #[cfg(test)]
 mod test_support;
+mod uri;
 mod virtual_document;
 /// Workspace symbols.
 pub mod workspace_symbol;

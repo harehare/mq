@@ -1,11 +1,12 @@
 use crate::lock::RwLockExt;
+use std::sync::Arc;
 use std::sync::RwLock;
-use std::{str::FromStr, sync::Arc};
 
 use bimap::BiMap;
-use tower_lsp_server::ls_types::{self, Location, Position, Range};
+use tower_lsp_server::ls_types::{Location, Position, Range};
 use url::Url;
 
+use crate::uri::to_uri;
 use crate::virtual_document;
 
 fn to_location(
@@ -17,7 +18,7 @@ fn to_location(
     let source_id = symbol.source.source_id?;
     // Module files are not open documents, so they are absent from `source_map`.
     let uri = match source_map.get_by_right(&source_id) {
-        Some(url) => ls_types::Uri::from_str(url).ok()?,
+        Some(url) => to_uri(&Url::parse(url).ok()?)?,
         None => virtual_document::uri_for_source(hir, source_id)?,
     };
     Some(Location {
