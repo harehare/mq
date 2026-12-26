@@ -166,7 +166,7 @@ String functions applied to a node with several parts keep its markup, so `.h | 
 Two things run the query once over the whole input instead of once per node:
 
 - `-A` / `--aggregate` collects the nodes into a single array before the query runs.
-- `nodes` collects the per-node results of everything before it into an array, and the rest of the query runs once against that array.
+- `nodes` collects the per-node results of everything before it into an array, and the rest of the query runs once against that array. A node whose result is `None` is `None` in the array, so `compact` drops it.
 
 ```
  per node (default)                    -A / nodes
