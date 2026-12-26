@@ -4,6 +4,7 @@ use super::MqcError;
 use super::wire::{Reader, Writer};
 use crate::ast::TokenId;
 use crate::runtime::builtin;
+use crate::runtime::dict::DictKey;
 use crate::runtime::runtime_value::{ResumeBuiltin, RuntimeValue};
 use crate::selector::{AttrKind, Selector};
 use crate::tarn::bytecode::{
@@ -15,6 +16,7 @@ use crate::tarn::index::Slot;
 use crate::tarn::split_program::SplitProgram;
 use crate::{DictMap, Ident, Shared, TokenArena};
 use rustc_hash::FxHashMap;
+use std::collections::HashMap;
 
 const MAX_CONSTANT_DEPTH: usize = 64;
 /// Caps up-front allocation, since counts come from untrusted input.
@@ -31,7 +33,9 @@ pub(crate) struct EncodedCode {
 
 #[derive(Default)]
 struct Tables {
-    idents: Vec<Ident>,
+    strings: Vec<String>,
+    /// Randomly keyed, since dict keys can come from untrusted data.
+    string_indexes: HashMap<String, u32>,
     ident_indexes: FxHashMap<Ident, u32>,
     tokens: Vec<TokenId>,
     token_indexes: FxHashMap<TokenId, u32>,
@@ -41,12 +45,31 @@ struct Tables {
 
 impl Tables {
     fn ident(&mut self, writer: &mut Writer, ident: Ident) {
-        let next = self.idents.len() as u32;
-        let index = *self.ident_indexes.entry(ident).or_insert_with(|| {
-            self.idents.push(ident);
-            next
-        });
+        let index = match self.ident_indexes.get(&ident) {
+            Some(&index) => index,
+            None => {
+                let index = ident.resolve_with(|s| self.string_index(s));
+                self.ident_indexes.insert(ident, index);
+                index
+            }
+        };
         writer.var_u32(index);
+    }
+
+    /// Writes a string table reference without interning `text`.
+    fn string(&mut self, writer: &mut Writer, text: &str) {
+        let index = self.string_index(text);
+        writer.var_u32(index);
+    }
+
+    fn string_index(&mut self, text: &str) -> u32 {
+        if let Some(&index) = self.string_indexes.get(text) {
+            return index;
+        }
+        let index = self.strings.len() as u32;
+        self.strings.push(text.to_string());
+        self.string_indexes.insert(text.to_string(), index);
+        index
     }
 
     fn token(&mut self, writer: &mut Writer, token_id: TokenId) {
@@ -85,11 +108,11 @@ pub(crate) fn encode(program: &SplitProgram) -> Result<EncodedCode, MqcError> {
         encode_program(&mut body, &mut tables, after)?;
     }
 
-    // Identifier entries and the body share one decode budget.
+    // String entries and the body share one decode budget.
     let mut payload = Writer::with_remaining_items(body.remaining_items());
-    payload.len(tables.idents.len())?;
-    for ident in &tables.idents {
-        ident.resolve_with(|s| payload.str(s))?;
+    payload.len(tables.strings.len())?;
+    for string in &tables.strings {
+        payload.str(string)?;
     }
     payload.raw(&body.into_bytes());
 
@@ -104,11 +127,15 @@ pub(crate) fn encode(program: &SplitProgram) -> Result<EncodedCode, MqcError> {
 /// `tokens` maps span IDs to tokens in `token_arena`.
 pub(crate) fn decode(payload: &[u8], tokens: &[TokenId], token_arena: TokenArena) -> Result<SplitProgram, MqcError> {
     let mut reader = Reader::new(payload);
-    let ident_count = reader.len(1)?;
-    let idents = (0..ident_count)
-        .map(|_| reader.string().map(|name| Ident::new(&name)))
+    let string_count = reader.len(1)?;
+    let strings = (0..string_count)
+        .map(|_| reader.string().map(|text| (text, None)))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut decoder = Decoder { reader, idents, tokens };
+    let mut decoder = Decoder {
+        reader,
+        strings,
+        tokens,
+    };
 
     let let_name_count = decoder.reader.len(1)?;
     let let_names = (0..let_name_count)
@@ -263,7 +290,7 @@ fn encode_constant(
             writer.u8(tags::constant::DICT);
             writer.len(map.len())?;
             for (key, value) in map.iter() {
-                tables.ident(writer, key.to_ident());
+                key.resolve_with(|s| tables.string(writer, s));
                 encode_constant(writer, tables, value, depth + 1)?;
             }
         }
@@ -946,6 +973,10 @@ fn invalid(message: String) -> MqcError {
     MqcError::InvalidBytecode(message)
 }
 
+fn out_of_bounds_string(index: usize) -> MqcError {
+    invalid(format!("string {index} is out of bounds"))
+}
+
 fn ensure_vm_indexed_count(count: usize, what: &str) -> Result<(), MqcError> {
     if count > usize::from(u16::MAX) + 1 {
         return Err(invalid(format!("{count} {what} exceed the VM index limit")));
@@ -955,17 +986,22 @@ fn ensure_vm_indexed_count(count: usize, what: &str) -> Result<(), MqcError> {
 
 struct Decoder<'a> {
     reader: Reader<'a>,
-    idents: Vec<Ident>,
+    /// Each string is interned only once something uses it as an identifier.
+    strings: Vec<(String, Option<Ident>)>,
     tokens: &'a [TokenId],
 }
 
 impl Decoder<'_> {
     fn ident(&mut self) -> Result<Ident, MqcError> {
         let index = self.reader.var_u32()? as usize;
-        self.idents
-            .get(index)
-            .copied()
-            .ok_or_else(|| invalid(format!("identifier {index} is out of bounds")))
+        let (text, ident) = self.strings.get_mut(index).ok_or_else(|| out_of_bounds_string(index))?;
+        Ok(*ident.get_or_insert_with(|| Ident::new(text)))
+    }
+
+    fn dict_key(&mut self) -> Result<DictKey, MqcError> {
+        let index = self.reader.var_u32()? as usize;
+        let (text, _) = self.strings.get(index).ok_or_else(|| out_of_bounds_string(index))?;
+        Ok(DictKey::from(text))
     }
 
     fn token(&mut self) -> Result<TokenId, MqcError> {
@@ -1140,7 +1176,7 @@ impl Decoder<'_> {
                 let count = self.reader.len(2)?;
                 let mut map = DictMap::default();
                 for _ in 0..count {
-                    let key = self.ident()?;
+                    let key = self.dict_key()?;
                     let value = self.constant(depth + 1)?;
                     map.insert(key, value);
                 }
@@ -1537,7 +1573,7 @@ pub(super) fn known_instruction_ids() -> Vec<u8> {
         .filter(|id| {
             let mut decoder = Decoder {
                 reader: Reader::new(std::slice::from_ref(id)),
-                idents: Vec::new(),
+                strings: Vec::new(),
                 tokens: &[],
             };
             // Operands are missing, so only an unknown id fails with this message.
@@ -1580,7 +1616,7 @@ mod tests {
         let bytes = writer.into_bytes();
         let mut decoder = Decoder {
             reader: Reader::new(&bytes),
-            idents: tables.idents,
+            strings: tables.strings.into_iter().map(|text| (text, None)).collect(),
             tokens: &[],
         };
         for selector in &selectors {
