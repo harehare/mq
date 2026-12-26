@@ -20,6 +20,8 @@ const SAFE_PROTOCOL_HREF: [&str; 6] = ["http", "https", "irc", "ircs", "mailto",
 /// Protocols that an image source may have.
 const SAFE_PROTOCOL_SRC: [&str; 2] = ["http", "https"];
 
+const MAX_FILLED_CELLS: usize = 65_536;
+
 /// Renders `content` as HTML.
 pub(super) fn render(content: &str) -> String {
     let blocks = block::parse(content, Flavor::Markdown, true, 1);
@@ -36,6 +38,7 @@ pub(super) fn render(content: &str) -> String {
         notes: Vec::new(),
         check: None,
         in_link: false,
+        filled_cells: 0,
     };
     html.collect_targets(&blocks);
     html.blocks(&blocks);
@@ -192,6 +195,7 @@ struct Html {
     check: Option<bool>,
     /// Whether the node is inside a link, which cannot contain a link.
     in_link: bool,
+    filled_cells: usize,
 }
 
 impl Html {
@@ -431,6 +435,12 @@ impl Html {
             self.out.push_str("<tr>");
             let tag = if index == 0 { "th" } else { "td" };
             for (column, align) in aligns.iter().enumerate() {
+                if column >= row.len() {
+                    if self.filled_cells >= MAX_FILLED_CELLS {
+                        break;
+                    }
+                    self.filled_cells += 1;
+                }
                 self.line_ending_if_needed();
                 self.out.push_str(&format!("<{tag}"));
                 match align {

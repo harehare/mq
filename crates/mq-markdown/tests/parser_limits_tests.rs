@@ -181,3 +181,21 @@ fn adjacent_emphasis_alternates_its_delimiters() {
     });
     assert_eq!(Markdown::new(vec![heading]).to_string().trim_end(), "# *a*_b_*c*");
 }
+
+#[rstest]
+#[case::one_table(1, 1_000)]
+#[case::many_tables(10, 100)]
+fn filled_table_cells_are_bounded_per_document(#[case] tables: usize, #[case] rows: usize) {
+    let columns = 1_000;
+    let table = format!(
+        "{}|\n{}|\n{}\n",
+        "|a".repeat(columns),
+        "|-".repeat(columns),
+        "|x|\n".repeat(rows)
+    );
+    let html = Markdown::from_markdown_str(&table.repeat(tables)).unwrap().to_html();
+
+    assert_eq!(html.matches("<td></td>").count(), 65_536);
+    assert_eq!(html.matches("<td>x</td>").count(), tables * rows);
+    assert_eq!(html.matches("</tr>").count(), tables * (rows + 1));
+}
