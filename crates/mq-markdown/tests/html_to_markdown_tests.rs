@@ -1853,6 +1853,32 @@ fn test_noisy_elements_skipped(#[case] html: &str, #[case] expected_excluded: &s
     );
 }
 
+#[rstest]
+#[case::underscore("<p>see http://e.com/a_b.</p>", "see <http://e.com/a_b>.", "http://e.com/a_b")]
+#[case::escape_after("<p>https://e.com/a*</p>", "<https://e.com/a>\\*", "https://e.com/a")]
+#[case::www(
+    "<p>www.e.com/a_b</p>",
+    "[www.e.com/a\\_b](http://www.e.com/a_b)",
+    "http://www.e.com/a_b"
+)]
+#[case::no_escape_needed("<p>http://e.com/ab c_d</p>", "http://e.com/ab c\\_d", "http://e.com/ab")]
+#[case::outside_a_paragraph("<div>http://e.com/a_b</div>", "<http://e.com/a_b>", "http://e.com/a_b")]
+#[case::link_text(
+    "<a href=\"http://e.com/x\">http://e.com/a_b</a>",
+    "[http://e.com/a\\_b](http://e.com/x)",
+    "http://e.com/x"
+)]
+#[case::code(
+    "<p><code>http://e.com/a_b</code> http://e.com/c_d</p>",
+    "`http://e.com/a_b` <http://e.com/c_d>",
+    "http://e.com/c_d"
+)]
+fn test_bare_url_keeps_its_address(#[case] html: &str, #[case] expected: &str, #[case] address: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+    let rendered = mq_markdown::to_html(expected);
+    assert!(rendered.contains(&format!("href=\"{address}\"")), "got: {rendered}");
+}
+
 #[test]
 fn test_css_custom_property_named_display_is_not_treated_as_hidden() {
     // A substring match on "display: none" would false-positive on custom properties

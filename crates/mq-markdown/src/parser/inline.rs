@@ -18,6 +18,8 @@ pub(crate) use entity::unescape;
 pub(super) use entity::{decode_references, remove_line_indent};
 pub(crate) use html::is_autolink_email;
 pub(crate) use link::normalize;
+#[cfg(feature = "html-to-markdown")]
+pub(crate) use literal::url_end;
 pub(super) use tail::{destination, title_at};
 
 use super::error::{Located, MdxError, MdxErrorKind};
