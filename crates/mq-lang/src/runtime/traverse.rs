@@ -133,44 +133,69 @@ fn is_nesting(value: &RuntimeValue) -> bool {
     )
 }
 
-/// Equality of two values that may nest others.
-pub(crate) fn eq<'a>(a: &'a RuntimeValue, b: &'a RuntimeValue) -> bool {
-    let mut pending: Vec<(&'a RuntimeValue, &'a RuntimeValue)> = Vec::new();
-    let (mut a, mut b) = (a, b);
+/// The remaining child pairs of two containers being compared.
+enum Pairs<'a> {
+    Slice(std::iter::Zip<std::slice::Iter<'a, RuntimeValue>, std::slice::Iter<'a, RuntimeValue>>),
+    Dict(DictIter<'a>, &'a DictMap),
+}
+
+impl<'a> Pairs<'a> {
+    /// `None` if the containers differ regardless of their children.
+    fn of(a: &'a RuntimeValue, b: &'a RuntimeValue) -> Option<Self> {
+        match (a, b) {
+            (RuntimeValue::Array(a), RuntimeValue::Array(b)) if a.len() == b.len() => {
+                Some(Self::Slice(a.iter().zip(b.iter())))
+            }
+            (RuntimeValue::Dict(a), RuntimeValue::Dict(b)) if a.len() == b.len() => Some(Self::Dict(a.iter(), b)),
+            (RuntimeValue::Closure(a), RuntimeValue::Closure(b))
+                if Shared::ptr_eq(&a.chunks, &b.chunks)
+                    && a.chunk_index == b.chunk_index
+                    && a.bound_args.len() == b.bound_args.len() =>
+            {
+                Some(Self::Slice(a.bound_args.iter().zip(b.bound_args.iter())))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<'a> Iterator for Pairs<'a> {
+    /// The right side is `None` for a key that only the left dict has.
+    type Item = (&'a RuntimeValue, Option<&'a RuntimeValue>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Slice(pairs) => pairs.next().map(|(x, y)| (x, Some(y))),
+            Self::Dict(entries, other) => entries.next().map(|(key, x)| (x, other.get(key))),
+        }
+    }
+}
+
+/// Equality of two arrays, dicts or closures. Children are compared in order, stopping at the
+/// first mismatch.
+pub(crate) fn eq(a: &RuntimeValue, b: &RuntimeValue) -> bool {
+    let Some(mut pairs) = Pairs::of(a, b) else {
+        return false;
+    };
+    let mut parents = Vec::new();
 
     loop {
-        // Scalars are compared in place, so flat containers need no allocation.
-        let mut compare = |x: &'a RuntimeValue, y: &'a RuntimeValue| {
-            if is_nesting(x) {
-                pending.push((x, y));
-                true
-            } else {
-                x == y
+        match pairs.next() {
+            Some((x, Some(y))) if is_nesting(x) => {
+                let Some(children) = Pairs::of(x, y) else {
+                    return false;
+                };
+                parents.push(std::mem::replace(&mut pairs, children));
             }
-        };
-
-        let equal = match (a, b) {
-            (RuntimeValue::Array(a), RuntimeValue::Array(b)) => {
-                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| compare(x, y))
+            Some((x, y)) => {
+                if y != Some(x) {
+                    return false;
+                }
             }
-            (RuntimeValue::Dict(a), RuntimeValue::Dict(b)) => {
-                a.len() == b.len() && a.iter().all(|(k, x)| b.get(k).is_some_and(|y| compare(x, y)))
-            }
-            (RuntimeValue::Closure(a), RuntimeValue::Closure(b)) => {
-                Shared::ptr_eq(&a.chunks, &b.chunks)
-                    && a.chunk_index == b.chunk_index
-                    && a.bound_args.len() == b.bound_args.len()
-                    && a.bound_args.iter().zip(&b.bound_args).all(|(x, y)| compare(x, y))
-            }
-            _ => a == b,
-        };
-
-        if !equal {
-            return false;
-        }
-        match pending.pop() {
-            Some(pair) => (a, b) = pair,
-            None => return true,
+            None => match parents.pop() {
+                Some(parent) => pairs = parent,
+                None => return true,
+            },
         }
     }
 }
@@ -305,6 +330,37 @@ mod tests {
         for value in [one, same, two, doubled] {
             std::mem::forget(value);
         }
+    }
+
+    /// Visiting the shared tail would take 2^64 steps.
+    #[rstest]
+    #[case::array(|head, tail| array(vec![array(vec![head]), tail]))]
+    #[case::dict(|head, tail| {
+        let mut map = DictMap::default();
+        map.insert("head", array(vec![head]));
+        map.insert("tail", tail);
+        map.into()
+    })]
+    fn test_eq_stops_at_first_mismatch(#[case] build: fn(RuntimeValue, RuntimeValue) -> RuntimeValue) {
+        let tail = (0..64).fold(array(vec![]), |tail, _| array(vec![tail.clone(), tail]));
+
+        assert!(build(0.into(), tail.clone()) != build(1.into(), tail));
+    }
+
+    #[rstest]
+    #[case::sibling_after_nested(
+        array(vec![array(vec![1.into()]), 2.into()]),
+        array(vec![array(vec![1.into()]), 3.into()])
+    )]
+    #[case::nested_length(array(vec![array(vec![1.into()])]), array(vec![array(vec![])]))]
+    #[case::nested_kind(array(vec![array(vec![])]), array(vec![DictMap::default().into()]))]
+    #[case::nested_and_scalar(array(vec![array(vec![])]), array(vec![1.into()]))]
+    #[case::nested_key(array(vec![dict("a", 1.into())]), array(vec![dict("b", 1.into())]))]
+    #[case::nested_value_key(dict("a", array(vec![])), dict("b", array(vec![])))]
+    fn test_eq_detects_nested_mismatch(#[case] a: RuntimeValue, #[case] b: RuntimeValue) {
+        assert!(a != b);
+        assert!(b != a);
+        assert!(a == a.clone());
     }
 
     #[test]
