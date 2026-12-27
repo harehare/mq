@@ -11,11 +11,10 @@ mod frame;
 mod selectors;
 
 use self::calls::{
-    CallSite, CallStep, ExactCallTarget, FixedClosureCall, KnownFixedChunkCall, SelfClosure, apply_pending,
-    call_builtin, call_builtin_args, call_exact_fixed_chunk_0, call_exact_fixed_chunk_1, call_exact_fixed_chunk_2,
-    call_fixed_closure_from_local, call_fixed_closure_from_stack, call_known_fixed_chunk_from_stack,
-    call_self_chunk_from_stack, call_stack_value, call_static_chunk_from_stack, call_with_stack_args,
-    call_with_stack_args_inline, capture_upvalues, frame_or_coroutine, generator_coroutine, negate_ident,
+    CallSite, CallStep, DirectCall, FixedClosureCall, KnownFixedChunkCall, SelfClosure, apply_pending, call_builtin,
+    call_builtin_args, call_fixed_closure_from_stack, call_known_fixed_chunk_from_stack, call_self_chunk_from_stack,
+    call_stack_value, call_static_chunk_from_stack, call_with_stack_args, call_with_stack_args_inline,
+    capture_upvalues, frame_or_coroutine, generator_coroutine, negate_ident,
 };
 use self::selectors::{eval_compact_selector_expr, eval_selector_expr, eval_selector_expr_with_args, type_check};
 #[cfg(debug_assertions)]
@@ -971,6 +970,8 @@ fn run_chunk(
 /// Result of one dispatched step inside `run_frame_slice`.
 enum FrameOutcome {
     Enter(Frame),
+    Direct(DirectCall),
+    Restart(ArgCount),
     /// A call followed immediately by `Return`; the callee can replace this frame.
     TailEnter(Frame),
     Complete(StackValue),
@@ -1504,6 +1505,11 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
         macro_rules! call_upvalue {
         ($label:lifetime, $index:expr, $argc:expr) => {{
             let callee = read_cell(&upvalues[($index).index()]);
+            if let StackValue::Closure(closure) = &callee
+                && let Some(call) = DirectCall::new(closure.chunk_index, &closure.upvalues, $argc, false, chunks)
+            {
+                break $label FrameOutcome::Direct(call);
+            }
             if let StackValue::Closure(closure) = &callee
                 && chunks[closure.chunk_index.index()]
                     .param_shape
@@ -2164,62 +2170,18 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     }
                 }
                 OpCode::CallStaticExact0(target) => {
-                    let new_frame = call_exact_fixed_chunk_0(
-                        ExactCallTarget {
-                            chunk_index: target.chunk_index,
-                            local_count: target.local_count,
-                            captured_local_slots: &[],
-                        },
-                        None,
-                        CallSite {
-                            locals,
-                            chunk,
-                            ip,
-                            frame_chunks: &frame.chunks,
-                        },
-                        execution,
-                    );
-                    break 'dispatch FrameOutcome::Enter(new_frame);
+                    break 'dispatch FrameOutcome::Direct(DirectCall::from_static_target(*target, 0));
                 }
                 OpCode::CallStaticExact1(target) => {
-                    let new_frame = call_exact_fixed_chunk_1(
-                        ExactCallTarget {
-                            chunk_index: target.chunk_index,
-                            local_count: target.local_count,
-                            captured_local_slots: &[],
-                        },
-                        None,
-                        stack,
-                        CallSite {
-                            locals,
-                            chunk,
-                            ip,
-                            frame_chunks: &frame.chunks,
-                        },
-                        execution,
-                    )?;
-                    break 'dispatch FrameOutcome::Enter(new_frame);
+                    break 'dispatch FrameOutcome::Direct(DirectCall::from_static_target(*target, 1));
                 }
                 OpCode::CallStaticExact2(target) => {
-                    let new_frame = call_exact_fixed_chunk_2(
-                        ExactCallTarget {
-                            chunk_index: target.chunk_index,
-                            local_count: target.local_count,
-                            captured_local_slots: &[],
-                        },
-                        None,
-                        stack,
-                        CallSite {
-                            locals,
-                            chunk,
-                            ip,
-                            frame_chunks: &frame.chunks,
-                        },
-                        execution,
-                    )?;
-                    break 'dispatch FrameOutcome::Enter(new_frame);
+                    break 'dispatch FrameOutcome::Direct(DirectCall::from_static_target(*target, 2));
                 }
                 OpCode::CallStaticExact(chunk_index, argc) | OpCode::CallStaticImplicitSelf(chunk_index, argc) => {
+                    if let Some(call) = DirectCall::new(*chunk_index, &None, *argc, false, chunks) {
+                        break 'dispatch FrameOutcome::Direct(call);
+                    }
                     let new_frame = call_known_fixed_chunk_from_stack(
                         KnownFixedChunkCall {
                             chunk_index: *chunk_index,
@@ -2290,68 +2252,31 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         CallStep::Value(v) => stack.push(v),
                     }
                 }
-                OpCode::CallSelfExact0 => {
-                    let new_frame = call_exact_fixed_chunk_0(
-                        ExactCallTarget {
-                            chunk_index: frame.chunk_index,
-                            local_count: chunk.local_count,
-                            captured_local_slots: chunk.captured_local_slots(),
-                        },
-                        frame.upvalues.clone(),
-                        CallSite {
-                            locals,
-                            chunk,
-                            ip,
-                            frame_chunks: &frame.chunks,
-                        },
-                        execution,
-                    );
-                    break 'dispatch tail_call_outcome(chunk, ip, new_frame);
-                }
-                OpCode::CallSelfExact1 => {
-                    let new_frame = call_exact_fixed_chunk_1(
-                        ExactCallTarget {
-                            chunk_index: frame.chunk_index,
-                            local_count: chunk.local_count,
-                            captured_local_slots: chunk.captured_local_slots(),
-                        },
-                        frame.upvalues.clone(),
-                        stack,
-                        CallSite {
-                            locals,
-                            chunk,
-                            ip,
-                            frame_chunks: &frame.chunks,
-                        },
-                        execution,
-                    )?;
-                    break 'dispatch tail_call_outcome(chunk, ip, new_frame);
-                }
-                OpCode::CallSelfExact2 => {
-                    let new_frame = call_exact_fixed_chunk_2(
-                        ExactCallTarget {
-                            chunk_index: frame.chunk_index,
-                            local_count: chunk.local_count,
-                            captured_local_slots: chunk.captured_local_slots(),
-                        },
-                        frame.upvalues.clone(),
-                        stack,
-                        CallSite {
-                            locals,
-                            chunk,
-                            ip,
-                            frame_chunks: &frame.chunks,
-                        },
-                        execution,
-                    )?;
-                    break 'dispatch tail_call_outcome(chunk, ip, new_frame);
-                }
-                OpCode::CallSelfExact(argc) | OpCode::CallSelfImplicitSelf(argc) => {
+                OpCode::CallSelfExact0
+                | OpCode::CallSelfExact1
+                | OpCode::CallSelfExact2
+                | OpCode::CallSelfExact(_)
+                | OpCode::CallSelfImplicitSelf(_) => {
+                    let argc = match op {
+                        OpCode::CallSelfExact0 => ArgCount::new(0),
+                        OpCode::CallSelfExact1 => ArgCount::new(1),
+                        OpCode::CallSelfExact2 => ArgCount::new(2),
+                        OpCode::CallSelfExact(argc) | OpCode::CallSelfImplicitSelf(argc) => *argc,
+                        _ => unreachable!("matched a self call above"),
+                    };
+                    if is_tail_call(chunk, ip) {
+                        if DirectCall::accepts(chunk, argc) {
+                            break 'dispatch FrameOutcome::Restart(argc);
+                        }
+                    } else if let Some(call) = DirectCall::new(frame.chunk_index, &frame.upvalues, argc, false, chunks)
+                    {
+                        break 'dispatch FrameOutcome::Direct(call);
+                    }
                     let new_frame = call_known_fixed_chunk_from_stack(
                         KnownFixedChunkCall {
                             chunk_index: frame.chunk_index,
                             upvalues: frame.upvalues.clone(),
-                            argc: *argc,
+                            argc,
                             uses_implicit_self: matches!(op, OpCode::CallSelfImplicitSelf(..)),
                             remove_callee: false,
                         },
@@ -2369,6 +2294,12 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 }
                 OpCode::CallLocal(slot, argc) => {
                     let callee = locals.get(*slot);
+                    if let StackValue::Closure(closure) = &callee
+                        && let Some(call) =
+                            DirectCall::new(closure.chunk_index, &closure.upvalues, *argc, false, chunks)
+                    {
+                        break 'dispatch FrameOutcome::Direct(call);
+                    }
                     if let StackValue::Closure(closure) = &callee
                         && chunks[closure.chunk_index.index()]
                             .param_shape
@@ -2421,30 +2352,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                     call_upvalue!('dispatch, *index, *argc);
                 }
                 OpCode::CallUpvalueLocal { index, local, take } => {
-                    let argument = if *take { locals.take(*local) } else { locals.get(*local) };
-                    let callee = read_cell(&upvalues[index.index()]);
-                    if let StackValue::Closure(closure) = &callee
-                        && chunks[closure.chunk_index.index()]
-                            .param_shape
-                            .fixed_required_arity()
-                            .is_some()
-                        && !chunks[closure.chunk_index.index()].is_generator
-                    {
-                        let new_frame = call_fixed_closure_from_local(
-                            closure,
-                            argument,
-                            CallSite {
-                                locals,
-                                chunk,
-                                ip,
-                                frame_chunks: &frame.chunks,
-                            },
-                            chunks,
-                            execution,
-                        )?;
-                        break 'dispatch FrameOutcome::Enter(new_frame);
-                    }
-                    stack.push(argument);
+                    stack.push(if *take { locals.take(*local) } else { locals.get(*local) });
                     call_upvalue!('dispatch, *index, ArgCount::new(1));
                 }
                 OpCode::CallValue(argc) => {
@@ -2454,6 +2362,11 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         .ok_or_else(|| locate(chunk, ip, VmError::Corrupt("stack underflow in CallValue")))?;
                     if callee_index < frame.stack_base as usize {
                         bail!(VmError::Corrupt("stack underflow in CallValue"));
+                    }
+                    if let StackValue::Closure(closure) = &stack[callee_index]
+                        && let Some(call) = DirectCall::new(closure.chunk_index, &closure.upvalues, *argc, true, chunks)
+                    {
+                        break 'dispatch FrameOutcome::Direct(call);
                     }
                     if let StackValue::Closure(closure) = &stack[callee_index]
                         && chunks[closure.chunk_index.index()]
@@ -2636,13 +2549,38 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
         frame.ip = ip as u32;
         #[cfg(debug_assertions)]
         {
-            frame.effect_probe = effect_probe.filter(|_| matches!(outcome, FrameOutcome::Enter(_)));
+            frame.effect_probe =
+                effect_probe.filter(|_| matches!(outcome, FrameOutcome::Enter(_) | FrameOutcome::Direct(_)));
         }
         if let FrameOutcome::Complete(_) = &outcome {
             stack.truncate(frame.stack_base as usize);
         }
         // Plain calls and returns switch frames here instead of leaving the opcode loop.
         match outcome {
+            FrameOutcome::Direct(call) => {
+                execution
+                    .limits
+                    .push_direct_frame(
+                        frames,
+                        call,
+                        stack,
+                        #[cfg(feature = "debugger")]
+                        debug,
+                    )
+                    .map_err(|e| locate_at_top(frames, root_chunks, e))?;
+            }
+            FrameOutcome::Restart(argc) => {
+                execution
+                    .limits
+                    .restart_top_frame(
+                        frames,
+                        argc,
+                        stack,
+                        #[cfg(feature = "debugger")]
+                        debug,
+                    )
+                    .map_err(|e| locate_at_top(frames, root_chunks, e))?;
+            }
             FrameOutcome::Enter(new_frame) => {
                 enter_frame(
                     new_frame,
@@ -2711,8 +2649,13 @@ fn enter_frame(
 }
 
 #[inline(always)]
+fn is_tail_call(chunk: &Chunk, next_ip: usize) -> bool {
+    matches!(chunk.code.get(next_ip), Some(OpCode::Return))
+}
+
+#[inline(always)]
 fn tail_call_outcome(chunk: &Chunk, next_ip: usize, frame: Frame) -> FrameOutcome {
-    if matches!(chunk.code.get(next_ip), Some(OpCode::Return)) {
+    if is_tail_call(chunk, next_ip) {
         FrameOutcome::TailEnter(frame)
     } else {
         FrameOutcome::Enter(frame)
