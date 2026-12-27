@@ -496,7 +496,10 @@ def filter(v, f):
   if (is_coroutine(v)):
     _filter_coroutine(v, f)
   elif (is_dict(v)):
-    dict(foreach (x, entries(v)): if (f(x)): x else: continue;)
+    do
+      let filter_dict = fn(v, f): let filtered = foreach (x, entries(v)): if (f(x)): x else: continue; | dict(filtered);
+      | filter_dict(v, f)
+    end
   elif (is_none(v)):
     None
   else:
