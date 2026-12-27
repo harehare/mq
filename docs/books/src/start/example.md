@@ -157,7 +157,9 @@ Create a hierarchical table of contents from headings:
 
 ```mq
 .h
-| let link = to_link("#" + to_text(self), to_text(self), "")
+| let text = to_text()
+| let anchor = downcase(replace(text, " ", "-"))
+| let link = to_link("#" + anchor, markdown_escape(text, "link_label"), "")
 | let level = .h.depth
 | if (!is_none(level)): to_md_list(link, level - 1)
 ```

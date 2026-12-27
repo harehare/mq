@@ -27,9 +27,11 @@ def snake_to_camel(x):
 
 # Markdown Toc
 .h
-| let link = to_link("#" + to_text(self), to_text(self), "")
+| let text = to_text()
+| let anchor = downcase(replace(text, " ", "-"))
+| let link = to_link("#" + anchor, markdown_escape(text, "link_label"), "")
 | let level = .h.depth
-| if (!is_none(level)): to_md_list(link, to_number(level))
+| if (!is_none(level)): to_md_list(link, level - 1)
 
 # CSV parse
 include "csv" | csv_parse("a,b,c

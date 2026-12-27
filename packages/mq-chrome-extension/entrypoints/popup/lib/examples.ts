@@ -100,7 +100,7 @@ export const EXAMPLE_CATEGORIES: readonly ExampleCategory[] = [
         code: `.h
 | let text = to_text()
 | let anchor = downcase(replace(text, " ", "-"))
-| let link = to_link("#" + anchor, text, "")
+| let link = to_link("#" + anchor, markdown_escape(text, "link_label"), "")
 | let level = .h.depth
 | if (!is_none(level)): to_md_list(link, level - 1)
 | to_string()`,
@@ -109,7 +109,7 @@ export const EXAMPLE_CATEGORIES: readonly ExampleCategory[] = [
         name: "Outline",
         code: `.h
 | let level = .h.depth
-| if (!is_none(level)): to_md_list(to_text(), level - 1)
+| if (!is_none(level)): to_md_list(markdown_escape(to_text(), "text"), level - 1)
 | to_string()`,
       },
       {
