@@ -21,21 +21,88 @@ const TABLE_LEVELS: usize = 3;
 /// below the limit, so text, links, tables and images keep their order. A table that is still too
 /// deep is reduced to the content of its cells.
 pub fn parse_html_document(html: &str) -> Html {
-    parse_flattened(html, |_| false)
-}
-
-/// Like [`parse_html_document`], but omits elements below the limit that Markdown leaves out.
-/// Flattening would otherwise separate their content from the wrapper that marks it.
-pub(super) fn parse_html_document_for_markdown(html: &str) -> Html {
-    parse_flattened(html, |element| {
-        matches!(element.name(), "nav" | "aside" | "noscript") || noise::is_noise(&element_without_children(element))
-    })
-}
-
-fn parse_flattened(html: &str, is_omitted: impl Fn(&Element) -> bool) -> Html {
     let mut document = Html::parse_document(html);
-    flatten_deep_elements(&mut document.tree, is_omitted);
+    flatten_deep_elements(&mut document.tree, |_| false);
     document
+}
+
+/// Like [`parse_html_document`], but without invisible content, and without elements below the limit
+/// that Markdown leaves out. Flattening would otherwise separate their content from the wrapper that
+/// marks it.
+pub(super) fn parse_html_document_for_markdown(html: &str) -> Html {
+    let mut document = Html::parse_document(html);
+    remove_invisible_content(&mut document.tree);
+    flatten_deep_elements(&mut document.tree, |element| {
+        matches!(element.name(), "nav" | "aside" | "noscript") || noise::is_noise(&element_without_children(element))
+    });
+    document
+}
+
+/// Removes content hidden by `visibility`. An invisible element stays, without its text, while it
+/// contains a visible one.
+fn remove_invisible_content(tree: &mut Tree<Node>) {
+    struct OpenElement {
+        is_visible: bool,
+        is_kept: bool,
+        is_json_ld: bool,
+    }
+
+    let mut open: Vec<OpenElement> = Vec::new();
+    let mut hidden_texts: Vec<NodeId> = Vec::new();
+    let mut removed: Vec<NodeId> = Vec::new();
+
+    for edge in tree.root().traverse() {
+        match edge {
+            Edge::Open(node) => match node.value() {
+                Node::Element(element) => {
+                    let inherited = open.last().is_none_or(|parent| parent.is_visible);
+                    // Pages hide `<html>` and `<body>` until their scripts have run.
+                    let is_visible = matches!(element.name(), "html" | "body") || noise::is_visible(element, inherited);
+                    let is_json_ld = is_json_ld(element);
+                    open.push(OpenElement {
+                        is_visible,
+                        is_kept: is_visible || is_json_ld,
+                        is_json_ld,
+                    });
+                }
+                Node::Text(text)
+                    if !text.trim().is_empty()
+                        && open
+                            .last()
+                            .is_some_and(|parent| !parent.is_visible && !parent.is_json_ld) =>
+                {
+                    hidden_texts.push(node.id());
+                }
+                _ => {}
+            },
+            Edge::Close(node) if node.value().is_element() => {
+                let is_kept = open.pop().is_some_and(|element| element.is_kept);
+                if !is_kept {
+                    removed.push(node.id());
+                } else if let Some(parent) = open.last_mut() {
+                    parent.is_kept = true;
+                }
+            }
+            Edge::Close(_) => {}
+        }
+    }
+
+    for id in hidden_texts {
+        if let Some(mut node) = tree.get_mut(id) {
+            // The text still takes up space between its neighbors.
+            *node.value() = Node::Text(Text { text: " ".into() });
+        }
+    }
+    for id in removed {
+        if let Some(mut node) = tree.get_mut(id) {
+            node.detach();
+        }
+    }
+}
+
+/// JSON-LD is a source of front matter wherever it is in the document.
+fn is_json_ld(element: &Element) -> bool {
+    element.name() == "script" && element.attr("type") == Some("application/ld+json")
 }
 
 fn has_element_children(node: NodeRef<'_, Node>) -> bool {

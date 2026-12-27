@@ -2169,3 +2169,44 @@ fn test_scored_table_is_complete(#[case] html: &str, #[case] expected: &str) {
     let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
     assert_eq!(md.trim(), expected);
 }
+
+#[rstest]
+#[case::restored_entry_point("<main style=\"visibility: visible\">Public</main>", "Public")]
+#[case::restored_element("Draft<p>Draft</p><p style=\"visibility: visible\">Public</p>", "Public")]
+#[case::restored_words(
+    "<p>Draft <b style=\"visibility: visible\">a</b> Draft <i style=\"visibility: visible\">b</i></p>",
+    "**a** *b*"
+)]
+#[case::inherited("<main>Draft</main>", "")]
+#[case::hidden_again(
+    "<main style=\"visibility: visible\">Public<p style=\"visibility: hidden\">Draft</p></main>",
+    "Public"
+)]
+#[case::display_none(
+    "<div style=\"display: none\"><main style=\"visibility: visible\">Draft</main></div>",
+    ""
+)]
+fn test_visibility_can_be_restored(
+    #[case] content: &str,
+    #[case] expected: &str,
+    #[values(0, 251, 252, 253, 254, 255, 256, 400)] times: usize,
+) {
+    let html = format!(
+        "{}<div style=\"visibility: hidden\">{content}</div>{}",
+        "<div>".repeat(times),
+        "</div>".repeat(times)
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[test]
+fn test_json_ld_in_invisible_element_is_front_matter() {
+    let html = r#"<div style="visibility: hidden"><script type="application/ld+json">{"@type": "Article", "author": "Ann"}</script></div><p>Text</p>"#;
+    let options = ConversionOptions {
+        generate_front_matter: true,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(html, options).unwrap();
+    assert_eq!(md.trim(), "---\nauthor: Ann\n---\n\nText");
+}

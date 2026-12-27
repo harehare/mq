@@ -4,9 +4,11 @@
 use super::node::HtmlElement;
 use super::parser::element_without_children;
 use scraper::ElementRef;
+use scraper::node::Element;
 
 /// Returns true if `element` is never rendered: the `hidden` attribute,
-/// `aria-hidden="true"`, or an inline `display: none` / `visibility: hidden|collapse`.
+/// `aria-hidden="true"`, or an inline `display: none`. Unlike with `visibility`, nothing in it can
+/// become visible again.
 fn is_hidden_element(element: &HtmlElement) -> bool {
     if element.attributes.contains_key("hidden") {
         return true;
@@ -25,12 +27,39 @@ fn is_hidden_element(element: &HtmlElement) -> bool {
             if property == "display" && value == "none" {
                 return true;
             }
-            if property == "visibility" && matches!(value.as_str(), "hidden" | "collapse") {
-                return true;
-            }
         }
     }
     false
+}
+
+/// Returns the `visibility` of an element given the one it inherits, considering inline styles only.
+pub(super) fn is_visible(element: &Element, inherited: bool) -> bool {
+    let mut visible = inherited;
+    let mut is_important = false;
+    for declaration in element.attr("style").unwrap_or_default().split(';') {
+        let Some((property, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        if !property.trim().eq_ignore_ascii_case("visibility") {
+            continue;
+        }
+        let value = value.to_ascii_lowercase();
+        let (value, important) = match value.split_once('!') {
+            Some((value, priority)) => (value, priority.trim() == "important"),
+            None => (value.as_str(), false),
+        };
+        if is_important && !important {
+            continue;
+        }
+        visible = match value.trim() {
+            "visible" | "initial" => true,
+            "hidden" | "collapse" => false,
+            "inherit" | "unset" | "revert" | "revert-layer" => inherited,
+            _ => continue,
+        };
+        is_important = important;
+    }
+    visible
 }
 
 /// Returns true if `el` or an element around it is hidden. `<html>` and `<body>` do not count,
@@ -184,13 +213,28 @@ mod tests {
     #[case(&[("aria-hidden", "false")], false)]
     #[case(&[("style", "display: none;")], true)]
     #[case(&[("style", "color: red; display:none")], true)]
-    #[case(&[("style", "visibility: hidden")], true)]
-    #[case(&[("style", "visibility: collapse")], true)]
     #[case(&[("style", "--footer-display: none")], false)]
     #[case(&[("style", "color: red")], false)]
     #[case(&[], false)]
     fn test_is_hidden_element(#[case] attrs: &[(&str, &str)], #[case] expected: bool) {
         assert_eq!(is_hidden_element(&element_with_attrs(attrs)), expected);
+    }
+
+    #[rstest]
+    #[case::none("color: red", None)]
+    #[case::hidden("visibility: hidden", Some(false))]
+    #[case::collapse("Visibility: COLLAPSE;", Some(false))]
+    #[case::visible("visibility: visible", Some(true))]
+    #[case::inherit("visibility: hidden; visibility: inherit", None)]
+    #[case::last_wins("visibility: hidden; visibility: visible", Some(true))]
+    #[case::invalid_is_ignored("visibility: hidden; visibility: shown", Some(false))]
+    #[case::important_wins("visibility: hidden !important; visibility: visible", Some(false))]
+    #[case::custom_property("--visibility: hidden", None)]
+    fn test_is_visible(#[case] style: &str, #[case] declared: Option<bool>, #[values(true, false)] inherited: bool) {
+        let html = scraper::Html::parse_fragment(&format!(r#"<p style="{style}"></p>"#));
+        let selector = scraper::Selector::parse("p").unwrap();
+        let element = html.select(&selector).next().unwrap().value();
+        assert_eq!(is_visible(element, inherited), declared.unwrap_or(inherited));
     }
 
     #[rstest]
