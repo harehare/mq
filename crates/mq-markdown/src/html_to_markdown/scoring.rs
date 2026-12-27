@@ -4,7 +4,7 @@
 //! The candidate is only used when no heading/paragraph exists outside its subtree
 //! (see [`has_heading_or_prose_outside`]) so it can never discard real content.
 
-use super::find_element;
+use super::{find_element, noise};
 use rustc_hash::FxHashMap;
 use scraper::{ElementRef, Html, Selector};
 
@@ -84,9 +84,23 @@ pub(super) fn has_heading_or_prose_outside(el: ElementRef, best_id: ego_tree::No
         .any(|child| has_heading_or_prose_outside(child, best_id))
 }
 
+/// Returns the table that `el` is a part of, or `el` if it is not a table part.
+fn promote_table_part(el: ElementRef<'_>) -> ElementRef<'_> {
+    if !matches!(
+        el.value().name(),
+        "caption" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
+    ) {
+        return el;
+    }
+    el.ancestors()
+        .filter_map(ElementRef::wrap)
+        .find(|ancestor| ancestor.value().name() == "table")
+        .unwrap_or(el)
+}
+
 /// Finds the best "main content" candidate via content scoring, or `None` if no
 /// candidate qualifies, or a candidate was found but discarding everything else would
-/// lose a heading or paragraph that lives outside it.
+/// lose a heading or paragraph that lives outside it. A part of a table yields the whole table.
 pub(super) fn find_best_candidate(html: &Html) -> Option<ElementRef<'_>> {
     let selector = Selector::parse("p, pre, td").ok()?;
     let mut scores: FxHashMap<ego_tree::NodeId, f64> = FxHashMap::default();
@@ -124,7 +138,8 @@ pub(super) fn find_best_candidate(html: &Html) -> Option<ElementRef<'_>> {
             if matches!(
                 el.value().name(),
                 "nav" | "header" | "footer" | "aside" | "body" | "html"
-            ) {
+            ) || noise::is_in_hidden_element(el)
+            {
                 return None;
             }
             let density = link_density(&el).min(0.9);
@@ -138,7 +153,7 @@ pub(super) fn find_best_candidate(html: &Html) -> Option<ElementRef<'_>> {
     if has_heading_or_prose_outside(body, best.id()) {
         return None;
     }
-    Some(best)
+    Some(promote_table_part(best))
 }
 
 #[cfg(test)]
@@ -176,6 +191,16 @@ mod tests {
             </div>
         </body></html>"#,
         None
+    )]
+    #[case::promotes_row_to_its_table(
+        r#"<table id="table"><tr><th>Product</th></tr>
+            <tr id="row"><td>Replacement filter for the kitchen sink</td></tr></table>"#,
+        Some("table")
+    )]
+    #[case::promotes_cell_to_its_table(
+        r#"<table id="table"><tr><th>Product</th></tr>
+            <tr><td id="cell"><p>Replacement filter for the kitchen sink</p></td></tr></table>"#,
+        Some("table")
     )]
     #[case::returns_none_when_no_candidate_qualifies("<html><body><div><p>Too short</p></div></body></html>", None)]
     fn test_find_best_candidate(#[case] html: &str, #[case] expected_content_id: Option<&str>) {

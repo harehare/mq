@@ -2097,3 +2097,44 @@ fn test_cells_of_too_deep_tables_stay_apart() {
     // Nested tables are written as HTML.
     assert!(md.contains("<b>a</b> b"), "got: {md:?}");
 }
+
+const PRODUCT_TABLE: &str =
+    "<table><tr><th>Product</th></tr><tr><td>Replacement filter for the kitchen sink</td></tr></table>";
+
+#[rstest]
+#[case::shallow(0)]
+#[case::deep(300)]
+fn test_scored_table_keeps_its_header(#[case] times: usize) {
+    let html = format!("{}{PRODUCT_TABLE}{}", "<div>".repeat(times), "</div>".repeat(times));
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(
+        md.trim(),
+        "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+    );
+}
+
+#[rstest]
+#[case::hidden("<div hidden><section>", "</section></div>")]
+#[case::template("<template><section>", "</section></template>")]
+fn test_deep_omitted_entry_point_is_ignored(#[case] open: &str, #[case] close: &str) {
+    let html = format!(
+        "{}{open}<main><span>Draft</span></main>{close}{}<main><span>Public</span></main>",
+        "<div>".repeat(300),
+        "</div>".repeat(300)
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "Public");
+}
+
+#[rstest]
+#[case::hidden_wrapper("<div hidden><main>Draft</main></div><main>Public</main>")]
+#[case::hidden_entry_point("<main style=\"display: none\">Draft</main><main>Public</main>")]
+#[case::other_selector("<div aria-hidden=\"true\"><main>Draft</main></div><article>Public</article>")]
+#[case::scored_candidate(
+    "<div hidden><section><p>Draft of a paragraph that is long enough to score.</p></section></div><div>Public</div>"
+)]
+#[case::hidden_body("<body style=\"visibility: hidden\"><main>Public</main></body>")]
+fn test_hidden_content_does_not_replace_visible_content(#[case] html: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "Public");
+}
