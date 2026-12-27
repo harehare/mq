@@ -218,13 +218,29 @@ fn has_non_html_extension(url: &Url) -> bool {
         .is_some_and(|(_, ext)| NON_HTML_EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
 }
 
-fn extract_links(html_content: &str, base_url: &Url) -> Vec<Url> {
+/// Returns the URL that relative links in `document` resolve against: the first
+/// `<base href>`, itself resolved against `page_url`, or `page_url` without one.
+fn document_base_url(document: &Html, page_url: &Url) -> Url {
+    let base_selector = Selector::parse("base[href]").expect("Failed to parse 'base[href]' selector"); // Should not panic with valid selector
+
+    document
+        .select(&base_selector)
+        .next()
+        .and_then(|element| element.value().attr("href"))
+        .and_then(|href| page_url.join(href).ok())
+        // A URL such as `data:` cannot be a base
+        .filter(|url| !url.cannot_be_a_base())
+        .unwrap_or_else(|| page_url.clone())
+}
+
+fn extract_links(html_content: &str, page_url: &Url) -> Vec<Url> {
     if html_content.is_empty() {
         return Vec::new();
     }
 
     let mut found_urls = Vec::new();
     let document = Html::parse_document(html_content);
+    let base_url = document_base_url(&document, page_url);
     let link_selector = Selector::parse("a[href]").expect("Failed to parse 'a[href]' selector"); // Should not panic with valid selector
 
     for element in document.select(&link_selector) {
@@ -246,7 +262,7 @@ fn extract_links(html_content: &str, base_url: &Url) -> Vec<Url> {
             }
         }
     }
-    tracing::debug!("Extracted {} links from {}", found_urls.len(), base_url);
+    tracing::debug!("Extracted {} links from {}", found_urls.len(), page_url);
     found_urls
 }
 
@@ -1052,6 +1068,26 @@ mod tests {
         r#"<html><body><a href="http://[::1]:namedport">Malformed</a></body></html>"#,
         "http://example.com",
         vec![]
+    )]
+    #[case(
+        r#"<html><head><base href="/deep/"></head><body><a href="g.html">G</a></body></html>"#,
+        "http://example.com/docs/page.html",
+        vec!["http://example.com/deep/g.html"]
+    )]
+    #[case(
+        r#"<html><head><base href="https://cdn.example.org/files/"></head><body><a href="g.html">G</a></body></html>"#,
+        "http://example.com/docs/page.html",
+        vec!["https://cdn.example.org/files/g.html"]
+    )]
+    #[case(
+        r#"<html><head><base target="_blank"><base href="/first/"><base href="/second/"></head><body><a href="g.html">G</a></body></html>"#,
+        "http://example.com/docs/page.html",
+        vec!["http://example.com/first/g.html"]
+    )]
+    #[case(
+        r#"<html><head><base href="data:text/html,x"></head><body><a href="g.html">G</a></body></html>"#,
+        "http://example.com/docs/page.html",
+        vec!["http://example.com/docs/g.html"]
     )]
     #[case(
         "",
