@@ -1,7 +1,7 @@
 //! JSON decoding into mq runtime values.
 
 use crate::runtime::runtime_value::RuntimeValue;
-use crate::{DictMap, Ident, Shared};
+use crate::{DictMap, Shared};
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
 /// Decodes one complete JSON document directly into a runtime value.
@@ -107,7 +107,7 @@ impl<'de> Visitor<'de> for JsonRuntimeValueVisitor {
     {
         let mut values = DictMap::default();
         while let Some(key) = map.next_key::<String>()? {
-            values.insert(Ident::new(&key), map.next_value_seed(JsonRuntimeValueSeed)?);
+            values.insert(key, map.next_value_seed(JsonRuntimeValueSeed)?);
         }
         Ok(RuntimeValue::Dict(Shared::new(values)))
     }
@@ -160,5 +160,18 @@ mod tests {
                 "the last value must win for key {key:?}"
             );
         }
+    }
+
+    #[cfg(feature = "owned-dict-keys")]
+    #[test]
+    fn decoded_keys_are_not_interned() {
+        let value = parse_json_runtime_value(r#"{"json_key_only_used_by_this_test": 1}"#).unwrap();
+
+        assert!(
+            value
+                .as_dict()
+                .is_some_and(|d| d.contains_key("json_key_only_used_by_this_test"))
+        );
+        assert!(Ident::lookup("json_key_only_used_by_this_test").is_none());
     }
 }

@@ -52,7 +52,7 @@ pub(crate) fn runtime_values_to_table<'a>(runtime_values: &[RuntimeValue], theme
                     let row: Vec<String> = headers
                         .iter()
                         .map(|h| {
-                            map.get(&mq_syntax::Ident::new(h.as_str()))
+                            map.get(h.as_str())
                                 .map(|v| format_cell_value(v, theme))
                                 .unwrap_or_default()
                         })
@@ -231,7 +231,7 @@ fn format_cell_value<'a>(value: &RuntimeValue, theme: Option<&'a ColorTheme<'a>>
                         let row: Vec<String> = headers
                             .iter()
                             .map(|h| {
-                                map.get(&mq_syntax::Ident::new(h.as_str()))
+                                map.get(h.as_str())
                                     .map(|v| format_cell_value(v, theme))
                                     .unwrap_or_default()
                             })

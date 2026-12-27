@@ -1,15 +1,16 @@
 //! Applies a compiled `Selector` to a runtime value: dispatches to `mq_markdown`'s selector
 //! evaluator for `Markdown` values and recurses through `Array`/`Dict` for the rest.
-use crate::DictMap;
+use crate::Shared;
 use crate::number::Number;
 use crate::runtime::builtin;
+use crate::runtime::dict::lookup_key;
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::selector::Selector;
-use crate::{Ident, Shared};
+use crate::{AsDictKey, DictKey, DictMap};
 use std::sync::LazyLock;
 
-fn type_ident() -> &'static Ident {
-    static TYPE: LazyLock<Ident> = LazyLock::new(|| Ident::new("type"));
+fn type_key() -> &'static DictKey {
+    static TYPE: LazyLock<DictKey> = LazyLock::new(|| DictKey::from("type"));
     &TYPE
 }
 
@@ -127,12 +128,12 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
             let new_map: DictMap = map
                 .iter()
                 .map(|(k, v)| {
-                    let new_v = if k == type_ident() {
+                    let new_v = if k == type_key() {
                         v.clone()
                     } else {
                         eval_selector_expr_impl(v, selector, args)
                     };
-                    (*k, new_v)
+                    (k.clone(), new_v)
                 })
                 .collect();
 
@@ -155,9 +156,11 @@ fn eval_index_expr(value: &RuntimeValue, index: &RuntimeValue) -> Option<Runtime
                 .unwrap_or(RuntimeValue::None),
         ),
         (RuntimeValue::String(s), RuntimeValue::Number(n)) => Some(string_char_at(s, *n)),
-        (RuntimeValue::Array(_) | RuntimeValue::Dict(_), RuntimeValue::String(key)) => {
-            Some(eval_property_selector_expr(value, &Ident::new(key.as_str())))
-        }
+        (RuntimeValue::Array(_) | RuntimeValue::Dict(_), RuntimeValue::String(key)) => Some(match lookup_key(key) {
+            Some(key) => eval_property_selector_expr(value, &key),
+            None if matches!(value, RuntimeValue::Array(_)) => RuntimeValue::Array(Shared::new(Vec::new())),
+            None => RuntimeValue::None,
+        }),
         (RuntimeValue::Array(_) | RuntimeValue::Dict(_), RuntimeValue::Symbol(key)) => {
             Some(eval_property_selector_expr(value, key))
         }
@@ -226,7 +229,7 @@ pub(super) fn eval_compact_selector_expr(value: &RuntimeValue, selector: Selecto
     }
 }
 
-fn eval_property_selector_expr(value: &RuntimeValue, property_name: &Ident) -> RuntimeValue {
+fn eval_property_selector_expr<K: AsDictKey>(value: &RuntimeValue, property_name: &K) -> RuntimeValue {
     match value {
         RuntimeValue::Array(values) => RuntimeValue::Array(Shared::new(
             values
@@ -267,7 +270,7 @@ fn collect_recursive_into(value: &RuntimeValue, result: &mut Vec<RuntimeValue>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DictMap;
+    use crate::{DictMap, Ident};
 
     #[test]
     fn list_selector_maps_an_array_without_changing_element_order() {
@@ -408,5 +411,18 @@ mod tests {
                 RuntimeValue::Number(2.into()),
             ]
         );
+    }
+
+    #[test]
+    fn index_lookup_does_not_intern_missing_key() {
+        let dict = RuntimeValue::Dict(Shared::new(DictMap::new()));
+        let key = RuntimeValue::String(Shared::new("index_key_only_used_by_this_test".to_string()));
+
+        assert_eq!(eval_index_expr(&dict, &key), Some(RuntimeValue::None));
+        assert_eq!(
+            eval_index_expr(&RuntimeValue::Array(Shared::new(vec![dict])), &key),
+            Some(RuntimeValue::Array(Shared::new(Vec::new())))
+        );
+        assert!(Ident::lookup("index_key_only_used_by_this_test").is_none());
     }
 }

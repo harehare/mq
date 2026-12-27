@@ -104,11 +104,7 @@ fn runtime_values_to_delimited(
             if let RuntimeValue::Dict(map) = *val {
                 let row: Vec<String> = headers
                     .iter()
-                    .map(|h| {
-                        map.get(&mq_syntax::Ident::new(h.as_str()))
-                            .map(|v| data_cell(v, theme))
-                            .unwrap_or_default()
-                    })
+                    .map(|h| map.get(h.as_str()).map(|v| data_cell(v, theme)).unwrap_or_default())
                     .collect();
                 writer.write_record(&row).map_err(write_err)?;
             }

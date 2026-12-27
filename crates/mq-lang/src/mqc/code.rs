@@ -4,6 +4,7 @@ use super::MqcError;
 use super::wire::{Reader, Writer};
 use crate::ast::TokenId;
 use crate::runtime::builtin;
+use crate::runtime::dict::HashedDictKey;
 use crate::runtime::runtime_value::{ResumeBuiltin, RuntimeValue};
 use crate::selector::{AttrKind, Selector};
 use crate::tarn::bytecode::{
@@ -15,6 +16,7 @@ use crate::tarn::index::Slot;
 use crate::tarn::split_program::SplitProgram;
 use crate::{DictMap, Ident, Shared, TokenArena};
 use rustc_hash::FxHashMap;
+use std::collections::HashMap;
 
 const MAX_CONSTANT_DEPTH: usize = 64;
 /// Caps up-front allocation, since counts come from untrusted input.
@@ -31,7 +33,9 @@ pub(crate) struct EncodedCode {
 
 #[derive(Default)]
 struct Tables {
-    idents: Vec<Ident>,
+    strings: Vec<String>,
+    /// Randomly keyed, since dict keys can come from untrusted data.
+    string_indexes: HashMap<String, u32>,
     ident_indexes: FxHashMap<Ident, u32>,
     tokens: Vec<TokenId>,
     token_indexes: FxHashMap<TokenId, u32>,
@@ -41,12 +45,31 @@ struct Tables {
 
 impl Tables {
     fn ident(&mut self, writer: &mut Writer, ident: Ident) {
-        let next = self.idents.len() as u32;
-        let index = *self.ident_indexes.entry(ident).or_insert_with(|| {
-            self.idents.push(ident);
-            next
-        });
+        let index = match self.ident_indexes.get(&ident) {
+            Some(&index) => index,
+            None => {
+                let index = ident.resolve_with(|s| self.string_index(s));
+                self.ident_indexes.insert(ident, index);
+                index
+            }
+        };
         writer.var_u32(index);
+    }
+
+    /// Writes a string table reference without interning `text`.
+    fn string(&mut self, writer: &mut Writer, text: &str) {
+        let index = self.string_index(text);
+        writer.var_u32(index);
+    }
+
+    fn string_index(&mut self, text: &str) -> u32 {
+        if let Some(&index) = self.string_indexes.get(text) {
+            return index;
+        }
+        let index = self.strings.len() as u32;
+        self.strings.push(text.to_string());
+        self.string_indexes.insert(text.to_string(), index);
+        index
     }
 
     fn token(&mut self, writer: &mut Writer, token_id: TokenId) {
@@ -85,11 +108,11 @@ pub(crate) fn encode(program: &SplitProgram) -> Result<EncodedCode, MqcError> {
         encode_program(&mut body, &mut tables, after)?;
     }
 
-    // Identifier entries and the body share one decode budget.
+    // String entries and the body share one decode budget.
     let mut payload = Writer::with_remaining_items(body.remaining_items());
-    payload.len(tables.idents.len())?;
-    for ident in &tables.idents {
-        ident.resolve_with(|s| payload.str(s))?;
+    payload.len(tables.strings.len())?;
+    for string in &tables.strings {
+        payload.str(string)?;
     }
     payload.raw(&body.into_bytes());
 
@@ -104,11 +127,15 @@ pub(crate) fn encode(program: &SplitProgram) -> Result<EncodedCode, MqcError> {
 /// `tokens` maps span IDs to tokens in `token_arena`.
 pub(crate) fn decode(payload: &[u8], tokens: &[TokenId], token_arena: TokenArena) -> Result<SplitProgram, MqcError> {
     let mut reader = Reader::new(payload);
-    let ident_count = reader.len(1)?;
-    let idents = (0..ident_count)
-        .map(|_| reader.string().map(|name| Ident::new(&name)))
+    let string_count = reader.len(1)?;
+    let strings = (0..string_count)
+        .map(|_| reader.string().map(StringEntry::from))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut decoder = Decoder { reader, idents, tokens };
+    let mut decoder = Decoder {
+        reader,
+        strings,
+        tokens,
+    };
 
     let let_name_count = decoder.reader.len(1)?;
     let let_names = (0..let_name_count)
@@ -263,7 +290,7 @@ fn encode_constant(
             writer.u8(tags::constant::DICT);
             writer.len(map.len())?;
             for (key, value) in map.iter() {
-                tables.ident(writer, *key);
+                key.resolve_with(|s| tables.string(writer, s));
                 encode_constant(writer, tables, value, depth + 1)?;
             }
         }
@@ -946,6 +973,10 @@ fn invalid(message: String) -> MqcError {
     MqcError::InvalidBytecode(message)
 }
 
+fn out_of_bounds_string(index: usize) -> MqcError {
+    invalid(format!("string {index} is out of bounds"))
+}
+
 fn ensure_vm_indexed_count(count: usize, what: &str) -> Result<(), MqcError> {
     if count > usize::from(u16::MAX) + 1 {
         return Err(invalid(format!("{count} {what} exceed the VM index limit")));
@@ -953,19 +984,43 @@ fn ensure_vm_indexed_count(count: usize, what: &str) -> Result<(), MqcError> {
     Ok(())
 }
 
+/// A string table entry, converted once per kind of use so repeated references never rehash it.
+struct StringEntry {
+    text: String,
+    ident: Option<Ident>,
+    dict_key: Option<HashedDictKey>,
+}
+
+impl From<String> for StringEntry {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ident: None,
+            dict_key: None,
+        }
+    }
+}
+
 struct Decoder<'a> {
     reader: Reader<'a>,
-    idents: Vec<Ident>,
+    strings: Vec<StringEntry>,
     tokens: &'a [TokenId],
 }
 
 impl Decoder<'_> {
     fn ident(&mut self) -> Result<Ident, MqcError> {
         let index = self.reader.var_u32()? as usize;
-        self.idents
-            .get(index)
-            .copied()
-            .ok_or_else(|| invalid(format!("identifier {index} is out of bounds")))
+        let entry = self.strings.get_mut(index).ok_or_else(|| out_of_bounds_string(index))?;
+        Ok(*entry.ident.get_or_insert_with(|| Ident::new(&entry.text)))
+    }
+
+    fn dict_key(&mut self) -> Result<HashedDictKey, MqcError> {
+        let index = self.reader.var_u32()? as usize;
+        let entry = self.strings.get_mut(index).ok_or_else(|| out_of_bounds_string(index))?;
+        Ok(entry
+            .dict_key
+            .get_or_insert_with(|| HashedDictKey::from(entry.text.as_str()))
+            .clone())
     }
 
     fn token(&mut self) -> Result<TokenId, MqcError> {
@@ -1138,11 +1193,13 @@ impl Decoder<'_> {
             }
             tags::constant::DICT => {
                 let count = self.reader.len(2)?;
-                let mut map = DictMap::default();
+                let mut map = DictMap::with_capacity(count.min(MAX_PREALLOCATED));
                 for _ in 0..count {
-                    let key = self.ident()?;
+                    let key = self.dict_key()?;
                     let value = self.constant(depth + 1)?;
-                    map.insert(key, value);
+                    if !map.insert_unique_hashed(key, value) {
+                        return Err(invalid("a constant dict repeats a key".to_string()));
+                    }
                 }
                 RuntimeValue::Dict(Shared::new(map))
             }
@@ -1537,7 +1594,7 @@ pub(super) fn known_instruction_ids() -> Vec<u8> {
         .filter(|id| {
             let mut decoder = Decoder {
                 reader: Reader::new(std::slice::from_ref(id)),
-                idents: Vec::new(),
+                strings: Vec::new(),
                 tokens: &[],
             };
             // Operands are missing, so only an unknown id fails with this message.
@@ -1580,12 +1637,77 @@ mod tests {
         let bytes = writer.into_bytes();
         let mut decoder = Decoder {
             reader: Reader::new(&bytes),
-            idents: tables.idents,
+            strings: tables.strings.into_iter().map(StringEntry::from).collect(),
             tokens: &[],
         };
         for selector in &selectors {
             assert_eq!(&decoder.selector().unwrap(), selector);
         }
+    }
+
+    fn decode_dict(strings: &[&str], body: &[u8]) -> Result<RuntimeValue, MqcError> {
+        Decoder {
+            reader: Reader::new(body),
+            strings: strings.iter().map(|text| StringEntry::from(text.to_string())).collect(),
+            tokens: &[],
+        }
+        .constant(0)
+    }
+
+    #[test]
+    fn test_repeated_dict_key_converts_its_text_once() {
+        let mut decoder = Decoder {
+            reader: Reader::new(&[0, 0]),
+            strings: vec![StringEntry::from("key".to_string())],
+            tokens: &[],
+        };
+        let first = decoder.dict_key().unwrap();
+        decoder.strings[0].text = "changed".to_string();
+        let second = decoder.dict_key().unwrap();
+        let mut map = DictMap::new();
+        assert!(map.insert_unique_hashed(first, RuntimeValue::NONE));
+        assert!(!map.insert_unique_hashed(second, RuntimeValue::NONE));
+    }
+
+    const EMPTY_DICT: [u8; 2] = [tags::constant::DICT, 0];
+
+    #[rstest]
+    #[case::same_entry(&["a"], 0)]
+    #[case::equal_entries(&["a", "a"], 1)]
+    fn test_constant_dict_rejects_repeated_key(#[case] strings: &[&str], #[case] second: u8) {
+        let [tag, len] = EMPTY_DICT;
+        let body = [tag, 2, 0, tag, len, second, tag, len];
+        assert!(matches!(decode_dict(strings, &body), Err(MqcError::InvalidBytecode(_))));
+    }
+
+    #[test]
+    fn test_constant_dict_keys_are_found_after_decoding() {
+        let [tag, len] = EMPTY_DICT;
+        let body = [tag, 2, 1, tag, len, 0, tag, len];
+        let RuntimeValue::Dict(map) = decode_dict(&["a", "b"], &body).unwrap() else {
+            panic!("expected a dict");
+        };
+        assert_eq!(map.keys().map(ToString::to_string).collect::<Vec<_>>(), ["b", "a"]);
+        assert!(map.contains_key("a") && map.contains_key("b"));
+    }
+
+    #[test]
+    fn test_constant_dict_grows_past_preallocation() {
+        let count = MAX_PREALLOCATED * 2;
+        let keys: Vec<_> = (0..count).map(|i| i.to_string()).collect();
+        let mut writer = Writer::default();
+        writer.u8(tags::constant::DICT);
+        writer.len(count).unwrap();
+        for index in 0..count {
+            writer.var_u32(index as u32);
+            writer.u8(tags::constant::NONE);
+        }
+        let strings: Vec<_> = keys.iter().map(String::as_str).collect();
+        let RuntimeValue::Dict(map) = decode_dict(&strings, &writer.into_bytes()).unwrap() else {
+            panic!("expected a dict");
+        };
+        assert_eq!(map.len(), count);
+        assert!(strings.iter().all(|key| map.contains_key(*key)));
     }
 
     #[test]

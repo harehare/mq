@@ -94,6 +94,8 @@ http-import = []
 http = ["dep:ureq"]
 http-import-ureq = ["http-import", "http"]
 mock-io = []
+# Dict keys own their strings instead of being interned, so long-running hosts can free them.
+owned-dict-keys = []
 # Saves compiled Tarn bytecode as `.mqc` files and runs them without the source.
 mqc = []
 tiktoken = ["dep:tiktoken-rs"]

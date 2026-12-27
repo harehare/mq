@@ -19,7 +19,6 @@ mod tree_diff;
 mod xml;
 mod yaml;
 
-use crate::DictMap;
 use crate::arena::Arena;
 use crate::ast::TokenId;
 use crate::ast::constants;
@@ -38,6 +37,7 @@ use crate::selector::Selector;
 use crate::tarn::VmEnv;
 use crate::tarn::interpreter::coroutine;
 use crate::text_diff::{self, ChangeTag};
+use crate::{DictKey, DictMap};
 use crate::{Ident, Shared, SharedCell, Token, get_token, parse_markdown_input, parse_mdx_input};
 use base64::Engine;
 use csv::ReaderBuilder;
@@ -2793,9 +2793,9 @@ fn del_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
         [RuntimeValue::None, RuntimeValue::Number(_)] => Ok(RuntimeValue::NONE),
         [RuntimeValue::Dict(dict), RuntimeValue::String(key)] => {
             let mut dict = std::mem::take(dict);
-            // A key that was never interned cannot be in the dict, so skip the copy-on-write.
-            if let Some(key) = Ident::lookup(key) {
-                runtime_value::dict_mut(&mut dict).remove(&key);
+            // Skips the copy-on-write when there is nothing to remove.
+            if dict.contains_key(key.as_str()) {
+                runtime_value::dict_mut(&mut dict).remove(key.as_str());
             }
             Ok(RuntimeValue::Dict(dict))
         }
@@ -3132,7 +3132,7 @@ pub(crate) fn add_in_place(target: &mut RuntimeValue, rhs: &RuntimeValue) -> Res
             runtime_value::array_mut(array).extend_from_slice(other);
         }
         (RuntimeValue::Dict(dict), RuntimeValue::Dict(other)) => {
-            runtime_value::dict_mut(dict).extend(other.iter().map(|(key, value)| (*key, value.clone())));
+            runtime_value::dict_mut(dict).extend(other.iter().map(|(key, value)| (key.clone(), value.clone())));
         }
         (RuntimeValue::Bytes(bytes), RuntimeValue::Bytes(other)) => {
             runtime_value::bytes_mut(bytes).extend_from_slice(other);
@@ -4099,7 +4099,7 @@ fn dict_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<R
                         continue;
                     }
                     [key, value] => {
-                        dict.insert(Ident::new(&key.to_string()), value.clone());
+                        dict.insert(key.to_string(), value.clone());
                         continue;
                     }
                     a => return Err(Error::InvalidTypes("dict".to_string(), a.to_vec())),
@@ -4199,7 +4199,7 @@ pub(crate) fn set_in_place(
 ) -> Result<bool, Error> {
     match (target, key) {
         (RuntimeValue::Dict(map), RuntimeValue::String(key)) => {
-            runtime_value::dict_mut(map).insert(Ident::new(key), std::mem::take(value));
+            runtime_value::dict_mut(map).insert(key.as_str(), std::mem::take(value));
         }
         (RuntimeValue::Dict(map), RuntimeValue::Symbol(key)) => {
             runtime_value::dict_mut(map).insert(*key, std::mem::take(value));
@@ -4444,7 +4444,7 @@ fn insert_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
         // Insert into dict (same as set, but error if key exists)
         [RuntimeValue::Dict(map_val), RuntimeValue::String(key_val), value_val] => {
             let mut new_dict = std::mem::take(map_val);
-            runtime_value::dict_mut(&mut new_dict).insert(Ident::new(key_val), std::mem::take(value_val));
+            runtime_value::dict_mut(&mut new_dict).insert(key_val.as_str(), std::mem::take(value_val));
             Ok(RuntimeValue::Dict(new_dict))
         }
         [RuntimeValue::Dict(map_val), RuntimeValue::Symbol(key_val), value_val] => {
@@ -4810,7 +4810,7 @@ fn _csv_parse_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
                     .enumerate()
                     .map(|(i, k)| {
                         (
-                            Ident::new(k),
+                            DictKey::from(k),
                             RuntimeValue::String(Shared::new(record.get(i).unwrap_or("").to_string())),
                         )
                     })
@@ -4972,7 +4972,7 @@ fn toml_value_to_runtime_value(value: toml::Value) -> RuntimeValue {
         toml::Value::Table(table) => {
             let mut map = DictMap::default();
             for (k, v) in table {
-                map.insert(Ident::new(&k), toml_value_to_runtime_value(v));
+                map.insert(k, toml_value_to_runtime_value(v));
             }
             RuntimeValue::Dict(Shared::new(map))
         }
@@ -5080,7 +5080,7 @@ fn env_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
                 .env_vars()
                 .map_err(|e| Error::Runtime(format!("Failed to read environment variables: {}", e)))?
             {
-                dict.insert(Ident::new(&name), RuntimeValue::String(value.into()));
+                dict.insert(name, RuntimeValue::String(value.into()));
             }
             Ok(dict.into())
         }

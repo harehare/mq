@@ -16,7 +16,7 @@ fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
     let mut attributes = DictMap::default();
 
     for (name, value) in element.attrs() {
-        attributes.insert(Ident::new(name), RuntimeValue::String(Shared::new(value.to_string())));
+        attributes.insert(name, RuntimeValue::String(Shared::new(value.to_string())));
     }
 
     let mut children = Vec::new();
