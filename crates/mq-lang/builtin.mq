@@ -496,17 +496,11 @@ def filter(v, f):
   if (is_coroutine(v)):
     _filter_coroutine(v, f)
   elif (is_dict(v)):
-    do
-      let filter_dict = fn(v, f): let fileted = foreach (x, entries(v)): select(x, f(x)); | dict(compact(fileted));
-      | filter_dict(v, f)
-    end
+    dict(foreach (x, entries(v)): if (f(x)): x else: continue;)
   elif (is_none(v)):
     None
   else:
-    do
-      let _filter = fn(v, f): foreach (x, v): select(x, f(x)); | compact();
-      | _filter(v, f)
-    end
+    foreach (x, v): if (f(x) && !is_none(x)): x else: continue;
 end
 
 # Executes a provided function once for each element in an array, each key-value
