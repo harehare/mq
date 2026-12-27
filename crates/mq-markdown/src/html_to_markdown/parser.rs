@@ -2,6 +2,19 @@ use super::node::{HtmlElement, HtmlNode};
 use ego_tree;
 use rustc_hash::FxHashMap;
 use scraper::Node;
+use scraper::node::Element;
+
+pub(super) fn element_without_children(element: &Element) -> HtmlElement {
+    let mut attributes = FxHashMap::default();
+    for (attr_name, attr_value) in element.attrs() {
+        attributes.insert(attr_name.to_string(), Some(attr_value.to_string()));
+    }
+    HtmlElement {
+        tag_name: element.name().to_lowercase(),
+        attributes,
+        children: Vec::new(),
+    }
+}
 
 fn map_node_to_html_node(node_ref: ego_tree::NodeRef<Node>) -> miette::Result<Option<HtmlNode>> {
     match node_ref.value() {
@@ -10,13 +23,6 @@ fn map_node_to_html_node(node_ref: ego_tree::NodeRef<Node>) -> miette::Result<Op
             Ok(Some(HtmlNode::Text(text_content)))
         }
         Node::Element(element) => {
-            let tag_name = element.name().to_lowercase();
-            let mut attributes = FxHashMap::default();
-
-            for (attr_name, attr_value) in element.attrs() {
-                attributes.insert(attr_name.to_string(), Some(attr_value.to_string()));
-            }
-
             // Convert children recursively
             let mut children = Vec::new();
             for child in node_ref.children() {
@@ -26,9 +32,8 @@ fn map_node_to_html_node(node_ref: ego_tree::NodeRef<Node>) -> miette::Result<Op
             }
 
             Ok(Some(HtmlNode::Element(HtmlElement {
-                tag_name,
-                attributes,
                 children,
+                ..element_without_children(element)
             })))
         }
         Node::Comment(comment) => Ok(Some(HtmlNode::Comment(comment.comment.to_string()))),

@@ -2063,3 +2063,37 @@ fn test_srcdoc_inside_srcdoc_is_ignored() {
     let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
     assert_eq!(md.trim(), "outer");
 }
+
+// `<html>` and `<body>` take two levels, so 253 puts the content itself at the limit.
+#[rstest]
+#[case::table(
+    "<table><tr><th>Item</th><th>Price</th></tr><tr><td><p><b>Subtotal</b></p></td><td>5</td></tr></table>",
+    "| Item | Price |\n|---|---|\n| **Subtotal** | 5 |"
+)]
+#[case::link(r#"<a href="/download"><span>Download</span></a>"#, "[Download](/download)")]
+#[case::linked_image(r#"<a href="/x"><span><img src="g.png" alt="g"></span></a>"#, "[![g](g.png)](/x)")]
+#[case::hidden("<div hidden><p>Draft</p></div><p>Text</p>", "Text")]
+#[case::boilerplate(r#"<div class="cookie-banner"><p>Accept</p></div><p>Text</p>"#, "Text")]
+#[case::button("<button><span>Menu</span></button><p>Text</p>", "Text")]
+#[case::nav(r#"<nav><p><a href="/">Home</a></p></nav><p>Text</p>"#, "Text")]
+fn test_content_around_depth_limit(
+    #[case] content: &str,
+    #[case] expected: &str,
+    #[values(10, 251, 252, 253, 254, 255, 256, 257, 400)] times: usize,
+) {
+    let html = format!("{}{content}{}", "<div>".repeat(times), "</div>".repeat(times));
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[test]
+fn test_cells_of_too_deep_tables_stay_apart() {
+    let html = format!(
+        "{}<table><tr><td><b>a</b></td><td>b</td></tr></table>{}",
+        "<table><tr><td>".repeat(200),
+        "</td></tr></table>".repeat(200)
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    // Nested tables are written as HTML.
+    assert!(md.contains("<b>a</b> b"), "got: {md:?}");
+}

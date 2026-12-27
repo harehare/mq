@@ -40,7 +40,7 @@ mq '.' data.json         # the query receives the parsed value
 mq -I raw '.' data.json  # the query receives the file as a string
 ```
 
-XML nested deeper than 512 elements is an error. HTML never fails to parse, so elements nested deeper than 256 levels are flattened and their content is kept.
+XML nested deeper than 512 elements is an error. HTML never fails to parse, so elements nested deeper than 256 levels are flattened. Their content is kept, including links and tables, but a table nested too deep is reduced to the content of its cells.
 
 ## Text encoding
 

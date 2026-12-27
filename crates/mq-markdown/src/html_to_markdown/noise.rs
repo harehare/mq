@@ -5,7 +5,7 @@ use super::node::HtmlElement;
 
 /// Returns true if `element` is never rendered: the `hidden` attribute,
 /// `aria-hidden="true"`, or an inline `display: none` / `visibility: hidden|collapse`.
-pub(super) fn is_hidden_element(element: &HtmlElement) -> bool {
+fn is_hidden_element(element: &HtmlElement) -> bool {
     if element.attributes.contains_key("hidden") {
         return true;
     }
@@ -29,6 +29,11 @@ pub(super) fn is_hidden_element(element: &HtmlElement) -> bool {
         }
     }
     false
+}
+
+/// Returns true if `element` and everything in it is left out of the Markdown output.
+pub(super) fn is_noise(element: &HtmlElement) -> bool {
+    is_hidden_element(element) || is_noise_by_class_id(element) || is_ui_control(element)
 }
 
 /// Boilerplate class/id tokens. Excludes author/byline/date/tags on purpose: front
@@ -102,7 +107,7 @@ fn class_id_tokens(element: &HtmlElement) -> impl Iterator<Item = String> + '_ {
 
 /// Returns true for interactive UI controls whose label/placeholder is chrome, not content:
 /// `<button>` and `<input>` of type search/button/submit/reset.
-pub(super) fn is_ui_control(element: &HtmlElement) -> bool {
+fn is_ui_control(element: &HtmlElement) -> bool {
     match element.tag_name.as_str() {
         "button" => true,
         "input" => element
@@ -136,7 +141,7 @@ fn is_icon_font(element: &HtmlElement) -> bool {
 /// Returns true if `element`'s `class`/`id` tokens identify it as boilerplate noise.
 /// Document-level wrappers are never noise: a token on `<body>` (e.g. `sidebar-available`)
 /// describes page layout and must not delete the whole document.
-pub(super) fn is_noise_by_class_id(element: &HtmlElement) -> bool {
+fn is_noise_by_class_id(element: &HtmlElement) -> bool {
     if matches!(element.tag_name.as_str(), "html" | "body" | "main") {
         return false;
     }
