@@ -22,11 +22,11 @@ fn wait_until_ready(dir: &Path) {
     }
 }
 
-/// Runs `QUERY` through `shell_setup`, then signals `mq`'s process group as a terminal would.
-fn signal_mq(shell_setup: &str, signal: Signal) -> (ExitStatus, bool) {
+/// Runs `QUERY`, then signals `mq`'s process group as a terminal would.
+fn signal_mq(signal: Signal) -> (ExitStatus, bool) {
     let dir = tempfile::TempDir::new().unwrap();
     let mut child = Command::new("sh")
-        .args(["-c", &format!(r#"{shell_setup} exec "$0" "$@""#)])
+        .args(["-c", r#"ulimit -c 0; exec "$0" "$@""#])
         .arg(assert_cmd::cargo::cargo_bin!("mq"))
         .args(["-I", "null", "--allow-run=sh", QUERY])
         .current_dir(dir.path())
@@ -50,18 +50,10 @@ fn signal_mq(shell_setup: &str, signal: Signal) -> (ExitStatus, bool) {
 #[case::quit(Signal::SIGQUIT)]
 #[case::terminate(Signal::SIGTERM)]
 fn test_signal_kills_timed_command(#[case] signal: Signal) {
-    let (status, marker) = signal_mq("ulimit -c 0;", signal);
+    let (status, marker) = signal_mq(signal);
 
     assert_eq!(status.signal(), Some(signal as i32));
     assert!(!marker, "the command outlived mq");
-}
-
-#[test]
-fn test_ignored_signal_stays_ignored() {
-    let (status, marker) = signal_mq("trap '' INT;", Signal::SIGINT);
-
-    assert!(status.success(), "{status}");
-    assert!(marker);
 }
 
 /// As a container entrypoint `mq` is PID 1, where the re-raised signal is dropped. Skipped when

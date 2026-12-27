@@ -2794,13 +2794,14 @@ impl Cli {
                 Filter::stderr(self.output.raw_control_chars, self.use_color_stderr()),
             ),
         ];
+        let io = mq_lang::NativeIo::default();
+        #[cfg(unix)]
+        let io = io.with_timed_command_hook(crate::signals::install_signal_handlers);
         filters
             .into_iter()
-            .fold(mq_lang::NativeIo::default(), |io, (stream, filter)| {
-                match filter.function() {
-                    Some(filter) => io.with_output_filter(stream, filter),
-                    None => io,
-                }
+            .fold(io, |io, (stream, filter)| match filter.function() {
+                Some(filter) => io.with_output_filter(stream, filter),
+                None => io,
             })
     }
 

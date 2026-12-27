@@ -1,53 +1,36 @@
-//! Process groups of running timed commands, so that a signal handler can kill them.
+//! Process groups of running timed commands, so that they can be killed when the process exits.
 
-#[cfg(unix)]
-mod unix {
-    use nix::sys::signal::{Signal, killpg};
-    use nix::unistd::Pid;
-    use std::sync::atomic::{AtomicI32, Ordering};
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-    /// Lock-free because a signal handler reads it. `0` marks a free slot.
-    static GROUPS: [AtomicI32; 1024] = [const { AtomicI32::new(0) }; 1024];
+static GROUPS: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
 
-    /// Keeps a process group registered until dropped.
-    pub(crate) struct TimedGroup(Option<&'static AtomicI32>);
+fn groups() -> MutexGuard<'static, Vec<Pid>> {
+    GROUPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-    impl TimedGroup {
-        pub(crate) fn register(pgid: u32) -> Self {
-            Self(i32::try_from(pgid).ok().and_then(|pgid| {
-                GROUPS.iter().find(|slot| {
-                    slot.compare_exchange(0, pgid, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_ok()
-                })
-            }))
-        }
-    }
+/// Keeps a process group registered until dropped.
+pub(crate) struct TimedGroup(Pid);
 
-    impl Drop for TimedGroup {
-        fn drop(&mut self) {
-            if let Some(slot) = self.0 {
-                slot.store(0, Ordering::SeqCst);
-            }
-        }
-    }
-
-    pub(super) fn kill_all() {
-        for slot in &GROUPS {
-            let pgid = slot.load(Ordering::SeqCst);
-            if pgid > 0 {
-                let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
-            }
-        }
+impl TimedGroup {
+    pub(crate) fn register(pgid: Pid) -> Self {
+        groups().push(pgid);
+        Self(pgid)
     }
 }
 
-#[cfg(unix)]
-pub(crate) use unix::TimedGroup;
+impl Drop for TimedGroup {
+    fn drop(&mut self) {
+        groups().retain(|pgid| *pgid != self.0);
+    }
+}
 
-/// Kills the commands that `system` is running with a timeout. On Unix they lead their own
-/// process groups, so a signal such as Ctrl-C does not reach them. Call this before exiting on
-/// one. It is async-signal-safe. Does nothing outside Unix.
+/// Kills the commands that `system` is running with a timeout. They lead their own process
+/// groups, so a signal such as Ctrl-C does not reach them. Call this before exiting on one, but
+/// not from a signal handler, since it takes a lock.
 pub fn kill_timed_commands() {
-    #[cfg(unix)]
-    unix::kill_all();
+    for pgid in groups().iter() {
+        let _ = killpg(*pgid, Signal::SIGKILL);
+    }
 }

@@ -59,7 +59,7 @@ toon-format = {workspace = true}
 landlock = "0.4"
 
 [target.'cfg(unix)'.dependencies]
-nix = {workspace = true, features = ["signal"]}
+signal-hook = {workspace = true}
 
 [target.'cfg(not(unix))'.dependencies]
 which = "8.0.2"
@@ -74,7 +74,7 @@ scopeguard = {workspace = true}
 tempfile = {workspace = true}
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = {workspace = true}
+nix = {workspace = true, features = ["signal"]}
 
 [[bin]]
 doc = false

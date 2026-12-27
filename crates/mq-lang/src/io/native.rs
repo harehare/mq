@@ -23,6 +23,8 @@ pub struct NativeIo {
     pub(crate) agent: Option<ureq::Agent>,
     stdout_filter: Option<OutputFilter>,
     stderr_filter: Option<OutputFilter>,
+    #[cfg(all(unix, feature = "process-io"))]
+    timed_command_hook: Option<fn()>,
 }
 
 /// Rewrites text before [`NativeIo`] writes it to a standard stream.
@@ -37,6 +39,8 @@ impl Default for NativeIo {
             agent: None,
             stdout_filter: None,
             stderr_filter: None,
+            #[cfg(all(unix, feature = "process-io"))]
+            timed_command_hook: None,
         }
     }
 }
@@ -49,6 +53,14 @@ impl NativeIo {
             StdStream::Stderr => self.stderr_filter = Some(filter),
             StdStream::Stdin => {}
         }
+        self
+    }
+
+    /// Calls `hook` before each command that runs with a timeout, for example to install signal
+    /// handlers that call [`kill_timed_commands`](crate::kill_timed_commands).
+    #[cfg(all(unix, feature = "process-io"))]
+    pub fn with_timed_command_hook(mut self, hook: fn()) -> Self {
+        self.timed_command_hook = Some(hook);
         self
     }
 }
@@ -185,14 +197,16 @@ impl NativeIo {
     }
 }
 
+#[cfg(all(unix, feature = "process-io"))]
+fn child_pid(child: &std::process::Child) -> nix::unistd::Pid {
+    nix::unistd::Pid::from_raw(child.id().cast_signed())
+}
+
 /// Kills and reaps `child`. On Unix this includes its process group, which `child` must lead.
 #[cfg(feature = "process-io")]
 fn kill_with_descendants(child: &mut std::process::Child) {
     #[cfg(unix)]
-    if let Ok(pid) = i32::try_from(child.id()) {
-        use nix::sys::signal::{Signal, killpg};
-        let _ = killpg(nix::unistd::Pid::from_raw(pid), Signal::SIGKILL);
-    }
+    let _ = nix::sys::signal::killpg(child_pid(child), nix::sys::signal::Signal::SIGKILL);
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -426,13 +440,16 @@ impl Io for NativeIo {
         // only through `kill_timed_commands`.
         #[cfg(unix)]
         if options.timeout.is_some() {
+            if let Some(hook) = self.timed_command_hook {
+                hook();
+            }
             std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         }
         let mut child = cmd.spawn().map_err(failed)?;
         #[cfg(unix)]
         let _group = options
             .timeout
-            .map(|_| super::process_group::TimedGroup::register(child.id()));
+            .map(|_| super::process_group::TimedGroup::register(child_pid(&child)));
 
         // Drain the pipes on their own threads so a full pipe cannot block the child.
         let stdin_thread = child.stdin.take().zip(options.stdin.clone()).map(|(mut pipe, text)| {
