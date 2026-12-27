@@ -544,6 +544,12 @@ fn handle_heading_element(element: &HtmlElement) -> miette::Result<String> {
         .trim()
         .to_string();
     let marker_level = element.tag_name[1..].parse().unwrap_or(1);
+    // A `#` run at the end, after a space or alone, would be read as the heading's closing sequence.
+    let words = children_content_str.trim_end_matches('#');
+    if words.len() < children_content_str.len() && (words.is_empty() || words.ends_with(' ')) {
+        let hashes = &children_content_str[words.len()..];
+        return Ok(format!("{} {}\\{}", "#".repeat(marker_level), words, hashes));
+    }
     Ok(format!("{} {}", "#".repeat(marker_level), children_content_str))
 }
 
