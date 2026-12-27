@@ -1889,6 +1889,17 @@ fn test_smart_extraction_scores_content_over_boilerplate_siblings() {
     assert!(!md.contains("Ad one"), "boilerplate sibling should be excluded: {md}");
 }
 
+#[rstest]
+#[case::named("<p>write &amp;lt;b&amp;gt;</p>", "write \\&lt;b\\&gt;", "write &amp;lt;b&amp;gt;")]
+#[case::numeric("<p>&amp;#65; &amp;#x41;</p>", "\\&#65; \\&#x41;", "&amp;#65; &amp;#x41;")]
+#[case::plain_ampersand("<p>AT&amp;T &amp; co; a&amp;;</p>", "AT&T & co; a&;", "AT&amp;T &amp; co; a&amp;;")]
+#[case::code("<p><code>&amp;lt;</code></p>", "`&lt;`", "<code>&amp;lt;</code>")]
+fn test_character_reference_shown_as_text_stays_text(#[case] html: &str, #[case] expected: &str, #[case] shown: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+    let rendered = mq_markdown::to_html(expected);
+    assert!(rendered.contains(shown), "got: {rendered}");
+}
+
 #[test]
 fn test_smart_extraction_uses_main() {
     let html = r#"<html><body>

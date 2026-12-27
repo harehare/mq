@@ -111,12 +111,21 @@ fn wrap_with_delimiter(content: &str, delimiter: &str) -> String {
     format!("{leading_ws}{delimiter}{trimmed}{delimiter}{trailing_ws}")
 }
 
+/// Whether `text` starts with what Markdown reads as a character reference (`&lt;`, `&#60;`).
+fn starts_with_reference(text: &str) -> bool {
+    text[1..].split_once(';').is_some_and(|(name, _)| {
+        let name = name.strip_prefix('#').unwrap_or(name);
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 /// Backslash-escapes markdown inline-syntax characters so literal HTML text isn't
 /// reinterpreted as markdown when re-parsed.
 fn escape_markdown_inline(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~') {
+    for (i, c) in text.char_indices() {
+        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~') || c == '&' && starts_with_reference(&text[i..])
+        {
             result.push('\\');
         }
         result.push(c);
