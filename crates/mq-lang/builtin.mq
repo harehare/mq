@@ -1841,7 +1841,15 @@ def rpad(s, length, pad_str = " "):
       end
 end
 
-# Loads a markdown file from the specified path
+# Loads a Markdown file from the specified path.
+# Run the example in an empty directory with --allow-write=example.md and --allow-read=example.md.
+#
+# Example:
+# ```
+# (if (!file_exists("example.md")): write_file("example.md", "# Notes"))
+# | load_markdown("example.md") | first() | to_text()
+# #=> Notes
+# ```
 #
 # Returns: array
 def load_markdown(path): read_file(path) | to_markdown();
@@ -3129,6 +3137,12 @@ def merge_with(a, b, policy):
 end
 
 # Parses frontmatter from a markdown node, supporting both YAML and TOML formats.
+#
+# Example:
+# ```
+# to_markdown("---\ntitle: Notes\n---") | first() | frontmatter() | get("title")
+# #=> Notes
+# ```
 #
 # Returns: dynamic
 def frontmatter(v):
