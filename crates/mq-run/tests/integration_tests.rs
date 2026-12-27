@@ -785,6 +785,11 @@ export const year = 2023
     "# h1\n\n## h2\n\n### h3\n",
     Some("## h2\n")
 )]
+#[case::skip_counts_only_matching_code_blocks(
+    vec!["--unbuffered", "--skip", "1", "--limit", "1", r#".code("vars").value"#],
+    "# Title\n\n```vars\none\n```\n\nText\n\n```sh\nother\n```\n\n```vars\ntwo\n```\n",
+    Some("two\n")
+)]
 #[case::skip_beyond_results(
     vec!["--unbuffered", "--skip", "99", ".h"],
     "# h1\n\n## h2\n",

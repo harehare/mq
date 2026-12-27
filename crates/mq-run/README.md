@@ -17,6 +17,7 @@ A query is a pipeline over Markdown nodes. It runs once for each node of the inp
 ```sh
 mq '.h2 | to_text()' README.md                  # text of every level-2 heading
 mq '.code("rust")' README.md                    # Rust code blocks
+mq --skip 1 --limit 1 '.code("rust").value' README.md  # body of the second Rust block
 mq '.code | select(.lang == "sh") | .value' README.md
 mq '.link.url' README.md                        # URL of every link
 cat README.md | mq '.h1 | to_text()'            # from stdin

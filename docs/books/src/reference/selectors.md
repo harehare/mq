@@ -73,6 +73,23 @@ Pass one or more language names to match code blocks with any of those languages
 .code("python", "javascript")
 ```
 
+To print the body of just one matching block, use `--limit 1`. Add `--skip` to
+pass over earlier matches. Headings, paragraphs and blocks in other languages
+do not count.
+
+```sh
+mq --limit 1 '.code("vars").value' input.md          # first vars block
+mq --skip 1 --limit 1 '.code("vars").value' input.md # second vars block
+```
+
+By default, the query runs once per node. To use the first match inside a
+query, pass `-A` to collect the nodes and `compact()` to remove the `None`
+values left by nonmatching nodes:
+
+```sh
+mq -A 'first(compact(.code("vars"))).value' input.md
+```
+
 ### Link and Image URL Filtering
 
 Pass one or more string arguments to match links or images by their exact URL:
