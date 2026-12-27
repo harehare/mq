@@ -42,7 +42,7 @@ mq -I raw '.' data.json  # the query receives the file as a string
 
 If a JSON or JSONL input is invalid, the error names the input, line and column, such as `data.json:1:7: invalid JSON: expected value`.
 
-XML nested deeper than 512 elements is an error. HTML never fails to parse, so elements nested deeper than 256 levels are flattened and their content is kept.
+XML nested deeper than 512 elements is an error. HTML never fails to parse, so elements nested deeper than 256 levels are flattened. Their content is kept, including links and tables, but a table nested too deep is reduced to the content of its cells.
 
 ## Text encoding
 
