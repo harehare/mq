@@ -4044,6 +4044,7 @@ impl Cli {
     }
 
     /// Renders `runtime_values` to a byte buffer without writing anywhere.
+    /// Callers check [`Self::ensure_serializable_depth`] first.
     /// `emit_diff` always passes `colorize: false`; it needs plain text to diff
     /// against the uncolored original, and colors the diff lines itself.
     fn render(
@@ -4053,7 +4054,6 @@ impl Cli {
         mdx: bool,
         eol: mq_markdown::LineEnding,
     ) -> miette::Result<Vec<u8>> {
-        self.ensure_serializable_depth(&runtime_values)?;
         let mut buf = Vec::new();
 
         match self.resolved_output_format() {
@@ -4215,12 +4215,14 @@ impl Cli {
             return Ok(());
         }
 
+        // Opening the output may truncate it, so a rejected result has to fail first.
+        self.ensure_serializable_depth(&runtime_values)?;
+
         let mut handle = self.open_output()?;
 
         let colorize = self.use_color();
         if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) && !handle.may_be_shared()
         {
-            self.ensure_serializable_depth(&runtime_values)?;
             // Written as it is serialized: the text can be many times the size of the input.
             // Larger than the default: the output can be hundreds of megabytes.
             let mut writer = BufWriter::with_capacity(64 * 1024, &mut handle);
@@ -4263,7 +4265,10 @@ impl Cli {
 
                 Ok(section::splice(source, range, &rendered, breaks, eol.as_str()).into_bytes())
             }
-            _ => self.render(runtime_values.values().clone(), false, mdx, eol),
+            _ => {
+                self.ensure_serializable_depth(runtime_values.values())?;
+                self.render(runtime_values.values().clone(), false, mdx, eol)
+            }
         }
     }
 

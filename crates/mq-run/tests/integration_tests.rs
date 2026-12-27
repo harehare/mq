@@ -4092,3 +4092,43 @@ fn test_deeply_nested_output(#[case] format: &str, #[case] wraps: &str, #[case] 
         assert!(String::from_utf8_lossy(&output).contains("nested deeper than"));
     }
 }
+
+#[rstest]
+#[case::json("json")]
+#[case::jsonl("jsonl")]
+#[case::yaml("yaml")]
+fn test_rejected_deep_output_keeps_existing_file(#[case] format: &str) {
+    let (_, output_file) = create_file(&format!("cli_rejected_deep_output_{format}"), "previous");
+    let output_file_clone = output_file.clone();
+    defer! {
+        std::fs::remove_file(&output_file_clone).ok();
+    }
+
+    cargo::cargo_bin_cmd!("mq")
+        .args(["-I", "null", "-F", format, "--atomic-output", "never", "-o"])
+        .arg(&output_file)
+        .arg("var x = [] | var i = 0 | while (i < 1024): x = [x] | i += 1 | x end | x")
+        .assert()
+        .failure();
+
+    assert_eq!(std::fs::read_to_string(&output_file).unwrap(), "previous");
+}
+
+#[test]
+fn test_update_diff_rejects_deep_output() {
+    let (_, file) = create_file("cli_update_diff_deep_output.txt", "previous");
+    let file_clone = file.clone();
+    defer! {
+        std::fs::remove_file(&file_clone).ok();
+    }
+
+    let assert = cargo::cargo_bin_cmd!("mq")
+        .args(["-U", "--diff", "-F", "json"])
+        .arg("var x = [] | var i = 0 | while (i < 1024): x = [x] | i += 1 | x end | x")
+        .arg(&file)
+        .assert()
+        .failure();
+
+    assert!(String::from_utf8_lossy(&assert.get_output().stderr).contains("nested deeper than"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "previous");
+}
