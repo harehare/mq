@@ -24,8 +24,8 @@ use super::compiler::CompiledProgram;
 use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot};
 use super::value::ClosureValue;
 use super::value::{
-    Cell, Closure, Locals, StackValue, add_number_to_cell, add_path_in_cell, add_to_cell_in_place, path_exists_in_cell,
-    read_cell, resolve_weak_coroutines, set_index_in_cell, set_path_in_cell, write_cell,
+    Cell, Closure, Locals, LocalsView, StackValue, add_number_to_cell, add_path_in_cell, add_to_cell_in_place,
+    path_exists_in_cell, read_cell, resolve_weak_coroutines, set_index_in_cell, set_path_in_cell, write_cell,
 };
 use crate::DictKey;
 #[cfg(feature = "debugger")]
@@ -479,17 +479,18 @@ fn run_impl_capturing_locals_with_env(
         capture_stack_trace: options.capture_stack_trace,
     };
     let initial = Frame::new(ChunkIdx::ENTRY, None, locals, None, reusable_locals, Continuation::Push);
-    let (raw_result, locals) = run_frames(
+    let (raw_result, mut locals) = run_frames(
         initial,
         chunks,
         &mut execution,
         #[cfg(feature = "debugger")]
         debug,
     );
+    let captured_view = locals.view();
     let captured = capture_slots
         .iter()
         .filter_map(|(name, slot)| {
-            locals
+            captured_view
                 .get_checked(*slot)
                 .map(|value| (*name, into_runtime_value(value, chunks)))
         })
@@ -518,7 +519,7 @@ fn into_runtime_value(v: StackValue, chunks: &Shared<Vec<Chunk>>) -> RuntimeValu
 }
 
 #[inline(always)]
-fn append_to_string_local(locals: &mut Locals, local: Slot, rhs: &RuntimeValue) -> bool {
+fn append_to_string_local(locals: &mut LocalsView<'_>, local: Slot, rhs: &RuntimeValue) -> bool {
     let Some(RuntimeValue::String(target)) = locals.direct_runtime_value_mut(local) else {
         return false;
     };
@@ -531,7 +532,7 @@ fn append_to_string_local(locals: &mut Locals, local: Slot, rhs: &RuntimeValue) 
 }
 
 #[inline(never)]
-fn add_to_local_in_place(locals: &mut Locals, local: Slot, rhs: &RuntimeValue) -> VmResult<bool> {
+fn add_to_local_in_place(locals: &mut LocalsView<'_>, local: Slot, rhs: &RuntimeValue) -> VmResult<bool> {
     if let Some(cell) = locals.captured_cell(local) {
         if let RuntimeValue::Number(number) = rhs
             && add_number_to_cell(cell, *number)
@@ -550,7 +551,7 @@ fn add_to_local_in_place(locals: &mut Locals, local: Slot, rhs: &RuntimeValue) -
 
 #[inline(never)]
 fn set_index_local(
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     slot: Slot,
     key: RuntimeValue,
     mut value: RuntimeValue,
@@ -611,7 +612,7 @@ fn pop_path_operands(
 #[inline(never)]
 fn check_path_local(
     stack: &[StackValue],
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     slot: Slot,
     depth: u8,
     chunks: &Shared<Vec<Chunk>>,
@@ -641,7 +642,7 @@ fn check_path_local(
 }
 
 #[inline(never)]
-fn get_local_below(stack: &mut Vec<StackValue>, locals: &mut Locals, slot: Slot, below: u8, take: bool) {
+fn get_local_below(stack: &mut Vec<StackValue>, locals: &mut LocalsView<'_>, slot: Slot, below: u8, take: bool) {
     let value = if take { locals.take(slot) } else { locals.get(slot) };
     let at = stack.len() - below as usize;
     stack.insert(at, value);
@@ -652,7 +653,7 @@ fn upvalue_update(
     stack: &mut Vec<StackValue>,
     upvalues: &[Cell],
     opcode: &OpCode,
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<()> {
@@ -671,7 +672,7 @@ fn path_upvalue(
     cell: &Cell,
     depth: u8,
     op: PathOp,
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<()> {
@@ -731,7 +732,7 @@ fn set_path_cell(
 #[inline(never)]
 fn set_path_from_stack(
     stack: &mut Vec<StackValue>,
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     slot: Slot,
     depth: u8,
     chunks: &Shared<Vec<Chunk>>,
@@ -743,7 +744,7 @@ fn set_path_from_stack(
 #[inline(never)]
 fn add_assign_path_from_stack(
     stack: &mut Vec<StackValue>,
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     slot: Slot,
     depth: u8,
     chunks: &Shared<Vec<Chunk>>,
@@ -755,7 +756,7 @@ fn add_assign_path_from_stack(
 
 #[inline(never)]
 fn set_path_local(
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     slot: Slot,
     keys: &[RuntimeValue],
     mut value: RuntimeValue,
@@ -779,7 +780,7 @@ fn set_path_local(
 
 #[inline(never)]
 fn add_assign_path_local(
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     slot: Slot,
     keys: &[RuntimeValue],
     rhs: RuntimeValue,
@@ -827,7 +828,7 @@ fn add_assign_path_local(
 
 #[inline(never)]
 fn add_assign_local(
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     slot: Slot,
     rhs: RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
@@ -853,7 +854,7 @@ fn add_assign_local(
 fn add_assign_upvalue(
     cell: &Cell,
     rhs: RuntimeValue,
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<()> {
@@ -878,12 +879,12 @@ fn add_assign_upvalue(
     Ok(())
 }
 
-fn current_self(locals: &Locals, chunks: &Shared<Vec<Chunk>>) -> RuntimeValue {
+fn current_self(locals: &LocalsView<'_>, chunks: &Shared<Vec<Chunk>>) -> RuntimeValue {
     into_runtime_value(locals.get(Slot::SELF), chunks)
 }
 
 #[inline(always)]
-fn borrow_self<'a>(locals: &'a Locals, chunks: &Shared<Vec<Chunk>>) -> std::borrow::Cow<'a, RuntimeValue> {
+fn borrow_self<'a>(locals: &'a LocalsView<'_>, chunks: &Shared<Vec<Chunk>>) -> std::borrow::Cow<'a, RuntimeValue> {
     locals.direct_runtime_value(Slot::SELF).map_or_else(
         || std::borrow::Cow::Owned(current_self(locals, chunks)),
         std::borrow::Cow::Borrowed,
@@ -893,7 +894,7 @@ fn borrow_self<'a>(locals: &'a Locals, chunks: &Shared<Vec<Chunk>>) -> std::borr
 #[cfg(feature = "debugger")]
 fn debug_bindings(
     chunk: &Chunk,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     upvalues: &[Cell],
     chunks: &Shared<Vec<Chunk>>,
 ) -> Option<DebugBindings> {
@@ -930,7 +931,7 @@ struct DebugBindings {
 }
 
 #[cfg(feature = "debugger")]
-fn apply_debug_updates(frame: &VmDebugFrame, locals: &mut Locals, upvalues: &[Cell]) {
+fn apply_debug_updates(frame: &VmDebugFrame, locals: &mut LocalsView<'_>, upvalues: &[Cell]) {
     for update in frame.take_pending_updates() {
         if update.is_upvalue {
             if let Some(cell) = upvalues.get(usize::from(update.slot)) {
@@ -1005,6 +1006,7 @@ fn run_frames(
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> (VmResult<StackValue>, Locals) {
     let mut operand_stack = execution.limits.take_stack();
+    let mut windows = execution.limits.take_windows();
     let mut frames = execution.limits.take_frame_stack();
     let result = if execution.limits.has_deadline() {
         drive_initial_frame::<true>(
@@ -1012,6 +1014,7 @@ fn run_frames(
             root_chunks,
             &mut frames,
             &mut operand_stack,
+            &mut windows,
             execution,
             #[cfg(feature = "debugger")]
             debug,
@@ -1022,12 +1025,14 @@ fn run_frames(
             root_chunks,
             &mut frames,
             &mut operand_stack,
+            &mut windows,
             execution,
             #[cfg(feature = "debugger")]
             debug,
         )
     };
     execution.limits.recycle_frame_stack(frames);
+    execution.limits.recycle_windows(windows);
     execution.limits.recycle_stack(operand_stack);
     result
 }
@@ -1037,6 +1042,7 @@ fn drive_initial_frame<const CHECK_TIMEOUT: bool>(
     root_chunks: &Shared<Vec<Chunk>>,
     frames: &mut Vec<Frame>,
     operand_stack: &mut Vec<StackValue>,
+    windows: &mut Vec<StackValue>,
     execution: &mut ExecutionContext<'_>,
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> (VmResult<StackValue>, Locals) {
@@ -1045,6 +1051,7 @@ fn drive_initial_frame<const CHECK_TIMEOUT: bool>(
         root_chunks,
         frames,
         operand_stack,
+        windows,
         execution,
         #[cfg(feature = "debugger")]
         debug,
@@ -1052,6 +1059,7 @@ fn drive_initial_frame<const CHECK_TIMEOUT: bool>(
         DriveOutcome::Completed(value, locals) => (Ok(value), locals),
         DriveOutcome::Suspended(_) => yield_outside_generator(
             frames,
+            windows,
             execution,
             #[cfg(feature = "debugger")]
             debug,
@@ -1064,17 +1072,21 @@ fn drive_initial_frame<const CHECK_TIMEOUT: bool>(
 #[inline(never)]
 fn yield_outside_generator(
     frames: &mut Vec<Frame>,
+    windows: &mut Vec<StackValue>,
     execution: &mut ExecutionContext<'_>,
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> (VmResult<StackValue>, Locals) {
     while frames.len() > 1 {
-        execution.limits.pop_frame(
+        execution.limits.pop_frame_cold(
             frames,
+            windows,
             #[cfg(feature = "debugger")]
             debug,
         );
     }
-    let locals = frames.pop().map_or_else(|| Locals::flat(0), |finished| finished.locals);
+    let locals = frames
+        .pop()
+        .map_or_else(|| Locals::flat(0), |finished| finished.locals.into_owned());
     (Err(VmError::Corrupt("yield outside a generator")), locals)
 }
 
@@ -1082,6 +1094,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
     root_chunks: &Shared<Vec<Chunk>>,
     frames: &mut Vec<Frame>,
     operand_stack: &mut Vec<StackValue>,
+    windows: &mut Vec<StackValue>,
     execution: &mut ExecutionContext<'_>,
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> DriveOutcome {
@@ -1090,11 +1103,18 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
             frames,
             root_chunks,
             operand_stack,
+            windows,
             execution,
             #[cfg(feature = "debugger")]
             debug,
         );
 
+        let outcome = match outcome {
+            Ok(FrameSliceOutcome::Suspend(_)) if frames.iter().any(|frame| frame.locals.owned().is_none()) => {
+                Err(VmError::Corrupt("yield below a direct call"))
+            }
+            outcome => outcome,
+        };
         let value = match outcome {
             Ok(FrameSliceOutcome::TailEnter(mut new_frame)) => {
                 let Some(caller) = frames.last() else {
@@ -1104,6 +1124,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
                 if let Err(e) = execution.limits.replace_top_frame(
                     frames,
                     new_frame,
+                    windows,
                     #[cfg(feature = "debugger")]
                     debug,
                 ) {
@@ -1113,6 +1134,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
                         frames,
                         root_chunks,
                         operand_stack,
+                        windows,
                         execution,
                         #[cfg(feature = "debugger")]
                         debug,
@@ -1132,6 +1154,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
                     frames,
                     root_chunks,
                     operand_stack,
+                    windows,
                     execution,
                     #[cfg(feature = "debugger")]
                     debug,
@@ -1146,10 +1169,11 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
             let Some(finished) = frames.pop() else {
                 break 'frames empty_frame_stack();
             };
-            break 'frames DriveOutcome::Completed(value, finished.locals);
+            break 'frames DriveOutcome::Completed(value, finished.locals.into_owned());
         }
-        let Some(continuation) = execution.limits.pop_frame(
+        let Some(continuation) = execution.limits.pop_frame_cold(
             frames,
+            windows,
             #[cfg(feature = "debugger")]
             debug,
         ) else {
@@ -1175,6 +1199,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
                     frames,
                     root_chunks,
                     operand_stack,
+                    windows,
                     execution,
                     #[cfg(feature = "debugger")]
                     debug,
@@ -1204,6 +1229,7 @@ fn drive_frames<const CHECK_TIMEOUT: bool>(
                         frames,
                         root_chunks,
                         operand_stack,
+                        windows,
                         execution,
                         #[cfg(feature = "debugger")]
                         debug,
@@ -1279,7 +1305,12 @@ fn relocate_user_error_to_caller(e: VmError, frames: &[Frame], root_chunks: &Sha
     locate(&chunks[caller.chunk_index.index()], caller.ip as usize, *inner)
 }
 
-fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<Option<bool>, (VmError, Locals)> {
+fn land_loop_flow(
+    e: &VmError,
+    flow: LoopFlow,
+    frames: &mut [Frame],
+    windows: &mut [StackValue],
+) -> Result<Option<bool>, (VmError, Locals)> {
     let (offset, value) = if let Some(value) = flow_break_value(e) {
         let (Some(_), Some(offset)) = (flow.break_acc_slot, flow.break_offset) else {
             return Ok(Some(false));
@@ -1297,15 +1328,16 @@ fn land_loop_flow(e: &VmError, flow: LoopFlow, frames: &mut [Frame]) -> Result<O
         return Err(empty_frame_stack_error());
     };
     if let (Some(value), Some(acc_slot)) = (value, flow.break_acc_slot) {
+        let mut locals = parent.locals.view(windows);
         if let Some(value) = value {
-            parent.locals.set(acc_slot, StackValue::Value(value));
+            locals.set(acc_slot, StackValue::Value(value));
             if let Some(slot) = flow.break_completed_iteration_slot {
-                parent.locals.set(slot, StackValue::Value(RuntimeValue::Boolean(true)));
+                locals.set(slot, StackValue::Value(RuntimeValue::Boolean(true)));
             }
         } else if let Some(slot) = flow.break_completed_iteration_slot
-            && !matches!(parent.locals.get(slot), StackValue::Value(RuntimeValue::Boolean(true)))
+            && !matches!(locals.get(slot), StackValue::Value(RuntimeValue::Boolean(true)))
         {
-            parent.locals.set(acc_slot, StackValue::Value(RuntimeValue::None));
+            locals.set(acc_slot, StackValue::Value(RuntimeValue::None));
         }
     }
     parent.ip = (parent.ip as i64 + offset as i64) as u32;
@@ -1322,6 +1354,7 @@ fn unwind_frames(
     frames: &mut Vec<Frame>,
     root_chunks: &Shared<Vec<Chunk>>,
     operand_stack: &mut Vec<StackValue>,
+    windows: &mut Vec<StackValue>,
     execution: &mut ExecutionContext<'_>,
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> Result<(), (VmError, Locals)> {
@@ -1339,13 +1372,14 @@ fn unwind_frames(
             let Some(finished) = frames.pop() else {
                 return Err(empty_frame_stack_error());
             };
-            return Err((e, finished.locals));
+            return Err((e, finished.locals.into_owned()));
         }
         let Some(failed_stack_base) = frames.last().map(|frame| frame.stack_base as usize) else {
             return Err(empty_frame_stack_error());
         };
-        let Some(continuation) = execution.limits.pop_frame(
+        let Some(continuation) = execution.limits.pop_frame_cold(
             frames,
+            windows,
             #[cfg(feature = "debugger")]
             debug,
         ) else {
@@ -1364,7 +1398,7 @@ fn unwind_frames(
                 continue;
             }
             DeferredContinuation::TryBody(_) if is_uncatchable(&e) => continue,
-            DeferredContinuation::CatchBody(flow) => match land_loop_flow(&e, flow, frames)? {
+            DeferredContinuation::CatchBody(flow) => match land_loop_flow(&e, flow, frames, windows)? {
                 Some(true) => return Ok(()),
                 Some(false) | None => continue,
             },
@@ -1374,12 +1408,12 @@ fn unwind_frames(
                     has_binder,
                     flow,
                 } = body;
-                match land_loop_flow(&e, flow, frames)? {
+                match land_loop_flow(&e, flow, frames, windows)? {
                     Some(true) => return Ok(()),
                     Some(false) => continue,
                     None => {}
                 }
-                let Some(parent) = frames.last() else {
+                let Some(parent) = frames.last_mut() else {
                     return Err(empty_frame_stack_error());
                 };
                 let catch_chunks = parent.chunks.as_ref().unwrap_or(root_chunks);
@@ -1387,7 +1421,7 @@ fn unwind_frames(
                 let mut catch_locals = execution
                     .limits
                     .take_locals(catch_chunk.local_count, catch_chunk.captured_local_slots());
-                catch_locals.set(Slot::SELF, parent.locals.get(Slot::SELF));
+                catch_locals.set(Slot::SELF, parent.locals.view(windows).get(Slot::SELF));
                 if has_binder {
                     catch_locals.set(Slot::SELF.next(), StackValue::Value(error_dict(&e)));
                 }
@@ -1442,6 +1476,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
     frames: &mut Vec<Frame>,
     root_chunks: &Shared<Vec<Chunk>>,
     stack: &mut Vec<StackValue>,
+    windows: &mut Vec<StackValue>,
     execution: &mut ExecutionContext<'_>,
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> VmResult<FrameSliceOutcome> {
@@ -1449,7 +1484,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
         let frame = frames.last_mut().expect("the frame stack is never empty here");
         let chunks = frame.chunks.as_ref().unwrap_or(root_chunks);
         let chunk = &chunks[frame.chunk_index.index()];
-        let locals = &mut frame.locals;
+        let locals = &mut frame.locals.view(windows);
         let upvalues = frame.upvalues.as_deref().map_or_else(|| &[][..], Vec::as_slice);
         let mut ip = frame.ip as usize;
 
@@ -2564,6 +2599,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         frames,
                         call,
                         stack,
+                        windows,
                         #[cfg(feature = "debugger")]
                         debug,
                     )
@@ -2576,6 +2612,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                         frames,
                         argc,
                         stack,
+                        windows,
                         #[cfg(feature = "debugger")]
                         debug,
                     )
@@ -2593,14 +2630,15 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 )?;
             }
             FrameOutcome::Complete(value)
-                if frames.len() > 1
-                    && frames
-                        .last()
-                        .is_some_and(|frame| matches!(frame.on_complete, Continuation::Push)) =>
+                if frames.len() > 1 && frames.last().is_some_and(|frame| frame.on_complete.pushes_result()) =>
             {
-                let value = rebase_returned_closure(value, frames, root_chunks);
+                let value = match value {
+                    StackValue::Closure(_) => rebase_returned_closure(value, frames, root_chunks),
+                    value => value,
+                };
                 execution.limits.pop_frame(
                     frames,
+                    windows,
                     #[cfg(feature = "debugger")]
                     debug,
                 );
@@ -3066,7 +3104,7 @@ fn binary_op_from_opcode(op: &OpCode) -> Option<BinaryOp> {
     }
 }
 
-fn local_runtime_value(locals: &Locals, slot: Slot, chunks: &Shared<Vec<Chunk>>) -> VmResult<RuntimeValue> {
+fn local_runtime_value(locals: &LocalsView<'_>, slot: Slot, chunks: &Shared<Vec<Chunk>>) -> VmResult<RuntimeValue> {
     let value = locals.get(slot);
     Ok(into_runtime_value(value, chunks))
 }
@@ -3080,7 +3118,7 @@ fn is_comparison(op: BinaryOp) -> bool {
 }
 
 #[inline(always)]
-fn can_take_for_add(op: BinaryOp, locals: &Locals, slot: Slot, chunk_index: ChunkIdx) -> bool {
+fn can_take_for_add(op: BinaryOp, locals: &LocalsView<'_>, slot: Slot, chunk_index: ChunkIdx) -> bool {
     // Entry chunk locals can be read after the program finishes.
     op == BinaryOp::Add
         && chunk_index != ChunkIdx::ENTRY
@@ -3090,7 +3128,7 @@ fn can_take_for_add(op: BinaryOp, locals: &Locals, slot: Slot, chunk_index: Chun
 
 #[inline(never)]
 fn add_local_to_taken_local(
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     left: Slot,
     right: Slot,
     chunks: &Shared<Vec<Chunk>>,
@@ -3103,7 +3141,7 @@ fn add_local_to_taken_local(
 
 #[inline(never)]
 fn add_to_taken_local(
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     slot: Slot,
     rhs: RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
@@ -3127,7 +3165,7 @@ fn add_to_taken_local(
 #[inline(always)]
 fn eval_local_local_binary_op(
     op: BinaryOp,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     left: Slot,
     right: Slot,
     chunks: &Shared<Vec<Chunk>>,
@@ -3151,7 +3189,7 @@ fn eval_local_local_binary_op(
 #[inline(always)]
 fn eval_local_local_general(
     op: BinaryOp,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     left: Slot,
     right: Slot,
     chunks: &Shared<Vec<Chunk>>,
@@ -3165,7 +3203,7 @@ fn eval_local_local_general(
 #[inline(always)]
 fn eval_local_const_binary_op(
     op: BinaryOp,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     local: Slot,
     chunk: &Chunk,
     constant: ConstIdx,
@@ -3188,7 +3226,7 @@ fn eval_local_const_binary_op(
 #[inline(never)]
 fn eval_local_const_general(
     op: BinaryOp,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     local: Slot,
     constant_value: &RuntimeValue,
     chunks: &Shared<Vec<Chunk>>,
@@ -3210,7 +3248,7 @@ fn eval_binary_op(
     op: BinaryOp,
     a: RuntimeValue,
     b: RuntimeValue,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     env: &VmEnv,
     host_functions: &HostFunctions,
@@ -3224,7 +3262,7 @@ fn eval_binary_op(
 #[inline(always)]
 fn eval_local_number_const_binary_op(
     op: BinaryOp,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     local: Slot,
     constant: i32,
     chunks: &Shared<Vec<Chunk>>,
@@ -3288,7 +3326,7 @@ fn index_slow(
 }
 
 #[inline(always)]
-fn update_number_local(locals: &mut Locals, op: BinaryOp, local: Slot, value: Slot) -> bool {
+fn update_number_local(locals: &mut LocalsView<'_>, op: BinaryOp, local: Slot, value: Slot) -> bool {
     let Some(&RuntimeValue::Number(rhs)) = locals.direct_runtime_value(value) else {
         return false;
     };
@@ -3308,7 +3346,7 @@ fn update_local_local(
     op: BinaryOp,
     local: Slot,
     value: Slot,
-    locals: &mut Locals,
+    locals: &mut LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
     chunk: &Chunk,
@@ -3331,7 +3369,7 @@ fn update_local_local(
 #[inline(never)]
 fn array_len_local(
     slot: Slot,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
@@ -3352,7 +3390,7 @@ fn array_len_local(
 fn array_get_local_at(
     array_slot: Slot,
     index_slot: Slot,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
@@ -3445,7 +3483,7 @@ fn binop(
     op: BinaryOp,
     mut a: RuntimeValue,
     b: RuntimeValue,
-    locals: &Locals,
+    locals: &LocalsView<'_>,
     chunks: &Shared<Vec<Chunk>>,
     env: &VmEnv,
     host_functions: &HostFunctions,

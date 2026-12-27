@@ -43,7 +43,9 @@ impl CoroutineState {
             if let Some(upvalues) = &frame.upvalues {
                 visitor.upvalues(upvalues);
             }
-            frame.locals.visit_references(visitor);
+            if let Some(locals) = frame.locals.owned() {
+                locals.visit_references(visitor);
+            }
         }
         self.operand_stack.iter().for_each(|value| visitor.stack_value(value));
         for (cell, original) in &self.pending_resyncs {
@@ -284,14 +286,17 @@ pub(super) fn resume<const CHECK_TIMEOUT: bool>(
         host_functions: execution.host_functions,
         capture_stack_trace: execution.capture_stack_trace,
     };
+    let mut windows = resumed_execution.limits.take_windows();
     let outcome = super::drive_frames::<CHECK_TIMEOUT>(
         &chunks,
         &mut frames,
         &mut operand_stack,
+        &mut windows,
         &mut resumed_execution,
         #[cfg(feature = "debugger")]
         debug,
     );
+    execution.limits.recycle_windows(windows);
     let suspended_call_depth = execution.limits.leave_suspended_call_depth(caller_depth);
 
     // Keep only resyncs unchanged by this invocation.
@@ -354,7 +359,9 @@ fn downgrade_self_references(
 ) -> Vec<(Cell, WeakCell)> {
     let mut resyncs = Vec::new();
     for frame in frames {
-        resyncs.extend(frame.locals.downgrade_coroutine_references(handle));
+        if let Some(locals) = frame.locals.owned_mut() {
+            resyncs.extend(locals.downgrade_coroutine_references(handle));
+        }
         if let Some(upvalues) = &mut frame.upvalues {
             for upvalue in Shared::make_mut(upvalues) {
                 resyncs.extend(downgrade_captured_cell(upvalue, handle));
@@ -372,7 +379,9 @@ fn downgrade_self_references(
 fn direct_coroutine_neighbors(frames: &[Frame], operand_stack: &[StackValue]) -> Vec<CoroutineHandle> {
     let mut out = Vec::new();
     for frame in frames {
-        frame.locals.collect_coroutine_handles(&mut out);
+        if let Some(locals) = frame.locals.owned() {
+            locals.collect_coroutine_handles(&mut out);
+        }
         if let Some(upvalues) = &frame.upvalues {
             for cell in upvalues.iter() {
                 collect_coroutine_handles_in_cell(cell, &mut out);
