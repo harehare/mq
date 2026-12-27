@@ -1,6 +1,5 @@
 //! robots.txt parsing and matching as described in RFC 9309.
 
-use std::fmt::Write as _;
 use std::time::Duration;
 
 /// Consecutive `user-agent` lines and the `Crawl-delay` that follows them.
@@ -37,7 +36,7 @@ impl Pattern {
         };
         let value = body.split('*').map(normalize).collect::<Vec<_>>().join("*");
         Self {
-            octets: octet_count(&value) + usize::from(anchored),
+            octets: value.chars().count() + usize::from(anchored),
             value: unescape_query(&value),
             anchored,
         }
@@ -69,7 +68,11 @@ impl Pattern {
     }
 }
 
-/// Brings rules and URL paths to one percent-encoding so they compare octet by octet.
+/// Offset of the characters that stand for escaped octets in normalized values.
+const ESCAPED: u32 = 0x100;
+
+/// Brings rules and URL paths to one form with a single character per octet: itself if
+/// literal, or shifted by [`ESCAPED`] if escaped. A match thus never starts inside a `%XX`.
 fn normalize(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = String::with_capacity(bytes.len());
@@ -88,15 +91,11 @@ fn normalize(value: &str) -> String {
             }
             None => {
                 i += 1;
-                // `*` and `$` are special in rules, so literal ones are matched as `%2A` and `%24`.
+                // `*` and `$` are special in rules, so literal ones are matched as if escaped.
                 (byte, !byte.is_ascii_graphic() || b"*$\"<>`{}".contains(&byte))
             }
         };
-        if encode {
-            let _ = write!(out, "%{byte:02X}");
-        } else {
-            out.push(char::from(byte));
-        }
+        out.push(if encode { escaped_char(byte) } else { char::from(byte) });
     }
     out
 }
@@ -105,45 +104,21 @@ fn normalize(value: &str) -> String {
 /// `?url=https%3A%2F%2Fa` equals `?url=https://a`. Characters that may separate
 /// parameters or stand for a space (`&`, `=`, `;`, `+`, `#`) stay escaped.
 fn unescape_query(value: &str) -> String {
-    let (path, mut query) = value.split_at(value.find('?').unwrap_or(value.len()));
-    let mut out = String::with_capacity(value.len());
-    out.push_str(path);
-    while let Some(at) = query.find('%') {
-        out.push_str(&query[..at]);
-        let raw = match query.get(at..at + 3) {
-            Some("%21") => '!',
-            Some("%27") => '\'',
-            Some("%28") => '(',
-            Some("%29") => ')',
-            Some("%2C") => ',',
-            Some("%2F") => '/',
-            Some("%3A") => ':',
-            Some("%3F") => '?',
-            Some("%40") => '@',
-            Some("%5B") => '[',
-            Some("%5D") => ']',
-            _ => {
-                out.push('%');
-                query = &query[at + 1..];
-                continue;
-            }
-        };
-        out.push(raw);
-        query = &query[at + 3..];
-    }
-    out.push_str(query);
-    out
+    let mut in_query = false;
+    value
+        .chars()
+        .map(|c| {
+            in_query |= c == '?';
+            "!'(),/:?@[]"
+                .chars()
+                .find(|&raw| in_query && u32::from(c) == u32::from(raw) + ESCAPED)
+                .unwrap_or(c)
+        })
+        .collect()
 }
 
-/// Length of a normalized `value`, counting `%XX` as the one octet it stands for.
-/// Escaped and literal forms must rank alike, as `*` can match either in a query.
-fn octet_count(value: &str) -> usize {
-    let escapes = value
-        .as_bytes()
-        .windows(3)
-        .filter(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
-        .count();
-    value.len() - 2 * escapes
+fn escaped_char(byte: u8) -> char {
+    char::from_u32(ESCAPED + u32::from(byte)).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {
@@ -319,6 +294,11 @@ mod tests {
     #[case::encoded_unreserved("Disallow: /%7Ejoe", "/~joe", false)]
     #[case::encoded_hex_case("Disallow: /a%2fb", "/a%2Fb", false)]
     #[case::encoded_slash_is_distinct("Disallow: /a%2Fb", "/a/b", true)]
+    #[case::wildcard_keeps_escape_whole("Disallow: /caf%C3%A9\nAllow: /caf*A9$", "/caf%C3%A9", false)]
+    #[case::wildcard_middle_keeps_escape_whole("Disallow: /*A9*b", "/%C3%A9/b", true)]
+    #[case::wildcard_matches_escape("Disallow: /caf*%A9$", "/caf%C3%A9", false)]
+    #[case::wildcard_query_keeps_escape_whole("Disallow: /*2F", "/?q=%2F", true)]
+    #[case::stray_percent_is_not_an_escape("Disallow: /%41", "/%%341", true)]
     #[case::query_escaped_rule("Disallow: /f?url=https%3A%2F%2Fa.b$", "/f?url=https://a.b", false)]
     #[case::query_escaped_target("Disallow: /f?url=https://a.b$", "/f?url=https%3a%2f%2Fa.b", false)]
     #[case::query_rule_without_question_mark("Disallow: /*url=https://", "/f?url=https://a.b", false)]
@@ -384,25 +364,33 @@ mod tests {
         );
     }
 
-    fn naive_match(pattern: &[u8], path: &[u8], anchored: bool) -> bool {
+    fn naive_match(pattern: &[char], path: &[char], anchored: bool) -> bool {
         match pattern.split_first() {
             None => !anchored || path.is_empty(),
-            Some((b'*', rest)) => (0..=path.len()).any(|i| naive_match(rest, &path[i..], anchored)),
+            Some(('*', rest)) => (0..=path.len()).any(|i| naive_match(rest, &path[i..], anchored)),
             Some((c, rest)) => path.first() == Some(c) && naive_match(rest, &path[1..], anchored),
         }
+    }
+
+    fn octets(value: &str) -> Vec<char> {
+        value
+            .replace("%C3", "\u{c3}")
+            .replace("%A9", "\u{a9}")
+            .chars()
+            .collect()
     }
 
     proptest! {
         #[test]
         fn prop_pattern_agrees_with_backtracking(
-            pattern in "/[ab/*]{0,8}",
-            path in "/[ab/]{0,12}",
+            pattern in "/([A9/*]|%C3|%A9){0,8}",
+            path in "/([A9/]|%C3|%A9){0,12}",
             anchored: bool,
         ) {
             let value = if anchored { format!("{pattern}$") } else { pattern.clone() };
             prop_assert_eq!(
-                Pattern::new(&value).matches(&path),
-                naive_match(pattern.as_bytes(), path.as_bytes(), anchored)
+                Pattern::new(&value).matches(&normalize(&path)),
+                naive_match(&octets(&pattern), &octets(&path), anchored)
             );
         }
     }
