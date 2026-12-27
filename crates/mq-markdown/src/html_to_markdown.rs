@@ -24,6 +24,11 @@ fn find_element<'a>(html: &'a Html, selector_str: &str) -> Option<ElementRef<'a>
         .and_then(|sel| html.select(&sel).next())
 }
 
+fn find_visible_element<'a>(html: &'a Html, selector_str: &str) -> Option<ElementRef<'a>> {
+    let selector = Selector::parse(selector_str).ok()?;
+    html.select(&selector).find(|el| !noise::is_in_hidden_element(*el))
+}
+
 /// `options.base_url` takes priority over the first `<base href>`; a relative href is joined onto it.
 fn resolve_base_url(html: &Html, options_base: Option<&str>) -> Option<url::Url> {
     let explicit = options_base.and_then(|b| url::Url::parse(b).ok());
@@ -303,13 +308,18 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
     let doc_children = ENTRY_POINT_SELECTORS
         .iter()
         .find_map(|sel| {
-            let el = find_element(&html, sel)?;
+            let el = find_visible_element(&html, sel)?;
             if body.is_some_and(|b| scoring::has_heading_or_prose_outside(b, el.id())) {
                 return None;
             }
             Some(el.children().collect::<Vec<_>>())
         })
-        .or_else(|| scoring::find_best_candidate(&html).map(|el| el.children().collect::<Vec<_>>()))
+        .or_else(|| {
+            scoring::find_best_candidate(&html).map(|el| match el.value().name() {
+                "table" => vec![*el],
+                _ => el.children().collect(),
+            })
+        })
         .unwrap_or_else(|| html.root_element().children().collect());
 
     let mut nodes_for_markdown_conversion = parser::map_nodes_to_html_nodes(doc_children)?;

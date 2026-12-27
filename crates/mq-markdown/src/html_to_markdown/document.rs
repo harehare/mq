@@ -42,21 +42,41 @@ fn has_element_children(node: NodeRef<'_, Node>) -> bool {
     node.children().any(|child| child.value().is_element())
 }
 
+/// SVG and MathML elements can share a name with table parts, but not their nesting rules.
+fn is_html(element: &Element) -> bool {
+    &*element.name.ns == "http://www.w3.org/1999/xhtml"
+}
+
+/// Returns true for the elements that table parts can be direct children of.
+fn is_table_container(element: &Element) -> bool {
+    is_html(element)
+        && matches!(
+            element.name(),
+            "table" | "colgroup" | "thead" | "tbody" | "tfoot" | "tr"
+        )
+}
+
 /// Where the children of an open element go.
 #[derive(Clone, Copy)]
 struct Scope {
     parent: NodeId,
     parent_depth: usize,
+    /// Whether `parent` belongs to a kept table and can hold its parts.
     keeps_table: bool,
 }
 
 impl Scope {
     fn keeps(&self, element: &Element) -> bool {
         let depth = self.parent_depth + 1;
+        if depth > MAX_SEMANTIC_DEPTH {
+            return false;
+        }
         match element.name() {
-            "a" => element.attr("href").is_some() && depth <= MAX_SEMANTIC_DEPTH,
-            "table" => depth + TABLE_LEVELS < MAX_SEMANTIC_DEPTH,
-            "colgroup" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption" => self.keeps_table,
+            "a" => element.attr("href").is_some(),
+            "table" => is_html(element) && depth + TABLE_LEVELS < MAX_SEMANTIC_DEPTH,
+            "colgroup" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption" => {
+                is_html(element) && self.keeps_table
+            }
             _ => false,
         }
     }
@@ -91,7 +111,7 @@ fn flatten_deep_elements(tree: &mut Tree<Node>, is_omitted: impl Fn(&Element) ->
                         scopes.push(Scope {
                             parent: node.id(),
                             parent_depth: depth,
-                            keeps_table: true,
+                            keeps_table: node.value().as_element().is_some_and(is_table_container),
                         });
                     }
                 }
@@ -141,12 +161,15 @@ fn open_deep_node(
         edits.push(Edit::Move { parent, id });
         return None;
     };
-    if is_omitted(element) {
-        edits.push(Edit::Detach(id));
+    // The contents of a template are inert, and not bounded because they are not its children.
+    if is_omitted(element) || element.name() == "template" {
+        // Selectors match any node with a parent, so a detached subtree has to be taken apart.
+        edits.extend(node.descendants().map(|descendant| Edit::Detach(descendant.id())));
         return None;
     }
     // A cell without its row is unwrapped, with a space to keep it apart from its neighbors.
-    let is_loose_cell = !scope.keeps_table && matches!(element.name(), "td" | "th");
+    let is_kept = scope.keeps(element);
+    let is_loose_cell = !is_kept && matches!(element.name(), "td" | "th");
     if is_loose_cell {
         edits.push(Edit::Space { parent });
     }
@@ -155,18 +178,17 @@ fn open_deep_node(
         return None;
     }
 
-    let is_table = element.name() == "table";
-    if scope.keeps(element) {
+    if is_kept {
         edits.push(Edit::Move { parent, id });
         Some(Scope {
             parent: id,
             parent_depth: scope.parent_depth + 1,
-            keeps_table: is_table || scope.keeps_table,
+            keeps_table: is_table_container(element),
         })
     } else {
         edits.push(Edit::Detach(id));
         Some(Scope {
-            keeps_table: !is_table && scope.keeps_table,
+            keeps_table: element.name() != "table" && scope.keeps_table,
             ..scope
         })
     }
@@ -231,6 +253,10 @@ mod tests {
         "<table><tbody><tr><td><b>b</b></td></tr></tbody></table>"
     )]
     #[case::hidden("<div hidden><p>b</p></div>", "<p>b</p>")]
+    #[case::svg_link(
+        r#"<svg><a href="/x"><g><text>b</text></g></a></svg>"#,
+        r#"<a href="/x"><text>b</text></a>"#
+    )]
     fn test_flattening_keeps_structure(#[case] content: &str, #[case] expected: &str) {
         let html = parse_html_document(&nested(&format!("a{content}c"), MAX_DEPTH * 2)).html();
         assert!(html.contains(&format!("<div>a{expected}c</div>")), "{html}");
@@ -239,10 +265,32 @@ mod tests {
     #[rstest]
     #[case::tables("<table><tr><td>", "</td></tr></table>")]
     #[case::linked_tables(r#"<a href="/x"><table><tr><td>"#, "</td></tr></table></a>")]
+    #[case::svg_table_parts("<svg><tr><td>", "</td></tr></svg>")]
+    #[case::math_table_parts("<math><tbody><tr><td>", "</td></tr></tbody></math>")]
+    #[case::svg_links(r#"<svg><a href="/x">"#, "</a></svg>")]
     fn test_semantic_depth_is_bounded(#[case] open: &str, #[case] close: &str) {
         let html = format!("{}<b>x</b>{}", open.repeat(MAX_DEPTH), close.repeat(MAX_DEPTH));
         let document = parse_html_document(&html);
         assert!(element_depth(&document) <= MAX_SEMANTIC_DEPTH + 1);
         assert_eq!(document.root_element().text().collect::<String>().trim(), "x");
+    }
+
+    #[rstest]
+    #[case::svg("<svg>", "</svg>")]
+    #[case::table_cell("<table><tr><td><svg>", "</svg></td></tr></table>")]
+    fn test_foreign_table_parts_are_bounded(#[case] open: &str, #[case] close: &str) {
+        let content = format!("{open}{}<g>x</g>{}{close}", "<td>".repeat(5_000), "</td>".repeat(5_000));
+        let document = parse_html_document(&nested(&content, MAX_DEPTH));
+        assert!(element_depth(&document) <= MAX_SEMANTIC_DEPTH + 1);
+        assert_eq!(document.root_element().text().collect::<String>().trim(), "x");
+    }
+
+    #[rstest]
+    #[case::hidden("<div hidden><section><main><span>x</span></main></section></div>")]
+    #[case::template("<template><section><main><span>x</span></main></section></template>")]
+    fn test_omitted_elements_are_not_selectable(#[case] content: &str) {
+        let document = parse_html_document_for_markdown(&nested(content, MAX_DEPTH * 2));
+        let selector = scraper::Selector::parse("section, main, span").unwrap();
+        assert_eq!(document.select(&selector).count(), 0);
     }
 }
