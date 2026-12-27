@@ -74,9 +74,8 @@ mod nodes {
     }
 
     #[rstest]
-    // Streaming Markdown keeps unmatched nodes as fragments; selecting from the
-    // collected array returns None for non-headings, which compact removes.
-    #[case::selector_before(".h | nodes | compact() | len()", [3, 0, 1, 1])]
+    // Non-headings are None in the collected array either way, so compact removes them.
+    #[case::selector_before(".h | nodes | compact() | len()", [2, 0, 0, 1])]
     #[case::selector_after("nodes | .h | compact() | len()", [2, 0, 0, 1])]
     fn nodes_markdown_selectors_survive_repeated_evaluation(#[case] query: &str, #[case] counts: [i64; 4]) {
         let mut engine = DefaultEngine::default();

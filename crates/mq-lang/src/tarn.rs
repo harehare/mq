@@ -266,6 +266,26 @@ fn markdown_child_result(value: RuntimeValue, fallback: Shared<mq_markdown::Node
     }
 }
 
+/// Builds the input of the program after `nodes`, with unmatched Markdown placeholders as `None`.
+pub(crate) fn nodes_input(values: Vec<RuntimeValue>) -> RuntimeValue {
+    fn is_placeholder(node: &mq_markdown::Node) -> bool {
+        match node {
+            mq_markdown::Node::Empty => true,
+            mq_markdown::Node::Fragment(fragment) => fragment.values.iter().all(is_placeholder),
+            _ => false,
+        }
+    }
+
+    let values = values
+        .into_iter()
+        .map(|value| match value {
+            RuntimeValue::Markdown(node, _) if is_placeholder(&node) => RuntimeValue::None,
+            value => value,
+        })
+        .collect();
+    RuntimeValue::Array(Shared::new(values))
+}
+
 /// One captured top-level `let`/`var`/`def` binding of a [`crate::Session`].
 #[derive(Debug, Clone)]
 pub(crate) struct SessionBinding {
@@ -1159,7 +1179,7 @@ where
     };
     let (result, captured, _) = interpreter::run_with_globals_capturing_locals(
         &aggregate_compiled,
-        RuntimeValue::Array(Shared::new(values)),
+        nodes_input(values),
         &aggregate_values,
         context.run_options(remaining_timeout(deadline)),
         &seed.capture_names,
@@ -1296,7 +1316,7 @@ where
     };
     let (result, captured) = interpreter::run_with_debug_hook_and_globals_capturing_locals(
         &aggregate_compiled,
-        RuntimeValue::Array(Shared::new(values)),
+        nodes_input(values),
         &aggregate_values,
         engine.run_options(remaining_timeout(deadline)),
         &seed.capture_names,
@@ -1499,7 +1519,7 @@ where
     let let_names: Vec<Ident> = let_bindings.iter().map(|(ident, _)| *ident).collect();
     let immutable_let_names = immutable_let_names_before_nodes(before);
     let program = program_after_nodes(before, after);
-    let input = RuntimeValue::Array(Shared::new(values));
+    let input = nodes_input(values);
     let result = if let_names.is_empty() {
         let run_options = context.engine.run_options(remaining_timeout(deadline));
         let aggregate_compiled = compiler::compile_program_for_engine(

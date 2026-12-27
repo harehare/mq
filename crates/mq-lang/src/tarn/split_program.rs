@@ -5,7 +5,7 @@ use super::compiler::CompileSeeds;
 use super::nodes_split::{
     immutable_let_names_before_nodes, is_declaration, let_names_before_nodes, program_after_nodes, split_at_nodes,
 };
-use super::{EngineRunContext, Error, VmEnv, compiler, interpreter, map_input_values, remaining_timeout};
+use super::{EngineRunContext, Error, VmEnv, compiler, interpreter, map_input_values, nodes_input, remaining_timeout};
 use crate::ast::node::Node;
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::{Ident, ModuleResolver, Shared, SharedCell};
@@ -226,7 +226,7 @@ impl SplitProgram {
         let Some(after) = &self.after else {
             return Ok(values);
         };
-        let input = RuntimeValue::Array(Shared::new(values));
+        let input = nodes_input(values);
         let result = if self.let_names.is_empty() {
             let (result, next_pools) = interpreter::run_with_env_and_pools(
                 after,

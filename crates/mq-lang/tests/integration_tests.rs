@@ -899,6 +899,20 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
         RuntimeValue::String(Shared::new("test".to_string())),
       ],
       Ok(vec![RuntimeValue::NONE, RuntimeValue::NONE].into()))]
+#[case::unmatched_before_nodes_are_none(".h | nodes | compact | len",
+      vec![
+        RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{ values: vec!["title".to_string().into()], position: None, depth: mq_markdown::HeadingDepth::H1 })),
+        RuntimeValue::new_markdown(mq_markdown::Node::from("text")),
+      ],
+      Ok(vec![RuntimeValue::Number(1.into())].into()))]
+#[case::nested_match_before_nodes_is_kept(".link | nodes | compact | len",
+      vec![
+        RuntimeValue::new_markdown(mq_markdown::Node::Heading(mq_markdown::Heading{ values: vec![
+           mq_markdown::Node::from(mq_markdown::Link { url: mq_markdown::Url::new("url".to_string()), title: None, values: Vec::new(), position: None }),
+        ], position: None, depth: mq_markdown::HeadingDepth::H1 })),
+        RuntimeValue::new_markdown(mq_markdown::Node::from("text")),
+      ],
+      Ok(vec![RuntimeValue::Number(1.into())].into()))]
 #[case::def_before_nodes_split("def f(x): x + 1 end | nodes | f(1)",
       vec![RuntimeValue::None, RuntimeValue::None],
       Ok(vec![RuntimeValue::Number(2.into())].into()))]
