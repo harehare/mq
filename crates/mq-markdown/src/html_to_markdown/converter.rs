@@ -505,6 +505,31 @@ fn process_url_for_markdown(url: &str) -> String {
     }
 }
 
+/// Whether `node` is a block of text, which a browser starts on a new line.
+fn is_text_block(node: &HtmlNode) -> bool {
+    const TAGS: &[&str] = &[
+        "p",
+        "div",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "figure",
+        "figcaption",
+        "ul",
+        "ol",
+        "li",
+        "blockquote",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+    ];
+    matches!(node, HtmlNode::Element(el) if TAGS.contains(&el.tag_name.as_str()))
+}
+
 /// Collapses whitespace runs in text nodes and turns `<br>` into a space, leaving `<code>`
 /// content untouched.
 fn flatten_heading_nodes(nodes: &[HtmlNode]) -> Vec<HtmlNode> {
@@ -1055,7 +1080,14 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
     let mut parts: Vec<String> = Vec::new();
     // Delimiter of the emphasis pushed by the previous node, to merge adjacent siblings.
     let mut prev_emphasis: Option<&str> = None;
-    for node in nodes {
+    for (i, node) in nodes.iter().enumerate() {
+        // Blocks that share one line, as in `<a><h3>Title</h3><p>Text</p></a>`, keep their words apart.
+        if i > 0
+            && (is_text_block(node) || is_text_block(&nodes[i - 1]))
+            && parts.last().is_some_and(|part| !part.ends_with(char::is_whitespace))
+        {
+            parts.push(" ".to_string());
+        }
         let last_emphasis = prev_emphasis.take();
         match node {
             HtmlNode::Text(text) => {

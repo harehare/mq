@@ -1976,6 +1976,16 @@ fn test_relative_base_href_joins_onto_explicit_base_url() {
     assert!(md.contains("https://example.com/docs/a.html"), "{md}");
 }
 
+#[rstest]
+#[case::card("<a href=\"u\"><h3>Title</h3><p>Some text</p></a>", "[Title Some text](u)")]
+#[case::nested("<a href=\"u\"><div><div>a</div><div>b</div></div></a>", "[a b](u)")]
+#[case::heading("<h2><div>a</div><div>b</div></h2>", "## a b")]
+#[case::spaces_stay_single("<a href=\"u\"> <p>a</p> <p>b </p>c</a>", "[a b c](u)")]
+#[case::inline_stays_joined("<a href=\"u\">a<b>b</b><span>c</span></a>", "[a**b**c](u)")]
+fn test_blocks_on_one_line_are_kept_apart(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+}
+
 #[test]
 fn test_no_base_url_leaves_relative_links_unresolved() {
     let html = r#"<p><a href="/relative/path">link</a></p>"#;
