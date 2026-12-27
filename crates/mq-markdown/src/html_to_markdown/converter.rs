@@ -152,7 +152,7 @@ fn escape_line_leading_marker(line: &str) -> String {
     let mut chars = trimmed_start.chars();
     if let Some(first) = chars.next()
         && matches!(first, '-' | '*' | '+')
-        && chars.next() == Some(' ')
+        && matches!(chars.next(), None | Some(' '))
     {
         return format!("{}\\{}", indent, trimmed_start);
     }
@@ -176,6 +176,14 @@ fn escape_line_leading_marker(line: &str) -> String {
     }
 
     if trimmed_start.starts_with('>') {
+        return format!("{}\\{}", indent, trimmed_start);
+    }
+
+    // Under another line these are a heading underline (`===`, `--`) or a table's second row (`-|-`).
+    let underline = trimmed_start.trim_end();
+    if underline.chars().all(|c| c == '=')
+        || underline.contains('-') && underline.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '))
+    {
         return format!("{}\\{}", indent, trimmed_start);
     }
 

@@ -1903,6 +1903,22 @@ fn test_smart_extraction_uses_main() {
     assert!(!md.contains("Sidebar"), "aside should be excluded");
 }
 
+#[rstest]
+#[case::equals("<p>a<br>===</p>", "a  \n\\===")]
+#[case::dash("<p>a<br>-</p>", "a  \n\\-")]
+#[case::dashes("<p>a<br>--</p>", "a  \n\\--")]
+#[case::table_delimiter("<p>x|y<br>-|-</p>", "x|y  \n\\-|-")]
+#[case::table_delimiter_with_edges("<p>|x|<br>|:-:|</p>", "|x|  \n\\|:-:|")]
+#[case::lone_dash("<p>-</p>", "\\-")]
+#[case::text_with_dash("<p>a<br>-1 = b</p>", "a  \n-1 = b")]
+fn test_line_of_markers_stays_text(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+    let rendered = mq_markdown::to_html(expected);
+    for tag in ["<h1", "<h2", "<table", "<ul"] {
+        assert!(!rendered.contains(tag), "got: {rendered}");
+    }
+}
+
 #[test]
 fn test_smart_extraction_falls_back_to_article() {
     let html = r#"<html><body>
