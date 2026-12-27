@@ -396,6 +396,13 @@ impl Diagnostic for Error {
             InnerError::Runtime(RuntimeError::AssignToImmutable(_, name)) => Some(Cow::Owned(format!(
                 "Cannot assign to immutable variable '{name}'. Consider declaring it as mutable."
             ))),
+            InnerError::Runtime(RuntimeError::InvalidTypes { name, args, .. })
+                if matches!(name.as_str(), "min" | "max") && args.iter().any(|arg| arg == "array") =>
+            {
+                Some(Cow::Owned(format!(
+                    "`{name}` compares two values. To pick an element of an array, use `{name}_by(arr, f)`."
+                )))
+            }
             InnerError::Runtime(RuntimeError::InvalidTypes { .. }) => {
                 Some(Cow::Borrowed("Type mismatch. Check the types of your operands."))
             }
@@ -1083,6 +1090,13 @@ mod test {
     #[case::json(r#"import "json" | json::json_parse("{")"#, "Failed to parse JSON", Some("-I"))]
     #[case::yaml(r#"import "yaml" | yaml::yaml_parse("[")"#, "Failed to parse YAML", Some("-I"))]
     #[case::xml(r#"import "xml" | xml::xml_parse("<a>")"#, "XML parse error", Some("-I"))]
+    #[case::min_array(
+        r#"min([1, 2])"#,
+        r#"Invalid types for "min""#,
+        Some("compares two values. To pick an element of an array, use `min_by(arr, f)`")
+    )]
+    #[case::max_array(r#"max([1, 2])"#, r#"Invalid types for "max""#, Some("use `max_by(arr, f)`"))]
+    #[case::min_mixed(r#"min(1, "a")"#, r#"Invalid types for "min""#, Some("Type mismatch"))]
     #[case::no_hint(r#"from_hex("x")"#, "odd-length hex string", None)]
     #[cfg_attr(
         feature = "file-io",
