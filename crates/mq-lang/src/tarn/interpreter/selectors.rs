@@ -1,9 +1,9 @@
 //! Applies a compiled `Selector` to a runtime value: dispatches to `mq_markdown`'s selector
-//! evaluator for `Markdown` values and recurses through `Array`/`Dict` for the rest.
+//! evaluator for `Markdown` values and walks through `Array`/`Dict` for the rest.
 use crate::Shared;
 use crate::number::Number;
 use crate::runtime::builtin;
-use crate::runtime::dict::lookup_key;
+use crate::runtime::dict::{DictIter, lookup_key};
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::runtime::traverse;
 use crate::selector::Selector;
@@ -50,24 +50,148 @@ fn eval_markdown_selector(
     }
 }
 
+/// An array or dict whose children are being mapped by a selector.
+struct Mapping<'a> {
+    children: Children<'a>,
+    /// Whether every mapped child so far is blank.
+    blank: bool,
+}
+
+enum Children<'a> {
+    Array(std::slice::Iter<'a, RuntimeValue>, Vec<RuntimeValue>),
+    Dict(DictIter<'a>, DictMap, Option<&'a DictKey>),
+}
+
+impl<'a> Mapping<'a> {
+    fn of(value: &'a RuntimeValue) -> Option<Self> {
+        let children = match value {
+            RuntimeValue::Array(items) => Children::Array(items.iter(), Vec::with_capacity(items.len())),
+            RuntimeValue::Dict(map) => Children::Dict(map.iter(), DictMap::with_capacity(map.len()), None),
+            _ => return None,
+        };
+        Some(Self { children, blank: true })
+    }
+
+    fn next_child(&mut self) -> Option<&'a RuntimeValue> {
+        match &mut self.children {
+            Children::Array(items, _) => items.next(),
+            Children::Dict(entries, _, current) => entries.next().map(|(key, value)| {
+                *current = Some(key);
+                value
+            }),
+        }
+    }
+
+    /// The result for `child`, or `None` if its own children have to be mapped first. The flag is
+    /// whether an array result is spliced into the mapped array.
+    fn eval_child(
+        &self,
+        child: &RuntimeValue,
+        selector: &Selector,
+        args: Option<&[RuntimeValue]>,
+    ) -> (Option<RuntimeValue>, bool) {
+        match (&self.children, child) {
+            (Children::Array(..), RuntimeValue::Markdown(node, _)) => {
+                (Some(eval_markdown_selector(node, selector, args)), true)
+            }
+            (Children::Array(..), _)
+                if matches!(selector, Selector::List(None, None)) && args.is_none_or(<[_]>::is_empty) =>
+            {
+                (Some(child.clone()), false)
+            }
+            (Children::Array(..), RuntimeValue::Dict(_)) => (
+                eval_without_mapping(child, selector, args),
+                args.is_none() && matches!(selector, Selector::Recursive),
+            ),
+            (Children::Array(..), _) => (Some(RuntimeValue::None), false),
+            (Children::Dict(_, _, Some(key)), _) if *key == type_key() => (Some(child.clone()), false),
+            (Children::Dict(..), _) => (eval_without_mapping(child, selector, args), false),
+        }
+    }
+
+    fn attach(&mut self, result: RuntimeValue, splice: bool) {
+        match (&mut self.children, result) {
+            (Children::Array(_, mapped), RuntimeValue::Array(array)) if splice => {
+                mapped.extend(Shared::unwrap_or_clone(array));
+            }
+            (Children::Array(_, mapped), result) => mapped.push(result),
+            (Children::Dict(_, mapped, key), result) => {
+                if let Some(key) = key.take() {
+                    mapped.insert(key.clone(), result);
+                }
+            }
+        }
+    }
+
+    fn finish(self) -> RuntimeValue {
+        match self.children {
+            Children::Array(_, mapped) => RuntimeValue::Array(Shared::new(mapped)),
+            Children::Dict(..) if self.blank => RuntimeValue::None,
+            Children::Dict(_, mapped, _) => RuntimeValue::Dict(Shared::new(mapped)),
+        }
+    }
+}
+
 /// Evaluates `selector` against `value`, threading `args` through to `mq_markdown` for
 /// argument-taking selectors (e.g. `[1:2]`). `eval_selector_expr`/`eval_selector_expr_with_args`
 /// are thin callers of this with `args` fixed to `None`/`Some`.
 fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Option<&[RuntimeValue]>) -> RuntimeValue {
+    if let Some(result) = eval_without_mapping(value, selector, args) {
+        return result;
+    }
+    let Some(mut current) = Mapping::of(value) else {
+        return RuntimeValue::None;
+    };
+    // Only an enclosing dict asks whether an array is blank.
+    current.blank = matches!(value, RuntimeValue::Dict(_));
+    let mut parents = Vec::new();
+
+    loop {
+        if let Some(child) = current.next_child() {
+            match current.eval_child(child, selector, args) {
+                (Some(result), splice) => {
+                    current.blank = current.blank && is_blank(&result);
+                    current.attach(result, splice);
+                }
+                (None, _) => {
+                    if let Some(nested) = Mapping::of(child) {
+                        parents.push(std::mem::replace(&mut current, nested));
+                    }
+                }
+            }
+            continue;
+        }
+
+        let Some(parent) = parents.pop() else {
+            return current.finish();
+        };
+        let nested = std::mem::replace(&mut current, parent);
+        current.blank &= nested.blank;
+        current.attach(nested.finish(), false);
+    }
+}
+
+/// The result of `selector` for a value whose children need no mapping, or `None` for an array or
+/// dict that has to be mapped child by child.
+fn eval_without_mapping(
+    value: &RuntimeValue,
+    selector: &Selector,
+    args: Option<&[RuntimeValue]>,
+) -> Option<RuntimeValue> {
     if let (Selector::Property(property_name), None) = (selector, args) {
-        return eval_property_selector_expr(value, property_name);
+        return Some(eval_property_selector_expr(value, property_name));
     }
 
     if let (Selector::List(None, None), Some([index])) = (selector, args)
         && let Some(result) = eval_index_expr(value, index)
     {
-        return result;
+        return Some(result);
     }
 
     if let (Selector::TableIndex, Some([first, second])) = (selector, args)
         && let Some(result) = eval_chained_index_expr(value, first, second)
     {
-        return result;
+        return Some(result);
     }
 
     if let (Selector::Table(Some(row), Some(col)), None) = (selector, args)
@@ -77,74 +201,28 @@ fn eval_selector_expr_impl(value: &RuntimeValue, selector: &Selector, args: Opti
             &RuntimeValue::Number(Number::from(*col as i64)),
         )
     {
-        return result;
+        return Some(result);
     }
 
     match value {
-        RuntimeValue::Markdown(node, _) => eval_markdown_selector(node, selector, args),
-        RuntimeValue::String(s) => match selector {
+        RuntimeValue::Markdown(node, _) => Some(eval_markdown_selector(node, selector, args)),
+        RuntimeValue::String(s) => Some(match selector {
             Selector::List(Some(idx), None) => string_char_at(s, Number::from(*idx as i64)),
             _ => RuntimeValue::None,
+        }),
+        RuntimeValue::Array(values) => match selector {
+            Selector::List(Some(idx), None) => Some(values.get(*idx as usize).cloned().unwrap_or(RuntimeValue::None)),
+            _ => None,
         },
-        RuntimeValue::Array(values) => {
-            if let Selector::List(Some(idx), None) = selector {
-                return values.get(*idx as usize).cloned().unwrap_or(RuntimeValue::None);
+        RuntimeValue::Dict(map) => match selector {
+            Selector::List(None, None) if args.is_none() => {
+                Some(RuntimeValue::Array(Shared::new(map.values().cloned().collect())))
             }
-
-            let mut mapped = Vec::with_capacity(values.len());
-
-            for value in values.iter() {
-                match value {
-                    RuntimeValue::Markdown(node, _) => match eval_markdown_selector(node, selector, args) {
-                        RuntimeValue::Array(array) => mapped.extend(Shared::unwrap_or_clone(array)),
-                        other => mapped.push(other),
-                    },
-                    _ if matches!(selector, Selector::List(None, None)) && args.is_none_or(<[_]>::is_empty) => {
-                        mapped.push(value.clone());
-                    }
-                    RuntimeValue::Dict(_) => match eval_selector_expr_impl(value, selector, args) {
-                        RuntimeValue::Array(array) if args.is_none() && matches!(selector, Selector::Recursive) => {
-                            mapped.extend(Shared::unwrap_or_clone(array));
-                        }
-                        other => mapped.push(other),
-                    },
-                    _ => mapped.push(RuntimeValue::None),
-                }
-            }
-            RuntimeValue::Array(Shared::new(mapped))
-        }
-        RuntimeValue::Dict(map) => {
-            if args.is_none() && matches!(selector, Selector::List(None, None)) {
-                return RuntimeValue::Array(Shared::new(map.values().cloned().collect()));
-            }
-
-            if args.is_none() && matches!(selector, Selector::Recursive) {
-                return RuntimeValue::Array(Shared::new(collect_recursive(value)));
-            }
-
-            if args.is_none() && matches!(selector, Selector::List(Some(_), None)) {
-                return RuntimeValue::None;
-            }
-
-            let new_map: DictMap = map
-                .iter()
-                .map(|(k, v)| {
-                    let new_v = if k == type_key() {
-                        v.clone()
-                    } else {
-                        eval_selector_expr_impl(v, selector, args)
-                    };
-                    (k.clone(), new_v)
-                })
-                .collect();
-
-            if new_map.values().all(is_blank) {
-                RuntimeValue::None
-            } else {
-                RuntimeValue::Dict(Shared::new(new_map))
-            }
-        }
-        _ => RuntimeValue::None,
+            Selector::Recursive if args.is_none() => Some(RuntimeValue::Array(Shared::new(collect_recursive(value)))),
+            Selector::List(Some(_), None) if args.is_none() => Some(RuntimeValue::None),
+            _ => None,
+        },
+        _ => Some(RuntimeValue::None),
     }
 }
 
@@ -344,6 +422,30 @@ mod tests {
         ])));
 
         assert_eq!(eval_selector_expr(&dict, &selector), RuntimeValue::None);
+    }
+
+    #[test]
+    fn selector_maps_deeply_nested_dicts() {
+        let nested = |leaf: RuntimeValue| {
+            (0..200_000).fold(leaf, |value, _| {
+                RuntimeValue::Dict(Shared::new(DictMap::from_iter([(Ident::new("k"), value)])))
+            })
+        };
+        let heading = mq_markdown::Node::Heading(mq_markdown::Heading {
+            depth: mq_markdown::HeadingDepth::saturating(1),
+            ..Default::default()
+        });
+        let matching = nested(heading.into());
+        let unmatched = nested(1.into());
+
+        let selected = eval_selector_expr(&matching, &Selector::Heading(None));
+        assert!(selected == matching);
+        assert!(eval_selector_expr(&unmatched, &Selector::Heading(None)).is_none());
+
+        // Dropping still recurses once per level.
+        for value in [matching, unmatched, selected] {
+            std::mem::forget(value);
+        }
     }
 
     #[test]

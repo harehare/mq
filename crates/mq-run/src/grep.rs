@@ -150,48 +150,46 @@ fn to_nodes(value: &mq_lang::RuntimeValue) -> Vec<mq_markdown::Node> {
     }
 }
 
-fn join_key(prefix: &str, suffix: &str) -> String {
-    if suffix.starts_with('[') {
-        format!("{}{}", prefix, suffix)
-    } else {
-        format!("{}.{}", prefix, suffix)
+type Entries<'a> = Box<dyn Iterator<Item = (String, &'a mq_lang::RuntimeValue)> + 'a>;
+
+/// Path segments and values of a non-empty array or dict.
+fn entries(value: &mq_lang::RuntimeValue) -> Option<Entries<'_>> {
+    match value {
+        mq_lang::RuntimeValue::Dict(map) if !map.is_empty() => {
+            Some(Box::new(map.iter().map(|(key, value)| (key.to_string(), value))))
+        }
+        mq_lang::RuntimeValue::Array(items) if !items.is_empty() => Some(Box::new(
+            items.iter().enumerate().map(|(i, value)| (format!("[{i}]"), value)),
+        )),
+        _ => None,
     }
 }
 
 fn flatten(value: &mq_lang::RuntimeValue) -> Vec<(String, mq_lang::RuntimeValue)> {
-    match value {
-        mq_lang::RuntimeValue::Dict(map) => map
-            .iter()
-            .flat_map(|(k, v)| {
-                let nested = flatten(v);
-                if nested.is_empty() {
-                    vec![(k.to_string(), v.clone())]
-                } else {
-                    nested
-                        .into_iter()
-                        .map(|(nk, nv)| (join_key(&k.to_string(), &nk), nv))
-                        .collect()
-                }
-            })
-            .collect(),
-        mq_lang::RuntimeValue::Array(items) => items
-            .iter()
-            .enumerate()
-            .flat_map(|(i, v)| {
-                let prefix = format!("[{}]", i);
-                let nested = flatten(v);
-                if nested.is_empty() {
-                    vec![(prefix, v.clone())]
-                } else {
-                    nested
-                        .into_iter()
-                        .map(|(nk, nv)| (join_key(&prefix, &nk), nv))
-                        .collect()
-                }
-            })
-            .collect(),
-        _ => vec![],
+    let mut result = Vec::new();
+    let mut path = String::new();
+    // Each container being visited, with the length of its own path.
+    let mut stack: Vec<_> = entries(value).map(|entries| (entries, 0)).into_iter().collect();
+
+    while let Some((children, path_len)) = stack.last_mut() {
+        path.truncate(*path_len);
+        let Some((segment, child)) = children.next() else {
+            stack.pop();
+            continue;
+        };
+
+        if stack.len() > 1 && !segment.starts_with('[') {
+            path.push('.');
+        }
+        path.push_str(&segment);
+
+        match entries(child) {
+            Some(children) => stack.push((children, path.len())),
+            None => result.push((path.clone(), child.clone())),
+        }
     }
+
+    result
 }
 
 #[cfg(test)]
@@ -258,6 +256,17 @@ mod tests {
     )]
     fn test_flatten(#[case] input: mq_lang::RuntimeValue, #[case] expected: Vec<(String, mq_lang::RuntimeValue)>) {
         assert_eq!(flatten(&input), expected);
+    }
+
+    #[test]
+    fn test_flatten_deeply_nested() {
+        const LEVELS: usize = 200_000;
+        let value = (0..LEVELS).fold(mq_lang::RuntimeValue::from(true), |value, _| vec![value].into());
+
+        assert_eq!(flatten(&value), vec![("[0]".repeat(LEVELS), true.into())]);
+
+        // Dropping still recurses once per level.
+        std::mem::forget(value);
     }
 
     #[test]
