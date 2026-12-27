@@ -33,8 +33,7 @@ sudo port install mq
 On Windows, you can use Scoop:
 
 ```powershell
-scoop bucket add mq https://github.com/harehare/scoop-mq
-scoop install mq/mq
+scoop install mq
 ```
 
 For other installation methods including Cargo, pre-built binaries, Docker, and more, see the [Install](start/install.md) page.
