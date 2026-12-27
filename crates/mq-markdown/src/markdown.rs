@@ -869,6 +869,10 @@ mod tests {
     #[case::fence_after_quote_in_item("- a\n  > b\n  ```\n  c\n  ```\n- d", 2, "- a\n  > b\n  ```\n  c\n  ```\n- d\n")]
     #[case::paragraph_after_footnote_in_item("- [^1]: b\n\n  c", 1, "- [^1]: b\n\n  c\n")]
     #[case::empty_math("$$\n$$", 1, "$$\n$$\n")]
+    // the other lines of a block on the marker line stay inside the footnote definition
+    #[case::footnote_fence_on_marker_line("[^1]:\n    ```\n    x\n    ```", 1, "[^1]: ```\n    x\n    ```\n")]
+    #[case::footnote_quote_on_marker_line("[^1]: > a\n    > b", 1, "[^1]: > a\n    > b\n")]
+    #[case::footnote_nested_list_on_marker_line("[^1]: - a\n    - b", 1, "[^1]: - a\n    - b\n")]
     // an indented code block right after a list must not read back as list continuation
     #[case::code_after_list_uses_fence(" -    one\n\n     two", 2, "- one\n\n```\n two\n```\n")]
     // a block quote nested in a list item needs its continuation line's own indent
