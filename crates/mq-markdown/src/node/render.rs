@@ -164,7 +164,7 @@ impl Node {
                 format!(
                     "[^{}]: {}",
                     escape_brackets(ident),
-                    render_values(values, options, theme)
+                    indent_continuation(&render_values_block(values, options, theme), 4)
                 )
             }
             Self::FootnoteRef(inner) => {
