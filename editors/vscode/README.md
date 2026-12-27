@@ -105,7 +105,7 @@ You can chain multiple operations to perform complex transformations:
 
 ```sh
 # Markdown TOC
-$ mq '.h | let link = to_link("#" + to_text(self), to_text(self), "") | let level = .h.level | if (not(is_none(level))): to_md_list(link, level)' docs/books/**/*.md
+$ mq '.h | let text = to_text() | let anchor = downcase(replace(text, " ", "-")) | let link = to_link("#" + anchor, markdown_escape(text, "link_label"), "") | let level = .h.level | if (not(is_none(level))): to_md_list(link, level - 1)' docs/books/**/*.md
 # String Interpolation
 $ mq 'let name = "Alice" | let age = 30 | s"Hello, my name is ${name} and I am ${age} years old."'
 # Merging Multiple Files

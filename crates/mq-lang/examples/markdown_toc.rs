@@ -25,7 +25,7 @@ fn main() {
     let mut engine = mq_lang::DefaultEngine::default();
     engine.load_builtin_module();
 
-    let code = r##".h | let link = to_link("#" + to_text(self), to_text(self), "") | let level = .h.depth | if (not(is_none(level))): to_md_list(link, to_number(level))"##;
+    let code = r##".h | let text = to_text() | let anchor = downcase(replace(text, " ", "-")) | let link = to_link("#" + anchor, markdown_escape(text, "link_label"), "") | let level = .h.depth | if (not(is_none(level))): to_md_list(link, level - 1)"##;
     println!(
         "{:?}",
         engine

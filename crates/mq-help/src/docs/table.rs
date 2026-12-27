@@ -3915,7 +3915,7 @@ x
     BuiltinDoc {
         name: "to_blockquote",
         aliases: &[],
-        description: "Creates a markdown blockquote node with the given value.",
+        description: r#"Creates a markdown blockquote node with the given value. A string value is written as Markdown source, not escaped; use `markdown_escape` with `"text"` for literal text."#,
         params: &["value"],
         param_types: &["dynamic"],
         returns: "markdown",
@@ -3971,7 +3971,7 @@ x
     BuiltinDoc {
         name: "to_callout",
         aliases: &[],
-        description: "Creates a markdown callout node with the given value, kind, and title.",
+        description: r#"Creates a markdown callout node with the given value, kind, and title. A string value and the title are written as Markdown source, not escaped; use `markdown_escape` with `"text"` for literal text."#,
         params: &["value", "kind", "title"],
         param_types: &["dynamic", "string", "string"],
         returns: "markdown",
@@ -4030,7 +4030,7 @@ x = 1
     BuiltinDoc {
         name: "to_delete",
         aliases: &[],
-        description: "Creates a markdown delete (strikethrough) node with the given value.",
+        description: r#"Creates a markdown delete (strikethrough) node with the given value. A string value is written as Markdown source, not escaped; use `markdown_escape` with `"text"` for literal text."#,
         params: &["value"],
         param_types: &["dynamic"],
         returns: "markdown",
@@ -4058,7 +4058,7 @@ x = 1
     BuiltinDoc {
         name: "to_footnote",
         aliases: &[],
-        description: "Creates a markdown footnote definition node with the given value and identifier.",
+        description: r#"Creates a markdown footnote definition node with the given value and identifier. A string value is written as Markdown source, not escaped; use `markdown_escape` with `"text"` for literal text."#,
         params: &["value", "ident"],
         param_types: &["dynamic", "string"],
         returns: "markdown",
@@ -4086,7 +4086,7 @@ x = 1
     BuiltinDoc {
         name: "to_h",
         aliases: &[],
-        description: "Creates a markdown heading node with the given value and depth. A depth outside of 1 to 6 becomes the nearest of them.",
+        description: r#"Creates a markdown heading node with the given value and depth. A depth outside of 1 to 6 becomes the nearest of them. A string value is written as Markdown source, not escaped; use `markdown_escape` with `"heading"` for literal text."#,
         params: &["value", "depth"],
         param_types: &["dynamic", "number"],
         returns: "markdown",
@@ -4156,7 +4156,7 @@ x = 1
     BuiltinDoc {
         name: "to_link",
         aliases: &[],
-        description: "Creates a markdown link node  with the given  url and title.",
+        description: r#"Creates a markdown link node with the given URL, value and title. The value is written as Markdown source, not escaped; use `markdown_escape` with `"link_label"` for literal text."#,
         params: &["url", "value", "title"],
         param_types: &["string", "dynamic", "string"],
         returns: "markdown",
@@ -4298,7 +4298,7 @@ $$"#,
     BuiltinDoc {
         name: "to_md_table_cell",
         aliases: &[],
-        description: "Creates a markdown table cell node with the given value at the specified row and column. Line breaks render as `<br>`.",
+        description: r#"Creates a markdown table cell node with the given value at the specified row and column. Line breaks render as `<br>`. Except for `|`, a string value is written as Markdown source, not escaped; use `markdown_escape` with `"table_cell"` for literal text."#,
         params: &["value", "row", "column"],
         param_types: &["dynamic", "number", "number"],
         returns: "markdown",
@@ -4312,7 +4312,7 @@ $$"#,
     BuiltinDoc {
         name: "to_md_table_row",
         aliases: &[],
-        description: "Creates a markdown table row node with the given values. Line breaks in a cell render as `<br>`.",
+        description: r#"Creates a markdown table row node with the given values. Line breaks in a cell render as `<br>`. Except for `|`, string values are written as Markdown source, not escaped; use `markdown_escape` with `"table_cell"` for literal text."#,
         params: &["cells"],
         param_types: &["array"],
         returns: "markdown",
