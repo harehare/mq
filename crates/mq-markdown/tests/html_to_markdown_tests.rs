@@ -846,7 +846,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_tbody_with_empty_tr(
     "<table><tbody><tr></tr><tr><td>Data1</td><td>Data2</td></tr></tbody></table>",
     ConversionOptions::default(),
-    "" // No header can be formed
+    "| Data1 | Data2 |\n|---|---|"
 )]
 #[case::table_tbody_first_tr_empty_cells_as_header(
     "<table><tbody><tr><td></td><td></td></tr><tr><td>Data1</td><td>Data2</td></tr></tbody></table>",
@@ -881,7 +881,12 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_row_with_more_cells_than_header(
     "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td>C1</td><td>C2</td><td>C3</td></tr></tbody></table>",
     ConversionOptions::default(),
-    "| H1 | H2 |\n|---|---|\n| C1 | C2 |"
+    "| H1 | H2 |  |\n|---|---|---|\n| C1 | C2 | C3 |"
+)]
+#[case::table_colspan_wider_than_table(
+    "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td colspan=\"50\">C1</td></tr></tbody></table>",
+    ConversionOptions::default(),
+    "| H1 | H2 |\n|---|---|\n| C1 |  |"
 )]
 #[case::table_with_colspan_padded_with_empty_cells(
     "<table><thead><tr><th colspan=\"2\">H</th></tr></thead><tbody><tr><td>A</td><td>B</td></tr></tbody></table>",
@@ -2137,4 +2142,30 @@ fn test_deep_omitted_entry_point_is_ignored(#[case] open: &str, #[case] close: &
 fn test_hidden_content_does_not_replace_visible_content(#[case] html: &str) {
     let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
     assert_eq!(md.trim(), "Public");
+}
+
+#[rstest]
+#[case::caption(
+    "<table><caption>Parts</caption><tr><th>Product</th></tr><tr><td>Replacement filter for the kitchen sink</td></tr></table>",
+    "Parts\n\n| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+#[case::column_group(
+    "<table><colgroup><col></colgroup><tr><th>Product</th></tr><tr><td>Replacement filter for the kitchen sink</td></tr></table>",
+    "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+#[case::wide_row(
+    "<table><thead><tr><th align=\"right\">Product</th></tr></thead><tbody><tr><td>Filter</td><td>Replacement cartridge for the kitchen sink</td></tr></tbody></table>",
+    "| Product |  |\n|---:|---|\n| Filter | Replacement cartridge for the kitchen sink |"
+)]
+#[case::indented(
+    "<table>\n  <tbody>\n    <tr><td>Product</td></tr>\n    <tr><td>Replacement filter for the kitchen sink</td></tr>\n  </tbody>\n</table>",
+    "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+#[case::comment_before_header(
+    "<table><tbody><!-- parts --><tr><td>Product</td></tr><tr><td>Replacement filter for the kitchen sink</td></tr></tbody></table>",
+    "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+fn test_scored_table_is_complete(#[case] html: &str, #[case] expected: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
 }

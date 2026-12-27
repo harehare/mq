@@ -355,6 +355,25 @@ fn expand_data_row_cells(
     Ok(current_row_cells)
 }
 
+/// Returns the rows of every `section` (`thead`, `tbody` or `tfoot`) of a table.
+fn section_rows<'a>(table_element: &'a HtmlElement, section: &'static str) -> impl Iterator<Item = &'a HtmlElement> {
+    child_elements(table_element)
+        .filter(move |el| el.tag_name == section)
+        .flat_map(child_elements)
+        .filter(|el| el.tag_name == "tr")
+}
+
+fn child_elements(element: &HtmlElement) -> impl Iterator<Item = &HtmlElement> {
+    element.children.iter().filter_map(|node| match node {
+        HtmlNode::Element(el) => Some(el),
+        _ => None,
+    })
+}
+
+fn has_cells(row: &HtmlElement) -> bool {
+    child_elements(row).any(|el| matches!(el.tag_name.as_str(), "td" | "th"))
+}
+
 fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result<String> {
     let mut caption_text: Option<String> = None;
     for node in &table_element.children {
@@ -370,89 +389,30 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
         }
     }
 
-    let mut header_cells: Vec<String> = Vec::new();
-    let mut header_alignments: Vec<Alignment> = Vec::new();
-    let mut body_rows: Vec<Vec<String>> = Vec::new();
-    let mut first_tbody_first_row_used_as_header = false;
-
-    for node in &table_element.children {
-        if let HtmlNode::Element(thead_element) = node
-            && thead_element.tag_name == "thead"
-            && let Some(HtmlNode::Element(tr_element)) = thead_element
-                .children
-                .iter()
-                .find(|n| matches!(n, HtmlNode::Element(el) if el.tag_name == "tr"))
-        {
-            let (cells, alignments) = expand_header_row_cells(tr_element)?;
-            header_cells = cells;
-            header_alignments = alignments;
-
-            break;
-        }
-    }
-
-    if header_cells.is_empty() {
-        for node in &table_element.children {
-            if let HtmlNode::Element(tbody_element) = node {
-                if tbody_element.tag_name == "tbody"
-                    && let Some(HtmlNode::Element(tr_element)) = tbody_element
-                        .children
-                        .iter()
-                        .find(|n| matches!(n, HtmlNode::Element(el) if el.tag_name == "tr"))
-                {
-                    let (cells, alignments) = expand_header_row_cells(tr_element)?;
-                    header_cells = cells;
-                    header_alignments = alignments;
-                    if !header_cells.is_empty() {
-                        first_tbody_first_row_used_as_header = true;
-                    }
-                }
-                break;
-            }
-        }
-    }
-
-    if header_cells.is_empty() {
+    // tfoot rows aren't representable separately in markdown tables; append as trailing body rows.
+    let mut rows = section_rows(table_element, "tbody").chain(section_rows(table_element, "tfoot"));
+    // Without a header row, the first row takes its place and is consumed here.
+    let Some(header_row) = section_rows(table_element, "thead")
+        .find(|row| has_cells(row))
+        .or_else(|| rows.find(|row| has_cells(row)))
+    else {
         return Ok("".to_string());
-    }
-    let column_count = header_cells.len();
+    };
+    let (mut header_cells, header_alignments) = expand_header_row_cells(header_row)?;
 
     // Cells carried down from a `rowspan` in an earlier row: column index -> (content, rows left).
     let mut rowspan_carry: FxHashMap<usize, (String, usize)> = FxHashMap::default();
-    let mut first_tbody_processed_for_data = false;
-    for node in &table_element.children {
-        if let HtmlNode::Element(tbody_element) = node
-            && tbody_element.tag_name == "tbody"
-        {
-            let mut rows_to_iterate = tbody_element.children.iter();
-            if first_tbody_first_row_used_as_header && !first_tbody_processed_for_data {
-                rows_to_iterate.next();
-                first_tbody_processed_for_data = true;
-            }
-            for tr_node in rows_to_iterate {
-                if let HtmlNode::Element(tr_element) = tr_node
-                    && tr_element.tag_name == "tr"
-                {
-                    body_rows.push(expand_data_row_cells(tr_element, &mut rowspan_carry)?);
-                }
-            }
-        }
-    }
+    let body_rows = rows
+        .map(|row| expand_data_row_cells(row, &mut rowspan_carry))
+        .collect::<miette::Result<Vec<_>>>()?;
 
-    // tfoot rows aren't representable separately in markdown tables; append as trailing body rows.
-    for node in &table_element.children {
-        if let HtmlNode::Element(tfoot_element) = node
-            && tfoot_element.tag_name == "tfoot"
-        {
-            for tr_node in &tfoot_element.children {
-                if let HtmlNode::Element(tr_element) = tr_node
-                    && tr_element.tag_name == "tr"
-                {
-                    body_rows.push(expand_data_row_cells(tr_element, &mut rowspan_carry)?);
-                }
-            }
-        }
-    }
+    // Trailing empty cells don't widen the table, since a `colspan` can exceed the real columns.
+    let column_count = body_rows
+        .iter()
+        .filter_map(|row| row.iter().rposition(|cell| !cell.is_empty()))
+        .map(|last| last + 1)
+        .fold(header_cells.len(), usize::max);
+    header_cells.resize(column_count, String::new());
 
     let mut markdown_table = String::new();
     markdown_table.push_str("| ");
@@ -481,9 +441,7 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
             }
             markdown_table.push_str(" | ");
         }
-        if column_count > 0 {
-            markdown_table.truncate(markdown_table.len() - 3);
-        }
+        markdown_table.truncate(markdown_table.len() - 3);
         markdown_table.push_str(" |\n");
     }
     let table_md = markdown_table.trim_end_matches('\n').to_string();
