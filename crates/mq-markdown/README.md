@@ -151,7 +151,7 @@ When writing an MDX document back, text that MDX would read as an expression or 
 | ------------------ | ----------------------------------------------------------------- |
 | `json`             | `Markdown::to_json()` and `serde` support for the tree            |
 | `mdast`            | `mdast::parse` and `mdast::parse_mdx`, serializable with `serde`  |
-| `html-to-markdown` | `convert_html_to_markdown` and `Markdown::from_html_str`          |
+| `html-to-markdown` | `convert_html_to_markdown`, `parse_html_document` and `Markdown::from_html_str` |
 | `color`            | `to_colored_string()` renders with ANSI colors and a `ColorTheme` |
 | `wikilink`         | `[[Page]]` and `[[Page\|alias]]` as `WikiLink` nodes              |
 | `embed`            | `![[file.png]]` as `Embed` nodes                                  |

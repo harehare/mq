@@ -10,6 +10,9 @@ use quick_xml::events::{BytesStart, Event};
 
 use super::Error;
 
+/// Elements nested deeper than this are an error, which bounds recursion over the parsed value.
+const MAX_DEPTH: usize = 512;
+
 fn is_xml_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n')
 }
@@ -165,7 +168,8 @@ fn attach(stack: &mut [OpenElement], element: RuntimeValue) -> Option<RuntimeVal
 /// Parses the first root element of `xml`, or returns `NONE` when there is none.
 ///
 /// Text split by child elements or comments is joined, with a single space where whitespace
-/// separated the pieces. An element left open at the end of the input is an error.
+/// separated the pieces. An element left open at the end of the input, or nested deeper than
+/// [`MAX_DEPTH`], is an error.
 pub(super) fn parse_xml(xml: &str) -> Result<RuntimeValue, Error> {
     let mut reader = quick_xml::Reader::from_str(xml);
     let mut buf = Vec::new();
@@ -179,6 +183,13 @@ pub(super) fn parse_xml(xml: &str) -> Result<RuntimeValue, Error> {
             && let (Some(segment), Some(parent)) = (pending.take(), stack.last_mut())
         {
             parent.append_segment(segment);
+        }
+
+        if stack.len() >= MAX_DEPTH && matches!(event, Ok(Event::Start(_) | Event::Empty(_))) {
+            return Err(Error::Runtime(format!(
+                "XML parse error at position {}: elements are nested deeper than {MAX_DEPTH} levels",
+                reader.buffer_position(),
+            )));
         }
 
         match event {
@@ -425,6 +436,22 @@ mod tests {
         match parse_xml(xml) {
             Err(Error::Runtime(message)) => assert!(message.contains(expected), "unexpected message: {message}"),
             other => panic!("expected a runtime error, got {other:?}"),
+        }
+    }
+
+    #[rstest]
+    #[case::at_limit(MAX_DEPTH, "x", true)]
+    #[case::over_limit(MAX_DEPTH + 1, "x", false)]
+    #[case::empty_element_over_limit(MAX_DEPTH, "<b/>", false)]
+    #[case::far_over_limit(100_000, "x", false)]
+    fn test_parse_xml_limits_nesting(#[case] times: usize, #[case] content: &str, #[case] ok: bool) {
+        let xml = format!("{}{content}{}", "<a>".repeat(times), "</a>".repeat(times));
+        match parse_xml(&xml) {
+            Ok(_) => assert!(ok),
+            Err(Error::Runtime(message)) => {
+                assert!(!ok && message.contains("nested deeper than 512 levels"), "{message}")
+            }
+            Err(e) => panic!("unexpected error: {e:?}"),
         }
     }
 

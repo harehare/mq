@@ -40,6 +40,8 @@ mq '.' data.json         # the query receives the parsed value
 mq -I raw '.' data.json  # the query receives the file as a string
 ```
 
+XML nested deeper than 512 elements is an error. HTML never fails to parse, so elements nested deeper than 256 levels are flattened and their content is kept.
+
 ## Text encoding
 
 Text input (files and stdin) is read as UTF-8. A UTF-8 BOM is removed, and UTF-16 (LE or BE) is decoded when the input starts with a BOM, such as a file written by Windows PowerShell's `>`. Text output is UTF-8.

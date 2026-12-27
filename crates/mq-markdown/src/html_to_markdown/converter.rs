@@ -2,12 +2,12 @@ use itertools::Itertools;
 use miette::miette;
 use rustc_hash::FxHashMap;
 
+use super::document::parse_html_document;
 use super::iframe::detect_embed;
 use super::node::HtmlElement;
 use super::node::HtmlNode;
 use super::options::ConversionOptions;
 use super::parser::map_nodes_to_html_nodes;
-use scraper::Html;
 use scraper::Selector;
 
 type MarkdownInline = bool;
@@ -835,7 +835,19 @@ fn handle_script_element(element: &HtmlElement, options: &ConversionOptions) -> 
     }
 }
 
+/// Removes `srcdoc` from every iframe in `nodes`.
+fn remove_srcdoc(nodes: &mut [HtmlNode]) {
+    for node in nodes {
+        if let HtmlNode::Element(element) = node {
+            element.attributes.remove("srcdoc");
+            remove_srcdoc(&mut element.children);
+        }
+    }
+}
+
 /// Converts an iframe's `srcdoc` HTML to Markdown. Browsers prefer `srcdoc` over `src`.
+///
+/// A `srcdoc` inside a `srcdoc` is ignored, since each one would restart the nesting limit.
 fn handle_iframe_srcdoc(element: &HtmlElement, options: &ConversionOptions) -> miette::Result<Option<String>> {
     if element.tag_name != "iframe" {
         return Ok(None);
@@ -849,14 +861,15 @@ fn handle_iframe_srcdoc(element: &HtmlElement, options: &ConversionOptions) -> m
         return Ok(None);
     }
 
-    let doc = Html::parse_document(srcdoc);
+    let doc = parse_html_document(srcdoc);
 
     let root = match Selector::parse("body").ok().and_then(|sel| doc.select(&sel).next()) {
         Some(body) => body,
         None => doc.root_element(),
     };
 
-    let nodes = map_nodes_to_html_nodes(root.children().collect())?;
+    let mut nodes = map_nodes_to_html_nodes(root.children().collect())?;
+    remove_srcdoc(&mut nodes);
     let md = convert_nodes_to_markdown(&nodes, options)?;
 
     Ok(if md.trim().is_empty() { None } else { Some(md) })
@@ -1103,7 +1116,12 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                 parts.push(wrap_code_span(&raw_text));
             }
             HtmlNode::Element(element) => {
-                let link_text = convert_children_to_string_impl(&element.children, escape_text)?;
+                // Ruby converts its children itself; doing it twice is exponential in the nesting.
+                let link_text = if element.tag_name == "ruby" {
+                    String::new()
+                } else {
+                    convert_children_to_string_impl(&element.children, escape_text)?
+                };
                 match element.tag_name.as_str() {
                     "strong" | "b" => {
                         let wrapped = wrap_with_delimiter(&link_text, "**");

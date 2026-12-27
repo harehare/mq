@@ -82,7 +82,7 @@ vm-profile = []
 wasm = ["dep:web-time"]
 # Lets `Engine::set_builtin_source` replace the bundled `builtin.mq`, for mutation testing.
 custom-builtin = []
-html-parse = ["dep:ego-tree", "dep:scraper"]
+html-parse = ["dep:ego-tree", "dep:scraper", "mq-markdown/html-to-markdown"]
 debugger = ["sync", "mq-syntax/expr-display"]
 default = ["html-to-markdown", "mdast"]
 file-io = ["dep:ignore"]

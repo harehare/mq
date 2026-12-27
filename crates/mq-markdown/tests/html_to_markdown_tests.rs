@@ -2036,3 +2036,30 @@ fn test_deeply_nested_code_converts() {
     let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
     assert!(md.contains('x'), "got: {md:?}");
 }
+
+/// Runs on a main-sized stack: the test threads have less, and a debug build uses far more of it.
+#[rstest]
+#[case::blocks("<div>", "</div>")]
+#[case::lists("<ul><li>", "</li></ul>")]
+#[case::quotes("<blockquote>", "</blockquote>")]
+#[case::tables("<table><tr><td>", "</td></tr></table>")]
+#[case::description_lists("<dl><dd>", "</dd></dl>")]
+#[case::inlines("<b>", "</b>")]
+#[case::ruby("<ruby>", "</ruby>")]
+fn test_deep_nesting_converts(#[case] open: &str, #[case] close: &str) {
+    let html = format!("{}x{}", open.repeat(2_000), close.repeat(2_000));
+    let md = std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || convert_html_to_markdown(&html, ConversionOptions::default()).unwrap())
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(md.contains('x'), "got: {md:?}");
+}
+
+#[test]
+fn test_srcdoc_inside_srcdoc_is_ignored() {
+    let html = r#"<iframe srcdoc="<p>outer</p><iframe srcdoc='<p>inner</p>'></iframe>"></iframe>"#;
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "outer");
+}
