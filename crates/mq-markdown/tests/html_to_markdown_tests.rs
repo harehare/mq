@@ -1913,6 +1913,16 @@ fn test_smart_extraction_falls_back_to_article() {
     assert!(md.contains("Post content"));
 }
 
+#[rstest]
+#[case::after_a_space("<h2>Learn C #</h2>", "## Learn C \\#")]
+#[case::run("<h2>a ##</h2>", "## a \\##")]
+#[case::alone("<h2>#</h2>", "## \\#")]
+#[case::part_of_a_word("<h2>Learn C#</h2>", "## Learn C#")]
+fn test_heading_keeps_its_last_hash(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+    assert!(mq_markdown::to_html(expected).contains("#</h2>"));
+}
+
 #[test]
 fn test_smart_extraction_falls_back_to_full_document() {
     let html = r#"<html><body><div><p>Body content</p></div></body></html>"#;
