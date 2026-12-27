@@ -1,5 +1,6 @@
 #![cfg(feature = "html-to-markdown")]
 pub mod converter;
+mod document;
 mod iframe;
 pub mod node;
 mod noise;
@@ -7,6 +8,7 @@ pub mod options;
 pub mod parser;
 mod scoring;
 
+pub use document::parse_html_document;
 use miette::miette;
 pub use options::ConversionOptions;
 use scraper::ElementRef;
@@ -258,7 +260,7 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
         return Ok("".to_string());
     }
 
-    let html = Html::parse_document(html_input);
+    let html = parse_html_document(html_input);
 
     let mut front_matter_str = String::new();
 

@@ -5,7 +5,7 @@
 use crate::DictMap;
 
 use ego_tree::NodeRef;
-use scraper::{Html, Node};
+use scraper::Node;
 
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::{Ident, Shared};
@@ -57,8 +57,8 @@ fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
 }
 
 /// Parses `html` into the `{tag, attributes, children, text}` tree rooted at `<html>`;
-/// comments, doctypes, and processing instructions are dropped.
+/// comments, doctypes, and processing instructions are dropped, and very deep elements are flattened.
 pub(super) fn parse_html(html: &str) -> RuntimeValue {
-    let document = Html::parse_document(html);
+    let document = mq_markdown::parse_html_document(html);
     build_element(*document.root_element())
 }
