@@ -23,6 +23,7 @@ use crate::atomic_output::{AtomicOutput, ClobberMode, OutputSink, OutputState};
 use crate::grep;
 use crate::output::csv::{runtime_values_to_csv, runtime_values_to_tsv};
 use crate::output::is_unmatched;
+use crate::terminal::{Filter, TerminalWriter, stdout_is_terminal};
 use exit_status::{ExitReason, HAD_RESULT, ReadFailure};
 use mq_help as help;
 use stream::{BlockGap, StreamBlocks};
@@ -794,8 +795,8 @@ impl ProgramArgs {
     }
 
     /// Builds sandboxed IO permissions from `--sandbox` or the individual `--allow-*` flags.
-    fn build_sandboxed_io(&self) -> mq_lang::SandboxedIo {
-        let sandboxed_io = mq_lang::SandboxedIo::new(mq_lang::NativeIo::default());
+    fn build_sandboxed_io(&self, native_io: mq_lang::NativeIo) -> mq_lang::SandboxedIo {
+        let sandboxed_io = mq_lang::SandboxedIo::new(native_io);
 
         match &self.sandbox {
             Some(SandboxProfile::Strict) => sandboxed_io.allow_write(self.allow_write.clone()),
@@ -990,6 +991,11 @@ struct OutputArgs {
         conflicts_with = "quiet"
     )]
     color: ColorChoice,
+
+    /// Write control characters to a terminal as is. By default, all but newlines, tabs
+    /// and colors are shown as visible symbols. Pipes and files are never changed
+    #[arg(long, default_value_t = false)]
+    raw_control_chars: bool,
 
     /// Show NUM nodes before each match. Only effective with -F grep.
     #[clap(short = 'B', long, value_name = "NUM", conflicts_with = "quiet")]
@@ -2144,14 +2150,17 @@ impl Cli {
 
     /// Prints an uncaught error to stderr per `--error-format`. Write failures such as a closed stderr are ignored.
     pub fn report_error(&self, err: &miette::Report) {
-        let mut stderr = io::stderr().lock();
+        // Colors pass whatever `--color` says: the diagnostic handler decides them itself.
+        let filter = Filter::stderr(self.output.raw_control_chars, true);
+        let mut stderr = TerminalWriter::new(io::stderr().lock(), filter);
         let _ = match self.error_format {
             ErrorFormat::Human => Self::write_human_error(&mut stderr, err),
             ErrorFormat::Json => match Self::render_error_json(err) {
                 Some(json) => writeln!(stderr, "{json}"),
                 None => writeln!(stderr, "Error: {err:?}"),
             },
-        };
+        }
+        .and_then(|()| stderr.finish());
     }
 
     fn write_human_error<W: Write>(out: &mut W, err: &miette::Report) -> io::Result<()> {
@@ -2466,7 +2475,7 @@ impl Cli {
     }
 
     fn create_engine(&self) -> miette::Result<DefaultEngine> {
-        let sandboxed_io = self.input.program.build_sandboxed_io();
+        let sandboxed_io = self.input.program.build_sandboxed_io(self.native_io());
         let mut engine = mq_lang::DefaultEngine::default();
         engine.set_io(Shared::new(sandboxed_io));
         engine.load_builtin_module();
@@ -2755,9 +2764,44 @@ impl Cli {
     fn check_write_permitted(&self, path: &Path) -> miette::Result<()> {
         self.input
             .program
-            .build_sandboxed_io()
+            .build_sandboxed_io(mq_lang::NativeIo::default())
             .check_write(path)
             .map_err(|e| miette!("cannot write {}: {e} (use --allow-write to permit it)", path.display()))
+    }
+
+    /// Opens `-o`/`--output`, or stdout.
+    fn open_output(&self) -> miette::Result<OutputSink> {
+        OutputSink::open(
+            &self.output.output_file,
+            self.output.atomic_output,
+            self.output.unbuffered,
+            self.clobber_mode(),
+            &self.output.output_state,
+            self.stdout_filter(),
+        )
+    }
+
+    fn stdout_filter(&self) -> Filter {
+        Filter::stdout(self.output.raw_control_chars, self.use_color())
+    }
+
+    /// The process IO, filtering what `print` and `stderr` write to a terminal.
+    fn native_io(&self) -> mq_lang::NativeIo {
+        let filters = [
+            (mq_lang::StdStream::Stdout, self.stdout_filter()),
+            (
+                mq_lang::StdStream::Stderr,
+                Filter::stderr(self.output.raw_control_chars, self.use_color_stderr()),
+            ),
+        ];
+        filters
+            .into_iter()
+            .fold(mq_lang::NativeIo::default(), |io, (stream, filter)| {
+                match filter.function() {
+                    Some(filter) => io.with_output_filter(stream, filter),
+                    None => io,
+                }
+            })
     }
 
     fn clobber_mode(&self) -> ClobberMode {
@@ -2956,13 +3000,7 @@ impl Cli {
         if let Some(input) = grep_input {
             self.record_exit_status(runtime_values.values());
             let (before, after) = self.output.context_counts();
-            let handle = OutputSink::open(
-                &self.output.output_file,
-                self.output.atomic_output,
-                self.output.unbuffered,
-                self.clobber_mode(),
-                &self.output.output_state,
-            )?;
+            let handle = self.open_output()?;
             grep::print_grep(runtime_values, &input, file, handle, before, after)
         } else {
             self.print(runtime_values, self.is_mdx_input(file), eol)
@@ -3401,13 +3439,7 @@ impl Cli {
             return Ok(());
         }
 
-        let mut handle = OutputSink::open(
-            &self.output.output_file,
-            self.output.atomic_output,
-            self.output.unbuffered,
-            self.clobber_mode(),
-            &self.output.output_state,
-        )?;
+        let mut handle = self.open_output()?;
 
         for (file, content) in files {
             let count = self.count_file(&mut engine, &mut cache, query, file, content)?;
@@ -3463,6 +3495,7 @@ impl Cli {
 
             if let Some(blocks) = &mut blocks
                 && StreamBlocks::can_reread(file.as_deref())
+                && Self::may_define_references(reader_file.as_ref())?
             {
                 Self::read_lines(reader_file.as_ref(), |_, line| {
                     blocks.scan(&line);
@@ -3551,11 +3584,29 @@ impl Cli {
         Ok(())
     }
 
+    /// Every definition has `]:`, so a file without it has no references to collect up front.
+    fn may_define_references(file: Option<&PathBuf>) -> miette::Result<bool> {
+        for line in Self::open_lines(file)? {
+            if line?.contains("]:") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn read_lines<F>(file: Option<&PathBuf>, mut process: F) -> miette::Result<()>
     where
         F: FnMut(usize, String) -> miette::Result<()>,
     {
-        let wrap = |e: miette::Report| match file {
+        for (i, line) in Self::open_lines(file)?.enumerate() {
+            process(i + 1, line?)?;
+        }
+        Ok(())
+    }
+
+    /// The decoded lines of `file`, or of stdin.
+    fn open_lines(file: Option<&PathBuf>) -> miette::Result<impl Iterator<Item = miette::Result<String>> + '_> {
+        let wrap = move |e: miette::Report| match file {
             Some(f) => e.wrap_err(ReadFailure(f.clone())),
             None => e,
         };
@@ -3567,10 +3618,9 @@ impl Cli {
             )),
             None => Box::new(io::stdin().lock()),
         };
-        for (i, line) in text_input::lines(reader).map_err(wrap)?.enumerate() {
-            process(i + 1, line.map_err(wrap)?)?;
-        }
-        Ok(())
+        Ok(text_input::lines(reader)
+            .map_err(wrap)?
+            .map(move |line| line.map_err(wrap)))
     }
 
     fn is_binary_format(&self) -> bool {
@@ -3795,7 +3845,7 @@ impl Cli {
             ColorChoice::Always => true,
             ColorChoice::Auto => {
                 self.output.output_file.is_none()
-                    && io::stdout().is_terminal()
+                    && stdout_is_terminal()
                     && std::env::var("TERM").map_or(true, |t| t != "dumb")
             }
         }
@@ -4110,13 +4160,7 @@ impl Cli {
             return Ok(());
         }
 
-        let mut handle = OutputSink::open(
-            &self.output.output_file,
-            self.output.atomic_output,
-            self.output.unbuffered,
-            self.clobber_mode(),
-            &self.output.output_state,
-        )?;
+        let mut handle = self.open_output()?;
 
         let colorize = self.use_color();
         if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) && !handle.may_be_shared()
@@ -4172,13 +4216,7 @@ impl Cli {
             return Ok(());
         }
 
-        let mut handle = OutputSink::open(
-            &self.output.output_file,
-            self.output.atomic_output,
-            self.output.unbuffered,
-            self.clobber_mode(),
-            &self.output.output_state,
-        )?;
+        let mut handle = self.open_output()?;
 
         Self::write_ignore_pipe(&mut handle, rendered)?;
         handle.finish()?;
@@ -4267,13 +4305,7 @@ impl Cli {
     }
 
     fn write_diff_output(&self, out: &str) -> miette::Result<()> {
-        let mut handle = OutputSink::open(
-            &self.output.output_file,
-            self.output.atomic_output,
-            self.output.unbuffered,
-            self.clobber_mode(),
-            &self.output.output_state,
-        )?;
+        let mut handle = self.open_output()?;
         Self::write_ignore_pipe(&mut handle, out.as_bytes())?;
         handle.finish()?;
 

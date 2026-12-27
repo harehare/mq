@@ -559,7 +559,7 @@ fn test_sandbox_strict_denies_everything() {
         sandbox: Some(SandboxProfile::Strict),
         ..Default::default()
     }
-    .build_sandboxed_io();
+    .build_sandboxed_io(mq_lang::NativeIo::default());
 
     assert!(!io.is_read_allowed());
     assert!(!io.is_write_allowed());
@@ -574,7 +574,7 @@ fn test_sandbox_read_only_grants_read_only() {
         sandbox: Some(SandboxProfile::ReadOnly),
         ..Default::default()
     }
-    .build_sandboxed_io();
+    .build_sandboxed_io(mq_lang::NativeIo::default());
 
     assert!(io.is_read_allowed());
     assert!(!io.is_write_allowed());
@@ -589,7 +589,7 @@ fn test_sandbox_networked_grants_net_only() {
         sandbox: Some(SandboxProfile::Networked),
         ..Default::default()
     }
-    .build_sandboxed_io();
+    .build_sandboxed_io(mq_lang::NativeIo::default());
 
     assert!(!io.is_read_allowed());
     assert!(!io.is_write_allowed());
@@ -604,7 +604,7 @@ fn test_sandbox_unsafe_grants_every_capability() {
         sandbox: Some(SandboxProfile::Unsafe),
         ..Default::default()
     }
-    .build_sandboxed_io();
+    .build_sandboxed_io(mq_lang::NativeIo::default());
 
     assert!(io.is_read_allowed());
     assert!(io.is_write_allowed());

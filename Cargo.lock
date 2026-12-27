@@ -2673,6 +2673,7 @@ dependencies = [
  "mq-repl",
  "mq-syntax",
  "nix 0.32.0",
+ "proptest",
  "quick-xml",
  "rayon",
  "regex",

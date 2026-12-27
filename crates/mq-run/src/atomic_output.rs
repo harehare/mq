@@ -7,6 +7,7 @@
 //! (read-modify-rename can race); use `--atomic-output never` for
 //! concurrent-safe appends across processes.
 
+use crate::terminal::{Filter, TerminalWriter};
 use miette::IntoDiagnostic;
 use miette::miette;
 use std::fs;
@@ -106,8 +107,8 @@ impl Drop for TempPath {
 
 /// Call [`OutputSink::finish`] once done writing.
 pub(crate) enum OutputSink {
-    Stdout(io::StdoutLock<'static>),
-    BufferedStdout(BufWriter<io::StdoutLock<'static>>),
+    Stdout(TerminalWriter<io::StdoutLock<'static>>),
+    BufferedStdout(TerminalWriter<BufWriter<io::StdoutLock<'static>>>),
     Direct(BufWriter<SharedFile>),
     Atomic {
         writer: BufWriter<fs::File>,
@@ -154,11 +155,15 @@ impl OutputSink {
         unbuffered: bool,
         clobber: ClobberMode,
         state: &OutputState,
+        filter: Filter,
     ) -> miette::Result<Self> {
         match output_file {
             Some(path) => Self::open_file(path, atomic, clobber, state),
-            None if unbuffered => Ok(OutputSink::Stdout(io::stdout().lock())),
-            None => Ok(OutputSink::BufferedStdout(BufWriter::new(io::stdout().lock()))),
+            None if unbuffered => Ok(OutputSink::Stdout(TerminalWriter::new(io::stdout().lock(), filter))),
+            None => Ok(OutputSink::BufferedStdout(TerminalWriter::new(
+                BufWriter::new(io::stdout().lock()),
+                filter,
+            ))),
         }
     }
 
@@ -328,8 +333,8 @@ impl OutputSink {
 
     pub(crate) fn finish(self) -> miette::Result<()> {
         match self {
-            OutputSink::Stdout(_) => Ok(()),
-            OutputSink::BufferedStdout(mut w) => Self::ignore_broken_pipe(w.flush()),
+            OutputSink::Stdout(mut w) => Self::ignore_broken_pipe(w.finish()),
+            OutputSink::BufferedStdout(mut w) => Self::ignore_broken_pipe(w.finish()),
             OutputSink::Direct(mut w) => Self::ignore_broken_pipe(w.flush()),
             OutputSink::Atomic {
                 writer,
@@ -473,6 +478,7 @@ mod tests {
             unbuffered,
             ClobberMode::Overwrite,
             &OutputState::default(),
+            Filter::Off,
         )
     }
 
@@ -641,7 +647,14 @@ mod tests {
         fs::write(&target, "original").unwrap();
 
         let state = OutputState::default();
-        let result = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::NoClobber, &state);
+        let result = OutputSink::open(
+            &Some(target.clone()),
+            mode,
+            false,
+            ClobberMode::NoClobber,
+            &state,
+            Filter::Off,
+        );
         let err = match result {
             Err(e) => e,
             Ok(_) => panic!("expected --no-clobber to reject an existing target"),
@@ -661,7 +674,15 @@ mod tests {
         let target = dir.join("out.md");
 
         let state = OutputState::default();
-        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::NoClobber, &state).unwrap();
+        let mut sink = OutputSink::open(
+            &Some(target.clone()),
+            mode,
+            false,
+            ClobberMode::NoClobber,
+            &state,
+            Filter::Off,
+        )
+        .unwrap();
         sink.write_all(b"fresh").unwrap();
         sink.finish().unwrap();
 
@@ -681,7 +702,7 @@ mod tests {
         let state = OutputState::default();
 
         for chunk in [&b"first"[..], b"second"] {
-            let mut sink = OutputSink::open(&Some(target.clone()), mode, false, clobber, &state).unwrap();
+            let mut sink = OutputSink::open(&Some(target.clone()), mode, false, clobber, &state, Filter::Off).unwrap();
             sink.write_all(chunk).unwrap();
             sink.finish().unwrap();
         }
@@ -690,7 +711,7 @@ mod tests {
     }
 
     fn write_once(target: &Path, mode: AtomicOutput, clobber: ClobberMode, state: &OutputState, data: &str) {
-        let mut sink = OutputSink::open(&Some(target.to_path_buf()), mode, false, clobber, state).unwrap();
+        let mut sink = OutputSink::open(&Some(target.to_path_buf()), mode, false, clobber, state, Filter::Off).unwrap();
         sink.write_all(data.as_bytes()).unwrap();
         sink.finish().unwrap();
     }
@@ -743,7 +764,15 @@ mod tests {
         let target = dir.join("out.ndjson");
 
         let state = OutputState::default();
-        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &state).unwrap();
+        let mut sink = OutputSink::open(
+            &Some(target.clone()),
+            mode,
+            false,
+            ClobberMode::Append,
+            &state,
+            Filter::Off,
+        )
+        .unwrap();
         sink.write_all(b"{\"a\":1}\n").unwrap();
         sink.finish().unwrap();
 
@@ -761,7 +790,15 @@ mod tests {
         fs::write(&target, "{\"a\":1}\n").unwrap();
 
         let state = OutputState::default();
-        let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &state).unwrap();
+        let mut sink = OutputSink::open(
+            &Some(target.clone()),
+            mode,
+            false,
+            ClobberMode::Append,
+            &state,
+            Filter::Off,
+        )
+        .unwrap();
         sink.write_all(b"{\"a\":2}\n").unwrap();
         sink.finish().unwrap();
 
@@ -779,7 +816,15 @@ mod tests {
         let state = OutputState::default();
 
         for line in ["one\n", "two\n", "three\n"] {
-            let mut sink = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Append, &state).unwrap();
+            let mut sink = OutputSink::open(
+                &Some(target.clone()),
+                mode,
+                false,
+                ClobberMode::Append,
+                &state,
+                Filter::Off,
+            )
+            .unwrap();
             sink.write_all(line.as_bytes()).unwrap();
             sink.finish().unwrap();
         }
@@ -796,11 +841,27 @@ mod tests {
         let target = dir.join("out.md");
         let state = OutputState::default();
 
-        let first = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Overwrite, &state).unwrap();
+        let first = OutputSink::open(
+            &Some(target.clone()),
+            mode,
+            false,
+            ClobberMode::Overwrite,
+            &state,
+            Filter::Off,
+        )
+        .unwrap();
         assert!(matches!(first, OutputSink::Atomic { .. }));
         first.finish().unwrap();
 
-        let second = OutputSink::open(&Some(target.clone()), mode, false, ClobberMode::Overwrite, &state).unwrap();
+        let second = OutputSink::open(
+            &Some(target.clone()),
+            mode,
+            false,
+            ClobberMode::Overwrite,
+            &state,
+            Filter::Off,
+        )
+        .unwrap();
         assert_eq!(matches!(second, OutputSink::Direct(_)), direct);
         second.finish().unwrap();
     }
@@ -819,6 +880,7 @@ mod tests {
             false,
             ClobberMode::Append,
             &state,
+            Filter::Off,
         )
         .unwrap();
         sink.write_all(b"new\n").unwrap();
@@ -843,6 +905,7 @@ mod tests {
                 false,
                 ClobberMode::NoClobber,
                 &state,
+                Filter::Off,
             );
             assert!(result.is_err());
         }
@@ -895,6 +958,7 @@ mod tests {
             false,
             ClobberMode::Overwrite,
             &state,
+            Filter::Off,
         );
 
         assert!(result.is_err());
@@ -908,7 +972,15 @@ mod tests {
         let dir = temp_dir("unfinished");
         let target = Some(dir.join("out.txt"));
         let state = OutputState::default();
-        let sink = OutputSink::open(&target, AtomicOutput::Always, false, ClobberMode::Overwrite, &state).unwrap();
+        let sink = OutputSink::open(
+            &target,
+            AtomicOutput::Always,
+            false,
+            ClobberMode::Overwrite,
+            &state,
+            Filter::Off,
+        )
+        .unwrap();
         drop(sink);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
     }
