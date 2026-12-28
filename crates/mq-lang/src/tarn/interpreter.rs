@@ -190,21 +190,101 @@ pub(crate) fn run_with_env_and_pools(
     env: &VmEnv,
     pools: ExecutionPools,
 ) -> (VmResult<RuntimeValue>, ExecutionPools) {
-    #[cfg(feature = "debugger")]
-    let mut debug = DebugRuntime {
-        hook: None,
-        call_stack: Vec::new(),
-        current_node: None,
-    };
-    run_impl_with_env(
-        compiled,
-        input,
-        options,
-        env,
-        pools,
+    let mut runner = InputRunner::new(compiled, options, env, pools);
+    let result = runner.run(input);
+    (result, runner.into_pools())
+}
+
+/// Runs one program over many inputs, setting up the execution state only once.
+pub(crate) struct InputRunner<'a> {
+    compiled: &'a CompiledProgram,
+    env: &'a VmEnv,
+    host_functions: &'a HostFunctions,
+    capture_stack_trace: bool,
+    limits: ExecutionLimits,
+    stack: Vec<StackValue>,
+    windows: Vec<StackValue>,
+    frames: Vec<Frame>,
+    /// The top-level locals, kept when no closure captures them.
+    locals: Option<Locals>,
+}
+
+impl<'a> InputRunner<'a> {
+    pub(crate) fn new(
+        compiled: &'a CompiledProgram,
+        options: RunOptions<'a>,
+        env: &'a VmEnv,
+        pools: ExecutionPools,
+    ) -> Self {
+        let mut limits = ExecutionLimits::new(options.timeout, options.max_call_stack_depth, pools);
+        Self {
+            compiled,
+            env,
+            host_functions: options.host_functions,
+            capture_stack_trace: options.capture_stack_trace,
+            stack: limits.take_stack(),
+            windows: limits.take_windows(),
+            frames: limits.take_frame_stack(),
+            limits,
+            locals: None,
+        }
+    }
+
+    pub(crate) fn run(&mut self, input: RuntimeValue) -> VmResult<RuntimeValue> {
         #[cfg(feature = "debugger")]
-        &mut debug,
-    )
+        let mut debug = DebugRuntime {
+            hook: None,
+            call_stack: Vec::new(),
+            current_node: None,
+        };
+        let chunks = &self.compiled.chunks;
+        let top_level_chunk = &chunks[0];
+        let reusable_locals = !top_level_chunk.captures_local_slots();
+        self.limits.reset();
+        let mut locals = match self.locals.take() {
+            Some(locals) => locals,
+            None => self
+                .limits
+                .take_locals(top_level_chunk.local_count, top_level_chunk.captured_local_slots()),
+        };
+        locals.set(Slot::SELF, StackValue::Value(input));
+        let initial = Frame::new(ChunkIdx::ENTRY, None, locals, None, reusable_locals, Continuation::Push);
+        let mut execution = ExecutionContext {
+            env: self.env,
+            token_arena: Shared::clone(&self.env.token_arena),
+            limits: &mut self.limits,
+            host_functions: self.host_functions,
+            capture_stack_trace: self.capture_stack_trace,
+        };
+        let (result, mut locals) = drive(
+            initial,
+            chunks,
+            &mut self.frames,
+            &mut self.stack,
+            &mut self.windows,
+            &mut execution,
+            #[cfg(feature = "debugger")]
+            &mut debug,
+        );
+        if reusable_locals {
+            locals.view().reset_from(0);
+            self.locals = Some(locals);
+        }
+        // A failed run can leave operands behind.
+        self.stack.clear();
+        self.windows.clear();
+        result.map(|value| into_runtime_value(value, chunks))
+    }
+
+    pub(crate) fn into_pools(mut self) -> ExecutionPools {
+        if let Some(locals) = self.locals {
+            self.limits.recycle_locals(locals);
+        }
+        self.limits.recycle_frame_stack(self.frames);
+        self.limits.recycle_windows(self.windows);
+        self.limits.recycle_stack(self.stack);
+        self.limits.into_pools()
+    }
 }
 
 /// Runs with predeclared bindings and captures selected locals.
@@ -325,31 +405,12 @@ fn run_impl(
     #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
 ) -> (VmResult<RuntimeValue>, ExecutionPools) {
     let env = VmEnv::from_bindings(options.global_bindings, Shared::clone(&compiled.token_arena));
-    run_impl_with_env(
-        compiled,
-        input,
-        options,
-        &env,
-        pools,
-        #[cfg(feature = "debugger")]
-        debug,
-    )
-}
-
-fn run_impl_with_env(
-    compiled: &CompiledProgram,
-    input: RuntimeValue,
-    options: RunOptions<'_>,
-    env: &VmEnv,
-    pools: ExecutionPools,
-    #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
-) -> (VmResult<RuntimeValue>, ExecutionPools) {
     run_impl_with_bindings(
         compiled,
         input,
         &[],
         options,
-        env,
+        &env,
         pools,
         #[cfg(feature = "debugger")]
         debug,
@@ -388,6 +449,7 @@ pub(crate) fn run_debug_expression(
     .0
 }
 
+#[cfg(feature = "debugger")]
 fn run_impl_with_bindings(
     compiled: &CompiledProgram,
     input: RuntimeValue,
@@ -433,8 +495,7 @@ fn run_impl_with_bindings(
     (result, limits.into_pools())
 }
 
-/// Like [`run_impl_with_bindings`], but captures precomputed local slots' final values. Bypasses
-/// `run_chunk`'s pooling wrapper to keep `locals` readable.
+/// Runs with `bindings` and captures precomputed local slots' final values.
 fn run_impl_capturing_locals_with_env(
     compiled: &CompiledProgram,
     capture: CapturingRun<'_>,
@@ -944,6 +1005,7 @@ fn apply_debug_updates(frame: &VmDebugFrame, locals: &mut LocalsView<'_>, upvalu
 }
 
 /// For callers that don't need the bottom frame's `Locals` back afterward.
+#[cfg(feature = "debugger")]
 fn run_chunk(
     chunk_index: ChunkIdx,
     chunks: &Shared<Vec<Chunk>>,
@@ -1008,13 +1070,39 @@ fn run_frames(
     let mut operand_stack = execution.limits.take_stack();
     let mut windows = execution.limits.take_windows();
     let mut frames = execution.limits.take_frame_stack();
-    let result = if execution.limits.has_deadline() {
+    let result = drive(
+        initial,
+        root_chunks,
+        &mut frames,
+        &mut operand_stack,
+        &mut windows,
+        execution,
+        #[cfg(feature = "debugger")]
+        debug,
+    );
+    execution.limits.recycle_frame_stack(frames);
+    execution.limits.recycle_windows(windows);
+    execution.limits.recycle_stack(operand_stack);
+    result
+}
+
+#[inline(always)]
+fn drive(
+    initial: Frame,
+    root_chunks: &Shared<Vec<Chunk>>,
+    frames: &mut Vec<Frame>,
+    operand_stack: &mut Vec<StackValue>,
+    windows: &mut Vec<StackValue>,
+    execution: &mut ExecutionContext<'_>,
+    #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
+) -> (VmResult<StackValue>, Locals) {
+    if execution.limits.has_deadline() {
         drive_initial_frame::<true>(
             initial,
             root_chunks,
-            &mut frames,
-            &mut operand_stack,
-            &mut windows,
+            frames,
+            operand_stack,
+            windows,
             execution,
             #[cfg(feature = "debugger")]
             debug,
@@ -1023,18 +1111,14 @@ fn run_frames(
         drive_initial_frame::<false>(
             initial,
             root_chunks,
-            &mut frames,
-            &mut operand_stack,
-            &mut windows,
+            frames,
+            operand_stack,
+            windows,
             execution,
             #[cfg(feature = "debugger")]
             debug,
         )
-    };
-    execution.limits.recycle_frame_stack(frames);
-    execution.limits.recycle_windows(windows);
-    execution.limits.recycle_stack(operand_stack);
-    result
+    }
 }
 
 fn drive_initial_frame<const CHECK_TIMEOUT: bool>(

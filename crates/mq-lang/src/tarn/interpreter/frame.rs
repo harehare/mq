@@ -247,6 +247,14 @@ impl ExecutionLimits {
         }
     }
 
+    /// Clears the per-run counters before another input. The deadline is shared by all of them.
+    #[inline(always)]
+    pub(super) fn reset(&mut self) {
+        self.step = TIMEOUT_CHECK_INTERVAL - 1;
+        self.call_depth = 0;
+        self.resume_depth = 0;
+    }
+
     pub(super) fn into_pools(self) -> ExecutionPools {
         self.pools
     }

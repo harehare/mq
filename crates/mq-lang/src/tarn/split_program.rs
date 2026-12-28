@@ -188,20 +188,17 @@ impl SplitProgram {
     {
         let mut values = Vec::new();
         let mut let_bindings: Vec<(Ident, RuntimeValue)> = Vec::new();
-        for input in inputs {
-            let result = map_input_values(input, |value| {
-                let execution_pools = std::mem::take(pools);
-                if self.let_names.is_empty() {
-                    let (result, next_pools) = interpreter::run_with_env_and_pools(
-                        &self.program,
-                        value,
-                        context.run_options(remaining_timeout(deadline)),
-                        env,
-                        execution_pools,
-                    );
-                    *pools = next_pools;
-                    result
-                } else {
+        if self.let_names.is_empty() {
+            let options = context.run_options(remaining_timeout(deadline));
+            let mut runner = interpreter::InputRunner::new(&self.program, options, env, std::mem::take(pools));
+            let result = inputs
+                .map(|input| map_input_values(input, |value| runner.run(value)))
+                .try_for_each(|result| result.map(|value| values.push(value)));
+            *pools = runner.into_pools();
+            result.map_err(Error::from)?;
+        } else {
+            for input in inputs {
+                let result = map_input_values(input, |value| {
                     let (result, captured, next_pools) = interpreter::run_with_env_capturing_slots(
                         &self.program,
                         value,
@@ -209,18 +206,15 @@ impl SplitProgram {
                         context.run_options(remaining_timeout(deadline)),
                         env,
                         &self.let_slots,
-                        execution_pools,
+                        std::mem::take(pools),
                     );
                     *pools = next_pools;
                     if result.is_ok() {
                         let_bindings = captured;
                     }
                     result
-                }
-            });
-            match result {
-                Ok(value) => values.push(value),
-                Err(error) => return Err(Error::from(error)),
+                });
+                values.push(result.map_err(Error::from)?);
             }
         }
         let Some(after) = &self.after else {
