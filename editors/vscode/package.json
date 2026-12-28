@@ -236,7 +236,7 @@
     "@vscode/test-electron": "^4.0.0",
     "esbuild": "^0.28.2",
     "npm-run-all": "^4.1.5",
-    "oxlint": "^1.98.0",
+    "oxlint": "^1.99.0",
     "typescript": "^7.1.2"
   },
   "dependencies": {
