@@ -4,28 +4,26 @@
 
 use crate::DictMap;
 
-use ego_tree::NodeRef;
-use scraper::Node;
+use mq_markdown::{HtmlChild, HtmlElementRef};
 
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::{Ident, Shared};
 
 // Same `{tag, attributes, children, text}` shape as `_xml_parse`; whitespace-only text is dropped.
-fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
-    let element = node.value().as_element().expect("node is an element");
+fn build_element(element: HtmlElementRef<'_>) -> RuntimeValue {
     let mut attributes = DictMap::default();
 
     for (name, value) in element.attrs() {
-        attributes.insert(name, RuntimeValue::String(Shared::new(value.to_string())));
+        attributes.insert(Ident::new(name), RuntimeValue::String(Shared::new(value.to_string())));
     }
 
     let mut children = Vec::new();
     let mut text: Option<String> = None;
 
-    for child in node.children() {
-        match child.value() {
-            Node::Element(_) => children.push(build_element(child)),
-            Node::Text(t) => {
+    for child in element.children() {
+        match child {
+            HtmlChild::Element(child) => children.push(build_element(child)),
+            HtmlChild::Text(t) => {
                 let trimmed = t.trim();
                 if !trimmed.is_empty() {
                     match &mut text {
@@ -37,7 +35,6 @@ fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
                     }
                 }
             }
-            _ => {}
         }
     }
 
@@ -60,5 +57,5 @@ fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
 /// comments, doctypes, and processing instructions are dropped, and very deep elements are flattened.
 pub(super) fn parse_html(html: &str) -> RuntimeValue {
     let document = mq_markdown::parse_html_document(html);
-    build_element(*document.root_element())
+    build_element(document.root_element())
 }

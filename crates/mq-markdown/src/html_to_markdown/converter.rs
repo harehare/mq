@@ -8,7 +8,6 @@ use super::node::HtmlElement;
 use super::node::HtmlNode;
 use super::options::ConversionOptions;
 use super::parser::map_nodes_to_html_nodes;
-use scraper::Selector;
 
 type MarkdownInline = bool;
 type MarkdownBlock = (String, MarkdownInline);
@@ -821,12 +820,12 @@ fn handle_iframe_srcdoc(element: &HtmlElement, options: &ConversionOptions) -> m
 
     let doc = parse_html_document(srcdoc);
 
-    let root = match Selector::parse("body").ok().and_then(|sel| doc.select(&sel).next()) {
-        Some(body) => body,
-        None => doc.root_element(),
-    };
+    let root = doc
+        .elements()
+        .find(|el| el.name() == "body")
+        .unwrap_or_else(|| doc.root_element());
 
-    let mut nodes = map_nodes_to_html_nodes(root.children().collect())?;
+    let mut nodes = map_nodes_to_html_nodes(root.node().children().collect())?;
     remove_srcdoc(&mut nodes);
     let md = convert_nodes_to_markdown(&nodes, options)?;
 

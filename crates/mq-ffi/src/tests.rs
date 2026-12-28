@@ -359,7 +359,6 @@ fn test_to_c_string() {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "scraper selectors (servo_arc) are rejected by Miri")]
 fn test_html_to_markdown_simple() {
     let html = make_c_string("<p>Hello, World!</p>");
     let options = MqConversionOptions::default();
@@ -380,7 +379,6 @@ fn test_html_to_markdown_simple() {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "scraper selectors (servo_arc) are rejected by Miri")]
 fn test_html_to_markdown_with_options() {
     let html = make_c_string("<html><head><title>Test Page</title></head><body><p>Content</p></body></html>");
     let options = MqConversionOptions {
@@ -445,7 +443,6 @@ fn test_html_to_markdown_empty_input() {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "scraper selectors (servo_arc) are rejected by Miri")]
 fn test_html_to_markdown_complex_html() {
     let html = make_c_string(
         r#"<html>
@@ -1457,7 +1454,6 @@ unsafe fn html_to_markdown_ex(options: *const MqHtmlOptions) -> String {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "scraper selectors (servo_arc) are rejected by Miri")]
 fn test_html_options_setters_change_the_conversion() {
     unsafe {
         let defaults = html_to_markdown_ex(ptr::null());

@@ -4,9 +4,9 @@
 //! The candidate is only used when no heading/paragraph exists outside its subtree
 //! (see [`has_heading_or_prose_outside`]) so it can never discard real content.
 
+use super::dom::{HtmlDocument, HtmlElementRef};
 use super::{find_element, noise};
 use rustc_hash::FxHashMap;
-use scraper::{ElementRef, Html, Selector};
 
 const MIN_CANDIDATE_TEXT_LEN: usize = 25;
 
@@ -20,9 +20,9 @@ const NEGATIVE_TOKENS: &[&str] = &[
     "extra", "share", "nav",
 ];
 
-fn class_id_tokens(el: &ElementRef) -> impl Iterator<Item = String> {
-    let class = el.value().attr("class").unwrap_or("").to_string();
-    let id = el.value().attr("id").unwrap_or("").to_string();
+fn class_id_tokens(el: &HtmlElementRef) -> impl Iterator<Item = String> {
+    let class = el.attr("class").unwrap_or("").to_string();
+    let id = el.attr("id").unwrap_or("").to_string();
     format!("{class} {id}")
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
@@ -31,7 +31,7 @@ fn class_id_tokens(el: &ElementRef) -> impl Iterator<Item = String> {
         .into_iter()
 }
 
-fn class_weight(el: &ElementRef) -> f64 {
+fn class_weight(el: &HtmlElementRef) -> f64 {
     let tokens: Vec<String> = class_id_tokens(el).collect();
     let mut weight = 0.0;
     if tokens.iter().any(|t| POSITIVE_TOKENS.contains(&t.as_str())) {
@@ -43,8 +43,8 @@ fn class_weight(el: &ElementRef) -> f64 {
     weight
 }
 
-fn tag_score(el: &ElementRef) -> f64 {
-    match el.value().name() {
+fn tag_score(el: &HtmlElementRef) -> f64 {
+    match el.name() {
         "div" | "article" | "section" => 5.0,
         "blockquote" | "pre" | "td" => 3.0,
         "address" | "ol" | "ul" | "form" | "dl" | "dt" | "dd" | "li" => -3.0,
@@ -53,16 +53,14 @@ fn tag_score(el: &ElementRef) -> f64 {
     }
 }
 
-fn link_density(el: &ElementRef) -> f64 {
+fn link_density(el: &HtmlElementRef) -> f64 {
     let total_len = el.text().collect::<String>().chars().count();
     if total_len == 0 {
         return 0.0;
     }
-    let Ok(link_selector) = Selector::parse("a") else {
-        return 0.0;
-    };
     let link_len: usize = el
-        .select(&link_selector)
+        .descendants()
+        .filter(|a| a.name() == "a")
         .map(|a| a.text().collect::<String>().chars().count())
         .sum();
     link_len as f64 / total_len as f64
@@ -70,12 +68,12 @@ fn link_density(el: &ElementRef) -> f64 {
 
 /// True if a heading/substantial paragraph exists in `el`'s subtree outside `best_id`.
 /// Page chrome (`nav`/`header`/`footer`/`aside`) is ignored.
-pub(super) fn has_heading_or_prose_outside(el: ElementRef, best_id: ego_tree::NodeId) -> bool {
-    if el.id() == best_id || matches!(el.value().name(), "nav" | "header" | "footer" | "aside") {
+pub(super) fn has_heading_or_prose_outside(el: HtmlElementRef, best_id: ego_tree::NodeId) -> bool {
+    if el.id() == best_id || matches!(el.name(), "nav" | "header" | "footer" | "aside") {
         return false;
     }
-    let is_heading = matches!(el.value().name(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
-    let is_prose = matches!(el.value().name(), "p" | "pre" | "td" | "blockquote")
+    let is_heading = matches!(el.name(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+    let is_prose = matches!(el.name(), "p" | "pre" | "td" | "blockquote")
         && el.text().collect::<String>().trim().chars().count() >= MIN_CANDIDATE_TEXT_LEN;
     if is_heading || is_prose {
         return true;
@@ -85,27 +83,20 @@ pub(super) fn has_heading_or_prose_outside(el: ElementRef, best_id: ego_tree::No
 }
 
 /// Returns the table that `el` is a part of, or `el` if it is not a table part.
-fn promote_table_part(el: ElementRef<'_>) -> ElementRef<'_> {
-    if !matches!(
-        el.value().name(),
-        "caption" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
-    ) {
+fn promote_table_part(el: HtmlElementRef<'_>) -> HtmlElementRef<'_> {
+    if !matches!(el.name(), "caption" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th") {
         return el;
     }
-    el.ancestors()
-        .filter_map(ElementRef::wrap)
-        .find(|ancestor| ancestor.value().name() == "table")
-        .unwrap_or(el)
+    el.ancestors().find(|ancestor| ancestor.name() == "table").unwrap_or(el)
 }
 
 /// Finds the best "main content" candidate via content scoring, or `None` if no
 /// candidate qualifies, or a candidate was found but discarding everything else would
 /// lose a heading or paragraph that lives outside it. A part of a table yields the whole table.
-pub(super) fn find_best_candidate(html: &Html) -> Option<ElementRef<'_>> {
-    let selector = Selector::parse("p, pre, td").ok()?;
+pub(super) fn find_best_candidate(html: &HtmlDocument) -> Option<HtmlElementRef<'_>> {
     let mut scores: FxHashMap<ego_tree::NodeId, f64> = FxHashMap::default();
 
-    for candidate in html.select(&selector) {
+    for candidate in html.elements().filter(|el| matches!(el.name(), "p" | "pre" | "td")) {
         let text = candidate.text().collect::<String>();
         let trimmed_len = text.trim().chars().count();
         if trimmed_len < MIN_CANDIDATE_TEXT_LEN {
@@ -115,7 +106,7 @@ pub(super) fn find_best_candidate(html: &Html) -> Option<ElementRef<'_>> {
         let length_bonus = (trimmed_len / 100).min(3) as f64;
         let content_score = 1.0 + comma_bonus + length_bonus;
 
-        let Some(parent) = candidate.parent().and_then(ElementRef::wrap) else {
+        let Some(parent) = candidate.parent() else {
             continue;
         };
         let entry = scores
@@ -123,7 +114,7 @@ pub(super) fn find_best_candidate(html: &Html) -> Option<ElementRef<'_>> {
             .or_insert_with(|| tag_score(&parent) + class_weight(&parent));
         *entry += content_score;
 
-        if let Some(grandparent) = parent.parent().and_then(ElementRef::wrap) {
+        if let Some(grandparent) = parent.parent() {
             let entry = scores
                 .entry(grandparent.id())
                 .or_insert_with(|| tag_score(&grandparent) + class_weight(&grandparent));
@@ -134,11 +125,9 @@ pub(super) fn find_best_candidate(html: &Html) -> Option<ElementRef<'_>> {
     let best = scores
         .into_iter()
         .filter_map(|(id, score)| {
-            let el = ElementRef::wrap(html.tree.get(id)?)?;
-            if matches!(
-                el.value().name(),
-                "nav" | "header" | "footer" | "aside" | "body" | "html"
-            ) || noise::is_in_hidden_element(el)
+            let el = html.element(id)?;
+            if matches!(el.name(), "nav" | "header" | "footer" | "aside" | "body" | "html")
+                || noise::is_in_hidden_element(el)
             {
                 return None;
             }
@@ -202,10 +191,14 @@ mod tests {
             <tr><td id="cell"><p>Replacement filter for the kitchen sink</p></td></tr></table>"#,
         Some("table")
     )]
+    #[case::template_contents_do_not_score_the_template(
+        "<template><p>Replacement filter for the kitchen sink</p></template>",
+        None
+    )]
     #[case::returns_none_when_no_candidate_qualifies("<html><body><div><p>Too short</p></div></body></html>", None)]
     fn test_find_best_candidate(#[case] html: &str, #[case] expected_content_id: Option<&str>) {
-        let doc = Html::parse_document(html);
-        let result_id = find_best_candidate(&doc).and_then(|el| el.value().attr("id").map(str::to_string));
+        let doc = HtmlDocument::parse(html);
+        let result_id = find_best_candidate(&doc).and_then(|el| el.attr("id").map(str::to_string));
         assert_eq!(result_id.as_deref(), expected_content_id);
     }
 
@@ -241,8 +234,8 @@ mod tests {
                     <div id="content"><p>{para_a}</p><p>{para_b}</p></div>
                 </body></html>"#
             );
-            let doc = Html::parse_document(&html);
-            let result_id = find_best_candidate(&doc).and_then(|el| el.value().attr("id").map(str::to_string));
+            let doc = HtmlDocument::parse(&html);
+            let result_id = find_best_candidate(&doc).and_then(|el| el.attr("id").map(str::to_string));
             prop_assert_eq!(result_id.as_deref(), Some("content"));
         }
     }

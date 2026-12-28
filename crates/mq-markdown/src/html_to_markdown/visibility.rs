@@ -1,9 +1,8 @@
 //! Removal of content hidden by the CSS `visibility` property, considering inline styles only.
 
+use super::dom::{Element, Node};
 use ego_tree::iter::Edge;
 use ego_tree::{NodeId, NodeRef, Tree};
-use scraper::Node;
-use scraper::node::{Element, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Visibility {
@@ -48,8 +47,11 @@ impl Visibility {
 }
 
 /// JSON-LD is a source of front matter wherever it is in the document.
-fn is_json_ld(element: &Element) -> bool {
-    element.name() == "script" && element.attr("type") == Some("application/ld+json")
+pub(super) fn is_json_ld(element: &Element) -> bool {
+    element.name() == "script"
+        && element
+            .attr("type")
+            .is_some_and(|value| value.eq_ignore_ascii_case("application/ld+json"))
 }
 
 /// Removes content hidden by `visibility`. An invisible element stays, without its text, while it
@@ -124,7 +126,7 @@ impl InvisibleContent {
         for id in self.texts {
             if let Some(mut node) = tree.get_mut(id) {
                 // The text still takes up space between its neighbors.
-                *node.value() = Node::Text(Text { text: " ".into() });
+                *node.value() = Node::Text(" ".into());
             }
         }
         for id in self.elements {
@@ -155,9 +157,8 @@ mod tests {
         #[case] declared: Option<Visibility>,
         #[values(Visibility::Visible, Visibility::Hidden)] inherited: Visibility,
     ) {
-        let html = scraper::Html::parse_fragment(&format!(r#"<p style="{style}"></p>"#));
-        let selector = scraper::Selector::parse("p").unwrap();
-        let element = html.select(&selector).next().unwrap().value();
+        let html = crate::HtmlDocument::parse(&format!(r#"<p style="{style}"></p>"#));
+        let element = html.elements().find(|el| el.name() == "p").unwrap().value();
         assert_eq!(Visibility::of(element, inherited), declared.unwrap_or(inherited));
     }
 }

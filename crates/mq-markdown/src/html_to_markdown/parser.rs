@@ -1,8 +1,6 @@
+use super::dom::{Element, Node};
 use super::node::{HtmlElement, HtmlNode};
-use ego_tree;
 use rustc_hash::FxHashMap;
-use scraper::Node;
-use scraper::node::Element;
 
 pub(super) fn element_without_children(element: &Element) -> HtmlElement {
     let mut attributes = FxHashMap::default();
@@ -19,7 +17,7 @@ pub(super) fn element_without_children(element: &Element) -> HtmlElement {
 fn map_node_to_html_node(node_ref: ego_tree::NodeRef<Node>) -> miette::Result<Option<HtmlNode>> {
     match node_ref.value() {
         Node::Text(text) => {
-            let text_content = text.text.to_string();
+            let text_content = text.to_string();
             Ok(Some(HtmlNode::Text(text_content)))
         }
         Node::Element(element) => {
@@ -36,7 +34,7 @@ fn map_node_to_html_node(node_ref: ego_tree::NodeRef<Node>) -> miette::Result<Op
                 ..element_without_children(element)
             })))
         }
-        Node::Comment(comment) => Ok(Some(HtmlNode::Comment(comment.comment.to_string()))),
+        Node::Comment(comment) => Ok(Some(HtmlNode::Comment(comment.to_string()))),
         _ => Ok(None),
     }
 }
