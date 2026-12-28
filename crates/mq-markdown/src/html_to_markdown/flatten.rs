@@ -1,9 +1,8 @@
 //! Bounds the depth of an HTML tree by flattening the elements below a limit.
 
+use super::dom::{Element, Node};
 use ego_tree::iter::Edge;
 use ego_tree::{NodeId, NodeRef, Tree};
-use scraper::Node;
-use scraper::node::{Element, Text};
 
 /// Elements nested deeper than this are flattened, which bounds recursion over the tree.
 const MAX_DEPTH: usize = 256;
@@ -18,14 +17,9 @@ fn has_element_children(node: NodeRef<'_, Node>) -> bool {
     node.children().any(|child| child.value().is_element())
 }
 
-/// SVG and MathML elements can share a name with table parts, but not their nesting rules.
-fn is_html(element: &Element) -> bool {
-    &*element.name.ns == "http://www.w3.org/1999/xhtml"
-}
-
 /// Returns true for the elements that table parts can be direct children of.
 fn is_table_container(element: &Element) -> bool {
-    is_html(element)
+    element.is_html()
         && matches!(
             element.name(),
             "table" | "colgroup" | "thead" | "tbody" | "tfoot" | "tr"
@@ -49,9 +43,9 @@ impl Scope {
         }
         match element.name() {
             "a" => element.attr("href").is_some(),
-            "table" => is_html(element) && depth + TABLE_LEVELS < MAX_SEMANTIC_DEPTH,
+            "table" => element.is_html() && depth + TABLE_LEVELS < MAX_SEMANTIC_DEPTH,
             "colgroup" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption" => {
-                is_html(element) && self.keeps_table
+                element.is_html() && self.keeps_table
             }
             _ => false,
         }
@@ -98,7 +92,7 @@ impl Edit {
             }
             Edit::Space { parent } => {
                 if let Some(mut parent) = tree.get_mut(parent) {
-                    parent.append(Node::Text(Text { text: " ".into() }));
+                    parent.append(Node::Text(" ".into()));
                 }
             }
             Edit::Detach(id) => {
@@ -172,9 +166,7 @@ impl<F: Fn(&Element) -> bool> Flattener<F> {
         let action = self.action(node, element, scope);
         match action {
             Action::Omit => {
-                // Selectors match any node with a parent, so a detached subtree has to be taken apart.
-                self.edits
-                    .extend(node.descendants().map(|descendant| Edit::Detach(descendant.id())));
+                self.edits.push(Edit::Detach(id));
                 Children::Untouched
             }
             Action::MoveWhole => {
@@ -223,15 +215,15 @@ impl<F: Fn(&Element) -> bool> Flattener<F> {
 #[cfg(test)]
 mod tests {
     use super::super::document::{parse_html_document, parse_html_document_for_markdown};
+    use super::super::dom::HtmlDocument;
     use super::*;
     use rstest::rstest;
-    use scraper::Html;
 
     fn nested(content: &str, times: usize) -> String {
         format!("{}{content}{}", "<div>".repeat(times), "</div>".repeat(times))
     }
 
-    fn element_depth(document: &Html) -> usize {
+    fn element_depth(document: &HtmlDocument) -> usize {
         let mut depth = 0;
         let mut deepest = 0;
         for edge in document.tree.root().traverse() {
@@ -262,7 +254,7 @@ mod tests {
         let document = parse_html_document(&nested(content, MAX_DEPTH * 2));
         let text: String = document.root_element().text().collect();
         assert_eq!(text, "abcdefh");
-        let html = document.html();
+        let html = document.to_html();
         assert!(
             html.contains(r#"<div>ab<a href="/x">c</a>de<script>f</script><img src="g.png">h</div>"#),
             "{html}"
@@ -286,7 +278,7 @@ mod tests {
         r#"<a href="/x"><text>b</text></a>"#
     )]
     fn test_flattening_keeps_structure(#[case] content: &str, #[case] expected: &str) {
-        let html = parse_html_document(&nested(&format!("a{content}c"), MAX_DEPTH * 2)).html();
+        let html = parse_html_document(&nested(&format!("a{content}c"), MAX_DEPTH * 2)).to_html();
         assert!(html.contains(&format!("<div>a{expected}c</div>")), "{html}");
     }
 
@@ -318,7 +310,10 @@ mod tests {
     #[case::template("<template><section><main><span>x</span></main></section></template>")]
     fn test_omitted_elements_are_not_selectable(#[case] content: &str) {
         let document = parse_html_document_for_markdown(&nested(content, MAX_DEPTH * 2));
-        let selector = scraper::Selector::parse("section, main, span").unwrap();
-        assert_eq!(document.select(&selector).count(), 0);
+        assert!(
+            !document
+                .elements()
+                .any(|el| matches!(el.name(), "section" | "main" | "span"))
+        );
     }
 }

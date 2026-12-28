@@ -1,8 +1,8 @@
 //! Content-quality filters inspired by [defuddle](https://github.com/kepano/defuddle):
 //! drop unrendered elements and elements whose `class`/`id` mark them as boilerplate.
 
+use super::dom::HtmlElementRef;
 use super::node::HtmlElement;
-use scraper::ElementRef;
 
 /// Returns true if `element` is never rendered: the `hidden` attribute,
 /// `aria-hidden="true"`, or an inline `display: none`. Unlike with `visibility`, nothing in it can
@@ -31,11 +31,10 @@ fn is_hidden(has_hidden_attr: bool, aria_hidden: Option<&str>, style: Option<&st
 
 /// Returns true if `el` or an element around it is hidden. `<html>` and `<body>` do not count,
 /// because pages hide them until their scripts have run.
-pub(super) fn is_in_hidden_element(el: ElementRef<'_>) -> bool {
+pub(super) fn is_in_hidden_element(el: HtmlElementRef<'_>) -> bool {
     std::iter::once(el)
-        .chain(el.ancestors().filter_map(ElementRef::wrap))
-        .filter(|el| !matches!(el.value().name(), "html" | "body"))
-        .map(|el| el.value())
+        .chain(el.ancestors())
+        .filter(|el| !matches!(el.name(), "html" | "body"))
         .any(|el| is_hidden(el.attr("hidden").is_some(), el.attr("aria-hidden"), el.attr("style")))
 }
 

@@ -115,7 +115,9 @@ pub use node::Callout;
 pub use node::Embed;
 
 #[cfg(feature = "html-to-markdown")]
-pub use html_to_markdown::{ConversionOptions, convert_html_to_markdown, parse_html_document};
+pub use html_to_markdown::{
+    ConversionOptions, HtmlChild, HtmlDocument, HtmlElementRef, convert_html_to_markdown, parse_html_document,
+};
 
 #[cfg(test)]
 mod tests {
