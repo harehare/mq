@@ -250,7 +250,6 @@ fn eval_compiled_string_append_loop(bencher: divan::Bencher) {
     );
 }
 
-/// Appends two operands at once with `s = s + a + b`, which must stay linear too.
 #[divan::bench]
 fn eval_compiled_string_chain_append_loop(bencher: divan::Bencher) {
     let mut engine = mq_lang::DefaultEngine::default();

@@ -4041,31 +4041,30 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(true)
     }
 
-    /// Compiles `x = x + a + b` on a mutable local `x` as `x += a` then `x += b`, so the first
-    /// addition does not copy `x`.
-    ///
-    /// Operands must not read `x`, run user code or leave early, any of which could observe the
-    /// partially updated value. A number literal operand marks arithmetic, which has nothing to
-    /// append in place and is faster as a plain expression.
-    ///
-    /// Instrumented code is left as is: a debugger must stop at each `+` and see `x` unchanged.
     fn compile_add_chain_assign_local(&mut self, name: Ident, value: &Shared<Node>) -> CompileResult<bool> {
         #[cfg(feature = "debugger")]
         if self.instrument {
             return Ok(false);
         }
+
+        const MIN_CHAIN_OPERANDS: usize = 2;
+
         let mut operands = Vec::new();
         let mut node = value;
+
         while let Expr::BinaryOp(ast::BinaryOp::Add, lhs, rhs) = &node.expr {
             operands.push((node, rhs));
             node = lhs;
         }
-        if operands.len() < 2 || !matches!(&node.expr, Expr::Ident(ident) if ident.name == name) {
+
+        if operands.len() < MIN_CHAIN_OPERANDS || !matches!(&node.expr, Expr::Ident(ident) if ident.name == name) {
             return Ok(false);
         }
+
         let Some(Resolved::Local(slot)) = self.resolve(name) else {
             return Ok(false);
         };
+
         if self.scope_mut().is_immutable(slot)
             || self.is_used_by_nested_function(name)
             || !operands.iter().all(|(_, operand)| {
