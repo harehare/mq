@@ -754,6 +754,9 @@ impl Formatter {
                 // Format colon with spacing
                 self.format_colon_with_spacing(separator_node, &mut expr_nodes, block_indent_level + 1);
             }
+        } else if expr_nodes.peek().is_some_and(|child| !child.has_new_line()) {
+            // Without a colon, the body must not join the keyword (`loop break`).
+            self.append_space();
         }
 
         let block_indent_level = if is_prev_pipe {
@@ -1132,6 +1135,8 @@ impl Formatter {
         if let Some(colon) = colon_or_do {
             self.append_display(colon);
             self.append_space();
+        } else if !body.has_new_line() {
+            self.append_space();
         }
 
         self.format_indented_body(body, indent_level);
@@ -1164,6 +1169,8 @@ impl Formatter {
 
         if let Some(colon) = colon_or_do {
             self.append_display(colon);
+            self.append_space();
+        } else if !body.has_new_line() {
             self.append_space();
         }
 

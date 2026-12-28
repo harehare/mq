@@ -1340,6 +1340,11 @@ end
   yield: 1;
 "
 )]
+#[case::loop_without_colon("loop break end", "loop break end")]
+#[case::loop_try_without_colon("loop try: 1 catch: 2; end", "loop try: 1 catch: 2; end")]
+#[case::try_catch_without_colon("try 1 catch 2", "try 1 catch 2")]
+#[case::while_without_colon("while (true) break end", "while (true) break end")]
+#[case::foreach_without_colon("foreach (x, y) x end", "foreach (x, y) x end")]
 fn test_format(#[case] code: &str, #[case] expected: &str) {
     let result = Formatter::new(None).format(code);
     assert_eq!(result.unwrap(), expected);
