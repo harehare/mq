@@ -332,10 +332,10 @@ impl Locals {
     }
 
     #[inline(always)]
-    pub(crate) fn view(&mut self) -> LocalsView<'_> {
+    pub(crate) fn locals_mut(&mut self) -> LocalsMut<'_> {
         match self {
-            Locals::Flat(slots) => LocalsView::flat(slots),
-            Locals::Capturing(locals) => LocalsView {
+            Locals::Flat(slots) => LocalsMut::flat(slots),
+            Locals::Capturing(locals) => LocalsMut {
                 slots: &mut locals.slots,
                 cells: &locals.cells,
             },
@@ -344,7 +344,7 @@ impl Locals {
 
     #[inline(always)]
     pub(crate) fn set(&mut self, slot: Slot, value: StackValue) {
-        self.view().set(slot, value);
+        self.locals_mut().set(slot, value);
     }
 
     /// Reports every shared cell and every directly stored slot to `visitor`.
@@ -381,12 +381,12 @@ impl Locals {
     }
 }
 
-pub(crate) struct LocalsView<'a> {
+pub(crate) struct LocalsMut<'a> {
     slots: &'a mut [StackValue],
     cells: &'a [Option<Cell>],
 }
 
-impl<'a> LocalsView<'a> {
+impl<'a> LocalsMut<'a> {
     #[inline(always)]
     pub(crate) fn flat(slots: &'a mut [StackValue]) -> Self {
         Self { slots, cells: &[] }
@@ -823,16 +823,16 @@ mod tests {
     #[test]
     fn advance_foreach_reports_progress_and_updates_loop_slots() {
         let mut locals = Locals::flat(4);
-        assert_advance_foreach(locals.view());
+        assert_advance_foreach(locals.locals_mut());
     }
 
     #[test]
     fn advance_foreach_preserves_captured_loop_slots() {
         let mut locals = Locals::for_captured_slots(4, &[Slot::new(0), Slot::new(3)]);
-        assert_advance_foreach(locals.view());
+        assert_advance_foreach(locals.locals_mut());
     }
 
-    fn assert_advance_foreach(mut locals: LocalsView<'_>) {
+    fn assert_advance_foreach(mut locals: LocalsMut<'_>) {
         let values = RuntimeValue::Array(Shared::new(vec![
             RuntimeValue::Number(10.into()),
             RuntimeValue::Number(20.into()),

@@ -8,7 +8,7 @@ use crate::runtime::runtime_value::RuntimeValue;
 use crate::tarn::VmEnv;
 use crate::tarn::bytecode::Chunk;
 use crate::tarn::index::{ArgCount, ChunkIdx, Slot};
-use crate::tarn::value::{Cell, Closure, Locals, LocalsView, StackValue};
+use crate::tarn::value::{Cell, Closure, Locals, LocalsMut, StackValue};
 use std::collections::VecDeque;
 use std::time::Duration;
 #[cfg(not(all(target_arch = "wasm32", feature = "wasm")))]
@@ -99,10 +99,10 @@ impl From<Locals> for FrameLocals {
 
 impl FrameLocals {
     #[inline(always)]
-    pub(super) fn view<'a>(&'a mut self, windows: &'a mut [StackValue]) -> LocalsView<'a> {
+    pub(super) fn locals_mut<'a>(&'a mut self, windows: &'a mut [StackValue]) -> LocalsMut<'a> {
         match self {
-            Self::Owned(locals) => locals.view(),
-            Self::Window { base } => LocalsView::flat(&mut windows[*base as usize..]),
+            Self::Owned(locals) => locals.locals_mut(),
+            Self::Window { base } => LocalsMut::flat(&mut windows[*base as usize..]),
         }
     }
 
@@ -360,7 +360,7 @@ impl ExecutionLimits {
         let Some(caller) = frames.last_mut() else {
             return Err(VmError::Corrupt("frame stack is empty"));
         };
-        let self_value = caller.locals.view(windows).get(Slot::SELF);
+        let self_value = caller.locals.locals_mut(windows).get(Slot::SELF);
         let chunks = caller.chunks.clone();
         let window_end = windows.len() + usize::from(call.local_count);
         windows.push(self_value);
@@ -415,7 +415,7 @@ impl ExecutionLimits {
         if stack.len() < frame.stack_base as usize + argc.index() {
             return Err(VmError::Corrupt("stack underflow in tail call"));
         }
-        let mut locals = frame.locals.view(windows);
+        let mut locals = frame.locals.locals_mut(windows);
         for offset in (0..argc.index()).rev() {
             if let Some(argument) = stack.pop() {
                 locals.set(Slot::SELF.next().offset(offset), argument);
@@ -560,7 +560,7 @@ impl ExecutionLimits {
         if count >= MAX_POOLED_LOCAL_COUNT {
             return;
         }
-        locals.view().reset_from(0);
+        locals.locals_mut().reset_from(0);
         if count >= self.pools.local_pool.len() {
             self.pools.local_pool.resize_with(count + 1, Vec::new);
         }
