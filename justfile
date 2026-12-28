@@ -115,6 +115,10 @@ modules-table:
 test-mq:
     cargo run -p mq-test -- crates/mq-lang/builtin_tests.mq crates/mq-lang/modules/*_test.mq crates/mq-test/modules/*_test.mq
 
+# Check that run time grows linearly with input size. Timing based, so run it on an idle machine.
+test-scaling:
+    cargo test --release -p mq-lang --test scaling -- --ignored --test-threads=1
+
 # Time bundled mq benches through the Tarn bytecode VM.
 bench-mq:
     cargo run --release -p mq-bench -- crates/mq-lang/benches/mq_benches.mq
