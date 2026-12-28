@@ -6157,6 +6157,27 @@ fn test_count_chars_is_right_wherever_a_non_ascii_char_sits() {
     }
 }
 
+/// A cached index or count must not outlive the content it was built from.
+#[rstest]
+#[case::ascii_to_ascii("a", "b")]
+#[case::ascii_to_wide("a", "é")]
+#[case::wide_to_ascii("é", "a")]
+fn test_cached_lengths_after_appending_to_a_string(#[case] first: &str, #[case] appended: &str) {
+    let mut text = crate::Shared::new(first.repeat(2000));
+    assert_eq!(char_index::char_len(&text), 2000);
+    assert_eq!(char_index::cached_count(&text), 2000);
+
+    for n in 1..=3 {
+        crate::runtime::runtime_value::string_mut(&mut text).push_str(appended);
+        assert_eq!(char_index::char_len(&text), 2000 + n);
+        assert_eq!(char_index::cached_count(&text), 2000 + n);
+        assert_eq!(
+            char_index::char_to_byte(&text, 2000 + n - 1),
+            text.len() - appended.len()
+        );
+    }
+}
+
 proptest::proptest! {
     #[test]
     fn test_count_chars_matches_chars_count(text in "[aあ😀é]{0,400}") {

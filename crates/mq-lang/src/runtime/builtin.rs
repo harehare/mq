@@ -2520,7 +2520,7 @@ fn len_impl(ident: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resul
         [a @ (RuntimeValue::Coroutine(_) | RuntimeValue::WeakCoroutine(_))] => {
             Err(Error::InvalidTypes(ident.to_string(), vec![a.clone()]))
         }
-        [RuntimeValue::String(s)] => Ok(RuntimeValue::Number(char_index::count_chars(s).into())),
+        [RuntimeValue::String(s)] => Ok(RuntimeValue::Number(char_index::cached_count(s).into())),
         [node @ RuntimeValue::Markdown(_, _)] => node
             .markdown_node()
             .map(|md| Ok(RuntimeValue::Number(char_index::count_chars(&md.value()).into())))
