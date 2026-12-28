@@ -4342,12 +4342,24 @@ impl<R: ModuleResolver> Compiler<R> {
             } else if let Expr::Array(pair) = &arg.expr
                 && pair.len() == 2
             {
-                self.compile_expr(&pair[0])?;
+                self.compile_dict_key(&pair[0])?;
                 self.compile_expr(&pair[1])?;
                 self.emit(OpCode::DictInsert);
             }
         }
         Ok(())
+    }
+
+    fn compile_dict_key(&mut self, key: &Shared<Node>) -> CompileResult<()> {
+        // A literal key is interned once here instead of on every execution. Owned keys are not
+        // interned, so they stay strings.
+        #[cfg(not(feature = "owned-dict-keys"))]
+        if let Expr::Literal(Literal::String(name)) = &key.expr {
+            let idx = self.push_const(RuntimeValue::Symbol(Ident::new(name)));
+            self.emit(OpCode::Const(idx));
+            return Ok(());
+        }
+        self.compile_expr(key)
     }
 
     fn compile_and(&mut self, operands: &[Shared<Node>]) -> CompileResult<()> {

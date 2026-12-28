@@ -142,6 +142,16 @@ fn chained_add_assign_matches_left_associative_add(#[case] code: &str, #[case] e
     assert_eq!(run_with_call_depth_limit(code, 100).unwrap().to_string(), expected);
 }
 
+#[rstest]
+#[case::literal_keys("{\"b\": 1, \"a\": 2}", "{\"b\": 1, \"a\": 2}")]
+#[case::repeated_key("{\"a\": 1, \"a\": 2}", "{\"a\": 2}")]
+#[case::same_as_runtime_key("{\"a\": 1} == set(dict(), \"a\", 1)", "true")]
+#[case::string_lookup("{\"a\": 1}[\"a\"]", "1")]
+#[case::keys_stay_strings("type(first(keys({\"a\": 1})))", "string")]
+fn dict_literal_with_constant_keys(#[case] code: &str, #[case] expected: &str) {
+    assert_eq!(run_with_call_depth_limit(code, 100).unwrap().to_string(), expected);
+}
+
 /// Calls live on the heap, so recursion deeper than the debug default needs only the limit.
 ///
 /// The depths stay small because the `debugger` feature makes each call cost time proportional
