@@ -2984,6 +2984,7 @@ fn dict_insert(
     };
     let key = match key {
         RuntimeValue::Symbol(key) => key.into(),
+        RuntimeValue::String(key) => DictKey::from(key.as_str()),
         other => DictKey::from(other.to_string()),
     };
     runtime_value::dict_mut(map).insert(key, value);
