@@ -2210,3 +2210,20 @@ fn test_json_ld_in_invisible_element_is_front_matter() {
     let md = convert_html_to_markdown(html, options).unwrap();
     assert_eq!(md.trim(), "---\nauthor: Ann\n---\n\nText");
 }
+
+#[rstest]
+#[case::main_tag("<main>", "</main>")]
+#[case::main_role(r#"<div role="main">"#, "</div>")]
+#[case::article_tag("<article>", "</article>")]
+#[case::article_role(r#"<div role="article">"#, "</div>")]
+#[case::content_id(r#"<div id="content">"#, "</div>")]
+#[case::post_content(r#"<div class="a post-content">"#, "</div>")]
+#[case::entry_content(r#"<div class="entry-content b">"#, "</div>")]
+#[case::article_content(r#"<div class="article-content">"#, "</div>")]
+#[case::article_body(r#"<div class="article-body">"#, "</div>")]
+#[case::markdown_body(r#"<div class="markdown-body">"#, "</div>")]
+fn test_entry_point_is_the_only_content(#[case] open: &str, #[case] close: &str) {
+    let html = format!("<body><div>skipped</div>{open}<p>kept</p>{close}</body>");
+    let markdown = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(markdown.trim(), "kept");
+}
