@@ -2096,8 +2096,18 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 }
                 OpCode::DictInsert => {
                     let value = pop_value!();
-                    let key = pop_value!();
+                    let key = match pop_value!() {
+                        RuntimeValue::Symbol(key) => key.into(),
+                        RuntimeValue::String(key) => DictKey::from(key.as_str()),
+                        other => DictKey::from(other.to_string()),
+                    };
                     let dict = pop_value!();
+                    stack.push(StackValue::Value(dict_insert(dict, key, value, chunk, ip)?));
+                }
+                OpCode::DictInsertKey(key) => {
+                    let value = pop_value!();
+                    let dict = pop_value!();
+                    let key = key.resolve().clone();
                     stack.push(StackValue::Value(dict_insert(dict, key, value, chunk, ip)?));
                 }
                 OpCode::DictSpread => {
@@ -2970,7 +2980,7 @@ fn dict_spread(mut arr: RuntimeValue, source: RuntimeValue, chunk: &Chunk, ip: u
 #[inline(never)]
 fn dict_insert(
     mut dict: RuntimeValue,
-    key: RuntimeValue,
+    key: DictKey,
     value: RuntimeValue,
     chunk: &Chunk,
     ip: usize,
@@ -2981,11 +2991,6 @@ fn dict_insert(
             ip,
             VmError::Corrupt("DictInsert accumulator is not a dictionary"),
         ));
-    };
-    let key = match key {
-        RuntimeValue::Symbol(key) => key.into(),
-        RuntimeValue::String(key) => DictKey::from(key.as_str()),
-        other => DictKey::from(other.to_string()),
     };
     runtime_value::dict_mut(map).insert(key, value);
     Ok(dict)

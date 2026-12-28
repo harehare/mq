@@ -1,5 +1,6 @@
 use super::bytecode::{
-    self, BinaryOp, Chunk, ConstantIndex, OpCode, ParamBinding, ParamShape, PathOp, TryCatchInfo, UpvalueSource,
+    self, BinaryOp, Chunk, ConstantIndex, LiteralDictKey, OpCode, ParamBinding, ParamShape, PathOp, TryCatchInfo,
+    UpvalueSource,
 };
 use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot, UpvalueIdx};
 use super::resolver::FunctionScope;
@@ -4342,24 +4343,18 @@ impl<R: ModuleResolver> Compiler<R> {
             } else if let Expr::Array(pair) = &arg.expr
                 && pair.len() == 2
             {
-                self.compile_dict_key(&pair[0])?;
-                self.compile_expr(&pair[1])?;
-                self.emit(OpCode::DictInsert);
+                if let Expr::Literal(Literal::String(name)) = &pair[0].expr {
+                    self.begin_node(&pair[0]);
+                    self.compile_expr(&pair[1])?;
+                    self.emit(OpCode::DictInsertKey(Box::new(LiteralDictKey::new(&**name))));
+                } else {
+                    self.compile_expr(&pair[0])?;
+                    self.compile_expr(&pair[1])?;
+                    self.emit(OpCode::DictInsert);
+                }
             }
         }
         Ok(())
-    }
-
-    fn compile_dict_key(&mut self, key: &Shared<Node>) -> CompileResult<()> {
-        // A literal key is interned once here instead of on every execution. Owned keys are not
-        // interned, so they stay strings.
-        #[cfg(not(feature = "owned-dict-keys"))]
-        if let Expr::Literal(Literal::String(name)) = &key.expr {
-            let idx = self.push_const(RuntimeValue::Symbol(Ident::new(name)));
-            self.emit(OpCode::Const(idx));
-            return Ok(());
-        }
-        self.compile_expr(key)
     }
 
     fn compile_and(&mut self, operands: &[Shared<Node>]) -> CompileResult<()> {

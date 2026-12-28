@@ -8,8 +8,8 @@ use crate::runtime::dict::HashedDictKey;
 use crate::runtime::runtime_value::{ResumeBuiltin, RuntimeValue};
 use crate::selector::{AttrKind, Selector};
 use crate::tarn::bytecode::{
-    BinaryOp, Chunk, NodeSelectorKind, OpCode, ParamBinding, ParamShape, PathOp, StaticExactCallTarget, TryCatchInfo,
-    UpvalueSource, verify_chunks,
+    BinaryOp, Chunk, LiteralDictKey, NodeSelectorKind, OpCode, ParamBinding, ParamShape, PathOp, StaticExactCallTarget,
+    TryCatchInfo, UpvalueSource, verify_chunks,
 };
 use crate::tarn::compiler::CompiledProgram;
 use crate::tarn::index::Slot;
@@ -730,6 +730,10 @@ fn encode_op(writer: &mut Writer, tables: &mut Tables, op: &OpCode) -> Result<()
         OpCode::ArraySpread => writer.u8(tags::opcode::ARRAY_SPREAD),
         OpCode::DictNew => writer.u8(tags::opcode::DICT_NEW),
         OpCode::DictInsert => writer.u8(tags::opcode::DICT_INSERT),
+        OpCode::DictInsertKey(key) => {
+            writer.u8(tags::opcode::DICT_INSERT_KEY);
+            writer.str(key.name())?;
+        }
         OpCode::DictSpread => writer.u8(tags::opcode::DICT_SPREAD),
         OpCode::ToForeachIterable => writer.u8(tags::opcode::TO_FOREACH_ITERABLE),
         OpCode::ArrayLen => writer.u8(tags::opcode::ARRAY_LEN),
@@ -1453,6 +1457,7 @@ impl Decoder<'_> {
             tags::opcode::ARRAY_SPREAD => OpCode::ArraySpread,
             tags::opcode::DICT_NEW => OpCode::DictNew,
             tags::opcode::DICT_INSERT => OpCode::DictInsert,
+            tags::opcode::DICT_INSERT_KEY => OpCode::DictInsertKey(Box::new(LiteralDictKey::new(r.string()?))),
             tags::opcode::DICT_SPREAD => OpCode::DictSpread,
             tags::opcode::TO_FOREACH_ITERABLE => OpCode::ToForeachIterable,
             tags::opcode::ARRAY_LEN => OpCode::ArrayLen,

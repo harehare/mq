@@ -966,6 +966,21 @@ fn test_precompile_rejects_too_many_locals_before_closure_elimination() {
     assert!(result.is_err(), "oversized local count must be a compile error");
 }
 
+#[test]
+fn test_round_trip_does_not_intern_literal_dict_key_before_execution() {
+    let key = "mqc_literal_key_unexecuted";
+    let bytes = compile(&format!(r#"{{"{key}": 1}}"#));
+    let mut engine = engine();
+    let program = load(&mut engine, &bytes).unwrap();
+    assert_eq!(Ident::lookup(key), None);
+
+    let result = engine.eval_compiled(&program, crate::null_input().into_iter()).unwrap();
+    let [RuntimeValue::Dict(map)] = result.values().as_slice() else {
+        panic!("expected a dict, got {result:?}");
+    };
+    assert_eq!(map.get(key), Some(&RuntimeValue::Number(1.into())));
+}
+
 #[cfg(feature = "owned-dict-keys")]
 #[test]
 fn test_round_trip_keeps_dict_keys_out_of_interner() {
