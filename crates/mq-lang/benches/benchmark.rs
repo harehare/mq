@@ -250,6 +250,18 @@ fn eval_compiled_string_append_loop(bencher: divan::Bencher) {
     );
 }
 
+/// Appends two operands at once with `s = s + a + b`, which must stay linear too.
+#[divan::bench]
+fn eval_compiled_string_chain_append_loop(bencher: divan::Bencher) {
+    let mut engine = mq_lang::DefaultEngine::default();
+    bench_compiled(
+        bencher,
+        &mut engine,
+        r#"var s = "" | var i = 0 | while(i < 20000): s = s + "a" + "," | i += 1; | len(s)"#,
+        || vec![mq_lang::RuntimeValue::None],
+    );
+}
+
 /// Takes the length of a long string on every iteration, which must not rescan it each time.
 #[divan::bench]
 fn eval_compiled_string_len_loop(bencher: divan::Bencher) {
