@@ -1,12 +1,14 @@
 #![cfg(feature = "html-to-markdown")]
 pub mod converter;
 mod document;
+mod flatten;
 mod iframe;
 pub mod node;
 mod noise;
 pub mod options;
 pub mod parser;
 mod scoring;
+mod visibility;
 
 pub use document::parse_html_document;
 use miette::miette;
