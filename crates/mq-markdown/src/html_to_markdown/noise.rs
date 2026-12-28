@@ -2,33 +2,31 @@
 //! drop unrendered elements and elements whose `class`/`id` mark them as boilerplate.
 
 use super::node::HtmlElement;
-use super::parser::element_without_children;
 use scraper::ElementRef;
 
 /// Returns true if `element` is never rendered: the `hidden` attribute,
 /// `aria-hidden="true"`, or an inline `display: none`. Unlike with `visibility`, nothing in it can
 /// become visible again.
 fn is_hidden_element(element: &HtmlElement) -> bool {
-    if element.attributes.contains_key("hidden") {
-        return true;
-    }
-    if element.attributes.get("aria-hidden").and_then(|v| v.as_deref()) == Some("true") {
-        return true;
-    }
-    if let Some(Some(style)) = element.attributes.get("style") {
-        for declaration in style.split(';') {
-            let mut parts = declaration.splitn(2, ':');
-            let (Some(property), Some(value)) = (parts.next(), parts.next()) else {
-                continue;
-            };
-            let property = property.trim().to_ascii_lowercase();
-            let value = value.trim().to_ascii_lowercase();
-            if property == "display" && value == "none" {
-                return true;
-            }
-        }
-    }
-    false
+    let attr = |name: &str| element.attributes.get(name).and_then(|v| v.as_deref());
+    is_hidden(
+        element.attributes.contains_key("hidden"),
+        attr("aria-hidden"),
+        attr("style"),
+    )
+}
+
+fn is_hidden(has_hidden_attr: bool, aria_hidden: Option<&str>, style: Option<&str>) -> bool {
+    has_hidden_attr
+        || aria_hidden == Some("true")
+        || style.is_some_and(|style| {
+            style
+                .split(';')
+                .filter_map(|declaration| declaration.split_once(':'))
+                .any(|(property, value)| {
+                    property.trim().eq_ignore_ascii_case("display") && value.trim().eq_ignore_ascii_case("none")
+                })
+        })
 }
 
 /// Returns true if `el` or an element around it is hidden. `<html>` and `<body>` do not count,
@@ -37,7 +35,8 @@ pub(super) fn is_in_hidden_element(el: ElementRef<'_>) -> bool {
     std::iter::once(el)
         .chain(el.ancestors().filter_map(ElementRef::wrap))
         .filter(|el| !matches!(el.value().name(), "html" | "body"))
-        .any(|el| is_hidden_element(&element_without_children(el.value())))
+        .map(|el| el.value())
+        .any(|el| is_hidden(el.attr("hidden").is_some(), el.attr("aria-hidden"), el.attr("style")))
 }
 
 /// Returns true if `element` and everything in it is left out of the Markdown output.
