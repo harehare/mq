@@ -398,3 +398,92 @@ impl HtmlDocument {
         String::from_utf8(buffer).expect("the input is a str")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use rstest::rstest;
+
+    fn find<'a>(document: &'a HtmlDocument, name: &str) -> HtmlElementRef<'a> {
+        document.elements().find(|el| el.name() == name).unwrap()
+    }
+
+    #[rstest]
+    #[case::foster_parented_text_and_element(
+        "<table>a<b>x</b>c<tr><td>d</td></tr></table>",
+        "a<b>x</b>c<table><tbody><tr><td>d</td></tr></tbody></table>"
+    )]
+    #[case::foster_parented_text_is_merged("x<table>y</table>", "xy<table></table>")]
+    #[case::foster_parented_around_template("<template><table>a</table></template>", "")]
+    #[case::misnested_formatting("<b>1<p>2</b>3</p>", "<b>1</b><p><b>2</b>3</p>")]
+    #[case::misnested_link("<a>1<div>2</a>3</div>", "<a>1</a><div><a>2</a>3</div>")]
+    #[case::comments("a<!--b--><?c?>d", "a<!--b--><!--?c?-->d")]
+    #[case::character_references("a&amp;b&lt;c", "a&amp;b&lt;c")]
+    fn test_tree_construction(#[case] input: &str, #[case] body: &str) {
+        let html = HtmlDocument::parse(input).to_html();
+        assert!(html.contains(&format!("<body>{body}")), "{html}");
+    }
+
+    #[rstest]
+    #[case::repeated_body(r#"<body class="a"><body id="b" class="c">"#, "body", &[("class", "a"), ("id", "b")])]
+    #[case::ordered_by_name(r#"<p id="1" data-z="2" class="3">"#, "p", &[("class", "3"), ("data-z", "2"), ("id", "1")])]
+    #[case::first_duplicate_wins(r#"<p id="1" ID="2">"#, "p", &[("id", "1")])]
+    fn test_attributes(#[case] input: &str, #[case] name: &str, #[case] expected: &[(&str, &str)]) {
+        let document = HtmlDocument::parse(input);
+        assert_eq!(find(&document, name).attrs().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn test_attr_ignores_namespaced_attributes() {
+        let document = HtmlDocument::parse(r##"<svg><a xlink:href="#x"></a></svg>"##);
+        let link = find(&document, "a");
+        assert_eq!(link.attr("href"), None);
+        assert_eq!(link.attrs().collect::<Vec<_>>(), [("href", "#x")]);
+    }
+
+    #[test]
+    fn test_template_contents_are_descendants_but_not_children() {
+        let document = HtmlDocument::parse("<body><template><p>a</p></template>");
+        let template = find(&document, "template");
+        assert_eq!(template.children().count(), 0);
+        assert_eq!(template.descendants().map(|el| el.name()).collect::<Vec<_>>(), ["p"]);
+        assert_eq!(template.text().collect::<String>(), "a");
+        assert!(find(&document, "p").parent().is_none());
+    }
+
+    #[test]
+    fn test_children_are_elements_and_text_without_comments() {
+        let document = HtmlDocument::parse("<p>a<!--b--><i>c</i>d</p>");
+        let children: Vec<String> = find(&document, "p")
+            .children()
+            .map(|child| match child {
+                HtmlChild::Element(el) => format!("<{}>", el.name()),
+                HtmlChild::Text(text) => text.to_string(),
+            })
+            .collect();
+        assert_eq!(children, ["a", "<i>", "d"]);
+    }
+
+    fn tag_soup() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            "(</?)(a|b|i|p|div|table|tbody|tr|td|caption|select|template|svg|math|mi|body|html|frameset|form|li|h1)>",
+            r#"<(a|body|html|p) (href|id|class|hidden|style)="[a-z:; ]{0,8}">"#,
+            "[a-z &<>\"'/!?-]{0,8}",
+        ];
+        prop::collection::vec(piece, 0..60).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #[test]
+        fn test_any_input_builds_a_usable_tree(input in tag_soup()) {
+            let document = HtmlDocument::parse(&input);
+            prop_assert_eq!(document.root_element().name(), "html");
+            for element in document.elements() {
+                prop_assert!(!element.name().is_empty());
+                prop_assert!(element.attrs().map(|(name, _)| name).is_sorted());
+            }
+            crate::convert_html_to_markdown(&input, Default::default()).unwrap();
+        }
+    }
+}
