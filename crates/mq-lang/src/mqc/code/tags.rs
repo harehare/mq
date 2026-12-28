@@ -230,4 +230,5 @@ pub(super) mod opcode {
     pub(crate) const PATH_UPVALUE: u8 = 106;
     pub(crate) const GET_LOCAL_BELOW: u8 = 107;
     pub(crate) const INDEX: u8 = 108;
+    pub(crate) const DICT_INSERT_KEY: u8 = 109;
 }

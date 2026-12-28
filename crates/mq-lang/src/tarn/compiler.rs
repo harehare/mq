@@ -1,5 +1,6 @@
 use super::bytecode::{
-    self, BinaryOp, Chunk, ConstantIndex, OpCode, ParamBinding, ParamShape, PathOp, TryCatchInfo, UpvalueSource,
+    self, BinaryOp, Chunk, ConstantIndex, LiteralDictKey, OpCode, ParamBinding, ParamShape, PathOp, TryCatchInfo,
+    UpvalueSource,
 };
 use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot, UpvalueIdx};
 use super::resolver::FunctionScope;
@@ -4342,9 +4343,15 @@ impl<R: ModuleResolver> Compiler<R> {
             } else if let Expr::Array(pair) = &arg.expr
                 && pair.len() == 2
             {
-                self.compile_expr(&pair[0])?;
-                self.compile_expr(&pair[1])?;
-                self.emit(OpCode::DictInsert);
+                if let Expr::Literal(Literal::String(name)) = &pair[0].expr {
+                    self.begin_node(&pair[0]);
+                    self.compile_expr(&pair[1])?;
+                    self.emit(OpCode::DictInsertKey(Box::new(LiteralDictKey::new(&**name))));
+                } else {
+                    self.compile_expr(&pair[0])?;
+                    self.compile_expr(&pair[1])?;
+                    self.emit(OpCode::DictInsert);
+                }
             }
         }
         Ok(())

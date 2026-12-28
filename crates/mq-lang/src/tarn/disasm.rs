@@ -356,6 +356,7 @@ fn format_opcode(opcode: &bytecode::OpCode, chunk: &bytecode::Chunk, pc: usize) 
         bytecode::OpCode::ArraySpread => "ArraySpread".to_string(),
         bytecode::OpCode::DictNew => "DictNew".to_string(),
         bytecode::OpCode::DictInsert => "DictInsert".to_string(),
+        bytecode::OpCode::DictInsertKey(key) => format!("DictInsertKey {:?}", key.name()),
         bytecode::OpCode::DictSpread => "DictSpread".to_string(),
         bytecode::OpCode::ToForeachIterable => "ToForeachIterable".to_string(),
         bytecode::OpCode::ArrayLen => "ArrayLen".to_string(),

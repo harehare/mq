@@ -142,6 +142,125 @@ fn chained_add_assign_matches_left_associative_add(#[case] code: &str, #[case] e
     assert_eq!(run_with_call_depth_limit(code, 100).unwrap().to_string(), expected);
 }
 
+#[rstest]
+#[case::literal_keys("{\"b\": 1, \"a\": 2}", "{\"b\": 1, \"a\": 2}")]
+#[case::repeated_key("{\"a\": 1, \"a\": 2}", "{\"a\": 2}")]
+#[case::same_as_runtime_key("{\"a\": 1} == set(dict(), \"a\", 1)", "true")]
+#[case::string_lookup("{\"a\": 1}[\"a\"]", "1")]
+#[case::keys_stay_strings("type(first(keys({\"a\": 1})))", "string")]
+#[case::reused_in_loop("foreach (i, [1, 2, 3]): {\"a\": i};", "[{\"a\": 1}, {\"a\": 2}, {\"a\": 3}]")]
+#[case::reused_across_calls("def f(x): {\"a\": x}; | [f(1), f(2)]", "[{\"a\": 1}, {\"a\": 2}]")]
+#[case::nested("{\"a\": {\"a\": 1}}", "{\"a\": {\"a\": 1}}")]
+#[case::spread_before("{...{\"a\": 1}, \"a\": 2}", "{\"a\": 2}")]
+#[case::spread_after("{\"a\": 1, ...{\"a\": 2}}", "{\"a\": 2}")]
+#[case::empty_and_unicode_keys("{\"\": 1, \"日本\": 2}", "{\"\": 1, \"日本\": 2}")]
+#[case::continue_in_value(
+    "foreach (i, [1, 2, 3]): {\"a\": if (i == 2): continue else: i};",
+    "[{\"a\": 1}, {\"a\": 3}]"
+)]
+#[case::break_in_value("foreach (i, [1, 2, 3]): {\"a\": if (i == 2): break else: i};", "[{\"a\": 1}]")]
+fn dict_literal_with_constant_keys(#[case] code: &str, #[case] expected: &str) {
+    assert_eq!(run_with_call_depth_limit(code, 100).unwrap().to_string(), expected);
+}
+
+#[test]
+fn literal_dict_key_is_not_a_symbol_until_inserted() {
+    let key = "fresh quoted key";
+    let RuntimeValue::Array(snapshots) = run(
+        r#"let before = all_symbols() | let d = {"fresh quoted key": all_symbols()} | [before, values(d)[0], all_symbols()]"#,
+    ) else {
+        panic!("expected an array");
+    };
+    let seen: Vec<bool> = snapshots
+        .iter()
+        .map(|snapshot| {
+            let RuntimeValue::Array(symbols) = snapshot else {
+                panic!("expected an array of symbols, got {snapshot:?}");
+            };
+            symbols
+                .iter()
+                .any(|symbol| matches!(symbol, RuntimeValue::Symbol(name) if name.resolve_with(|s| s == key)))
+        })
+        .collect();
+    // Owned keys are never interned.
+    assert_eq!(seen, [false, false, cfg!(not(feature = "owned-dict-keys"))]);
+}
+
+#[rstest]
+#[case::untaken_branch("if (false): {\"untaken literal key\": 1} else: 0", "untaken literal key")]
+#[case::failed_value("try: {\"failed literal key\": error(\"x\")} catch: 0", "failed literal key")]
+fn literal_dict_key_is_not_interned_without_insertion(#[case] code: &str, #[case] key: &str) {
+    assert_eq!(run(code), RuntimeValue::Number(0.into()));
+    assert_eq!(crate::Ident::lookup(key), None);
+}
+
+#[cfg(feature = "debugger")]
+#[test]
+fn breakpoint_on_a_line_with_only_a_quoted_dict_key_is_hit() {
+    use crate::{DebugContext, DebuggerAction, DebuggerHandler, Source};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Debug)]
+    struct CountingHandler(Arc<AtomicUsize>);
+
+    impl DebuggerHandler for CountingHandler {
+        fn on_breakpoint_hit(&self, _breakpoint: &crate::Breakpoint, _context: &DebugContext) -> DebuggerAction {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            DebuggerAction::Continue
+        }
+    }
+
+    let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
+    let program = crate::parse("{\n\"key\":\n1\n}", Shared::clone(&token_arena)).unwrap();
+    let compiled = compiler::compile_program(
+        &program,
+        Shared::clone(&token_arena),
+        ModuleLoader::new(StdModuleResolver),
+    )
+    .unwrap();
+
+    let debugger = Shared::new(SharedCell::new(crate::Debugger::new()));
+    debugger.write().unwrap().activate();
+    debugger
+        .write()
+        .unwrap()
+        .add_breakpoint_with_options(2, None, None, None, None, None);
+    let hits = Arc::new(AtomicUsize::new(0));
+    let handler: Shared<SharedCell<Box<dyn DebuggerHandler>>> =
+        Shared::new(SharedCell::new(Box::new(CountingHandler(Arc::clone(&hits)))));
+    let mut hook = debugger::VmDebuggerHook::new(
+        debugger,
+        handler,
+        token_arena,
+        Source {
+            name: None,
+            code: String::new(),
+        },
+        Default::default(),
+        ModuleLoader::new(StdModuleResolver),
+        HostFunctions::default(),
+    );
+
+    interpreter::run_with_debug_hook_and_globals(
+        &compiled,
+        RuntimeValue::None,
+        interpreter::RunOptions {
+            host_functions: &HostFunctions::default(),
+            timeout: None,
+            max_call_stack_depth: Options::default().max_call_stack_depth,
+            capture_stack_trace: false,
+            global_bindings: &[],
+        },
+        &mut hook,
+    )
+    .unwrap();
+
+    assert_eq!(hits.load(Ordering::Relaxed), 1);
+}
+
 /// Calls live on the heap, so recursion deeper than the debug default needs only the limit.
 ///
 /// The depths stay small because the `debugger` feature makes each call cost time proportional
@@ -2975,7 +3094,11 @@ fn dict_literals_use_direct_dict_instructions() {
     let code = &compiled.chunks[0].code;
 
     assert!(code.iter().any(|op| matches!(op, OpCode::DictNew)));
-    assert_eq!(code.iter().filter(|op| matches!(op, OpCode::DictInsert)).count(), 3);
+    assert_eq!(code.iter().filter(|op| matches!(op, OpCode::DictInsert)).count(), 2);
+    assert_eq!(
+        code.iter().filter(|op| matches!(op, OpCode::DictInsertKey(_))).count(),
+        1
+    );
     assert!(code.iter().any(|op| matches!(op, OpCode::DictSpread)));
     assert!(
         !code
