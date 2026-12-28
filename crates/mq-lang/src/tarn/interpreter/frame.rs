@@ -4,10 +4,11 @@ use super::calls::DirectCall;
 use super::errors::{VmError, VmResult};
 use crate::Shared;
 use crate::runtime::host::HostFunctions;
+use crate::runtime::runtime_value::RuntimeValue;
 use crate::tarn::VmEnv;
 use crate::tarn::bytecode::Chunk;
 use crate::tarn::index::{ArgCount, ChunkIdx, Slot};
-use crate::tarn::value::{Cell, Closure, Locals, StackValue};
+use crate::tarn::value::{Cell, Closure, Locals, LocalsMut, StackValue};
 use std::collections::VecDeque;
 use std::time::Duration;
 #[cfg(not(all(target_arch = "wasm32", feature = "wasm")))]
@@ -24,7 +25,7 @@ use crate::ast::node::Node;
 pub(super) struct Frame {
     pub(super) chunk_index: ChunkIdx,
     pub(super) chunks: Option<Shared<Vec<Chunk>>>,
-    pub(super) locals: Locals,
+    pub(super) locals: FrameLocals,
     pub(super) upvalues: Option<Shared<Vec<Cell>>>,
     /// First operand-stack slot owned by this frame. The operand stack itself is shared by the
     /// whole execution, so entering a call only records this boundary. Checked when pushed.
@@ -51,7 +52,7 @@ impl Frame {
     pub(super) fn new(
         chunk_index: ChunkIdx,
         chunks: Option<Shared<Vec<Chunk>>>,
-        locals: Locals,
+        locals: impl Into<FrameLocals>,
         upvalues: Option<Shared<Vec<Cell>>>,
         reusable_locals: bool,
         on_complete: Continuation,
@@ -59,7 +60,7 @@ impl Frame {
         Self {
             chunk_index,
             chunks,
-            locals,
+            locals: locals.into(),
             upvalues,
             stack_base: 0,
             ip: 0,
@@ -82,6 +83,48 @@ impl Frame {
             debug.call_stack.push(Shared::clone(node));
         }
         self.pushed_call_stack_entry = self.caller_node.is_some();
+    }
+}
+
+pub(super) enum FrameLocals {
+    Owned(Locals),
+    Window { base: u32 },
+}
+
+impl From<Locals> for FrameLocals {
+    fn from(locals: Locals) -> Self {
+        Self::Owned(locals)
+    }
+}
+
+impl FrameLocals {
+    #[inline(always)]
+    pub(super) fn locals_mut<'a>(&'a mut self, windows: &'a mut [StackValue]) -> LocalsMut<'a> {
+        match self {
+            Self::Owned(locals) => locals.locals_mut(),
+            Self::Window { base } => LocalsMut::flat(&mut windows[*base as usize..]),
+        }
+    }
+
+    pub(super) fn owned(&self) -> Option<&Locals> {
+        match self {
+            Self::Owned(locals) => Some(locals),
+            Self::Window { .. } => None,
+        }
+    }
+
+    pub(super) fn owned_mut(&mut self) -> Option<&mut Locals> {
+        match self {
+            Self::Owned(locals) => Some(locals),
+            Self::Window { .. } => None,
+        }
+    }
+
+    pub(super) fn into_owned(self) -> Locals {
+        match self {
+            Self::Owned(locals) => locals,
+            Self::Window { .. } => Locals::flat(0),
+        }
     }
 }
 
@@ -108,6 +151,14 @@ pub(super) enum DeferredContinuation {
 }
 
 impl Continuation {
+    #[inline(always)]
+    pub(super) fn pushes_result(&self) -> bool {
+        match self {
+            Self::Push => true,
+            Self::Deferred(deferred) => !matches!(**deferred, DeferredContinuation::ResumeBindParams(_)),
+        }
+    }
+
     /// Returns whether this continuation can catch an error while unwinding.
     pub(super) fn is_try_body(&self) -> bool {
         matches!(self, Self::Deferred(deferred) if matches!(**deferred, DeferredContinuation::TryBody(_)))
@@ -171,6 +222,7 @@ pub(crate) struct ExecutionPools {
     pooled_local_slots: usize,
     stack_pool: Vec<Vec<StackValue>>,
     frame_stack: Vec<Frame>,
+    windows: Vec<StackValue>,
 }
 
 const MAX_POOLED_LOCAL_COUNT: usize = 256;
@@ -193,6 +245,14 @@ impl ExecutionLimits {
             resume_depth: 0,
             pools,
         }
+    }
+
+    /// Clears the per-run counters before another input. The deadline is shared by all of them.
+    #[inline(always)]
+    pub(super) fn reset(&mut self) {
+        self.step = TIMEOUT_CHECK_INTERVAL - 1;
+        self.call_depth = 0;
+        self.resume_depth = 0;
     }
 
     pub(super) fn into_pools(self) -> ExecutionPools {
@@ -282,29 +342,40 @@ impl ExecutionLimits {
         frames: &mut Vec<Frame>,
         call: DirectCall,
         stack: &mut Vec<StackValue>,
+        windows: &mut Vec<StackValue>,
         #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
     ) -> VmResult<()> {
         if self.call_depth >= self.max_call_stack_depth {
             return Err(VmError::RecursionError(self.max_call_stack_depth));
         }
-        let argc = call.argc.index();
-        let Some(stack_base) = stack.len().checked_sub(argc + usize::from(call.remove_callee)) else {
+        let Some(args_start) = stack.len().checked_sub(call.argc.index()) else {
             return Err(VmError::Corrupt("stack underflow in direct call"));
         };
-        let Ok(stack_base) = u32::try_from(stack_base) else {
+        let Some(stack_base) = args_start.checked_sub(usize::from(call.remove_callee)) else {
+            return Err(VmError::Corrupt("stack underflow in direct call"));
+        };
+        let (Ok(stack_base), Ok(base)) = (u32::try_from(stack_base), u32::try_from(windows.len())) else {
             return Err(VmError::OperandStackLimit);
         };
-        let Some(caller) = frames.last() else {
+        let Some(caller) = frames.last_mut() else {
             return Err(VmError::Corrupt("frame stack is empty"));
         };
-        let self_value = caller.locals.get(Slot::SELF);
+        let self_value = caller.locals.locals_mut(windows).get(Slot::SELF);
         let chunks = caller.chunks.clone();
-        let mut locals = self.take_locals(call.local_count, &[]);
-        locals.set(Slot::SELF, self_value);
-        for offset in (0..argc).rev() {
-            if let Some(argument) = stack.pop() {
-                locals.set(Slot::SELF.next().offset(offset), argument);
+        let window_end = windows.len() + usize::from(call.local_count);
+        windows.push(self_value);
+        match call.argc.raw() {
+            0 => {}
+            1 => windows.extend(stack.pop()),
+            2 => {
+                let second = stack.pop();
+                windows.extend(stack.pop());
+                windows.extend(second);
             }
+            _ => windows.extend(stack.drain(args_start..)),
+        }
+        while windows.len() < window_end {
+            windows.push(StackValue::Value(RuntimeValue::None));
         }
         if call.remove_callee {
             stack.pop();
@@ -313,9 +384,9 @@ impl ExecutionLimits {
         let mut frame = Frame::new(
             call.chunk_index,
             chunks,
-            locals,
+            FrameLocals::Window { base },
             call.upvalues,
-            true,
+            false,
             Continuation::Push,
         );
         frame.stack_base = stack_base;
@@ -332,6 +403,7 @@ impl ExecutionLimits {
         frames: &mut [Frame],
         argc: ArgCount,
         stack: &mut Vec<StackValue>,
+        windows: &mut [StackValue],
         #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
     ) -> VmResult<()> {
         if self.call_depth >= self.max_call_stack_depth {
@@ -343,12 +415,13 @@ impl ExecutionLimits {
         if stack.len() < frame.stack_base as usize + argc.index() {
             return Err(VmError::Corrupt("stack underflow in tail call"));
         }
+        let mut locals = frame.locals.locals_mut(windows);
         for offset in (0..argc.index()).rev() {
             if let Some(argument) = stack.pop() {
-                frame.locals.set(Slot::SELF.next().offset(offset), argument);
+                locals.set(Slot::SELF.next().offset(offset), argument);
             }
         }
-        frame.locals.reset_from(argc.index() + 1);
+        locals.reset_from(argc.index() + 1);
         stack.truncate(frame.stack_base as usize);
         frame.ip = 0;
         self.call_depth += 1;
@@ -365,23 +438,40 @@ impl ExecutionLimits {
     #[cold]
     #[inline(never)]
     fn reject_frame(&mut self, frame: Frame, error: VmError) -> VmResult<()> {
-        if frame.reusable_locals {
-            self.recycle_locals(frame.locals);
+        if frame.reusable_locals
+            && let FrameLocals::Owned(locals) = frame.locals
+        {
+            self.recycle_locals(locals);
         }
         Err(error)
     }
 
     /// Pops the top frame, recycling its locals, and returns its `Continuation`.
+    #[inline(never)]
+    pub(super) fn pop_frame_cold(
+        &mut self,
+        frames: &mut Vec<Frame>,
+        windows: &mut Vec<StackValue>,
+        #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
+    ) -> Option<Continuation> {
+        self.pop_frame(
+            frames,
+            windows,
+            #[cfg(feature = "debugger")]
+            debug,
+        )
+    }
+
+    #[inline(always)]
     pub(super) fn pop_frame(
         &mut self,
         frames: &mut Vec<Frame>,
+        windows: &mut Vec<StackValue>,
         #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
     ) -> Option<Continuation> {
         let frame = frames.pop()?;
         self.call_depth = self.call_depth.saturating_sub(frame.call_depth_cost);
-        if frame.reusable_locals {
-            self.recycle_locals(frame.locals);
-        }
+        self.release_locals(frame.locals, frame.reusable_locals, windows);
         #[cfg(feature = "debugger")]
         {
             if frame.pushed_call_stack_entry {
@@ -400,12 +490,11 @@ impl ExecutionLimits {
         &mut self,
         frames: &mut Vec<Frame>,
         mut replacement: Frame,
+        windows: &mut Vec<StackValue>,
         #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
     ) -> VmResult<()> {
         if self.call_depth >= self.max_call_stack_depth {
-            if replacement.reusable_locals {
-                self.recycle_locals(replacement.locals);
-            }
+            self.release_locals(replacement.locals, replacement.reusable_locals, windows);
             return Err(VmError::RecursionError(self.max_call_stack_depth));
         }
         let frame = frames.pop().expect("tail call requires an active frame");
@@ -415,9 +504,7 @@ impl ExecutionLimits {
             .checked_add(1)
             .expect("call depth is bounded by u32::MAX");
         self.call_depth += 1;
-        if frame.reusable_locals {
-            self.recycle_locals(frame.locals);
-        }
+        self.release_locals(frame.locals, frame.reusable_locals, windows);
         #[cfg(feature = "debugger")]
         {
             if frame.pushed_call_stack_entry {
@@ -428,6 +515,21 @@ impl ExecutionLimits {
         }
         frames.push(replacement);
         Ok(())
+    }
+
+    #[inline(always)]
+    fn release_locals(&mut self, locals: FrameLocals, reusable: bool, windows: &mut Vec<StackValue>) {
+        match locals {
+            FrameLocals::Window { base } => {
+                while windows.len() > base as usize {
+                    if let Some(value) = windows.pop() {
+                        value.release();
+                    }
+                }
+            }
+            FrameLocals::Owned(locals) if reusable => self.recycle_locals(locals),
+            FrameLocals::Owned(_) => {}
+        }
     }
 
     /// Releases a not-yet-running callee's locals when binding its parameters fails.
@@ -458,7 +560,7 @@ impl ExecutionLimits {
         if count >= MAX_POOLED_LOCAL_COUNT {
             return;
         }
-        locals.reset_from(0);
+        locals.locals_mut().reset_from(0);
         if count >= self.pools.local_pool.len() {
             self.pools.local_pool.resize_with(count + 1, Vec::new);
         }
@@ -480,6 +582,17 @@ impl ExecutionLimits {
         stack.clear();
         if stack.capacity() <= MAX_POOLED_STACK_CAPACITY && self.pools.stack_pool.len() < MAX_RETAINED_FRAMES {
             self.pools.stack_pool.push(stack);
+        }
+    }
+
+    pub(super) fn take_windows(&mut self) -> Vec<StackValue> {
+        std::mem::take(&mut self.pools.windows)
+    }
+
+    pub(super) fn recycle_windows(&mut self, mut windows: Vec<StackValue>) {
+        windows.clear();
+        if windows.capacity() <= MAX_POOLED_STACK_CAPACITY && windows.capacity() > self.pools.windows.capacity() {
+            self.pools.windows = windows;
         }
     }
 

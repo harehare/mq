@@ -11,12 +11,12 @@ use crate::tarn::VmEnv;
 use crate::tarn::bytecode::{Chunk, ParamBinding, ParamShape, StaticExactCallTarget, UpvalueSource};
 use crate::tarn::index::{ArgCount, ChunkIdx, Slot};
 use crate::tarn::value::new_cell;
-use crate::tarn::value::{Cell, Closure, Locals, StackValue};
+use crate::tarn::value::{Cell, Closure, Locals, LocalsMut, StackValue};
 use crate::{Ident, Shared, TokenArena};
 use std::collections::VecDeque;
 
 pub(super) struct CallSite<'a> {
-    pub(super) locals: &'a Locals,
+    pub(super) locals: &'a LocalsMut<'a>,
     pub(super) chunk: &'a Chunk,
     pub(super) ip: usize,
     /// `None` represents the root chunk pool held by the active trampoline.
@@ -107,7 +107,11 @@ pub(super) struct SelfClosure<'a> {
     pub(super) upvalues: &'a Option<Shared<Vec<Cell>>>,
 }
 
-pub(super) fn capture_upvalues(sources: &[UpvalueSource], locals: &Locals, current: SelfClosure<'_>) -> Vec<Cell> {
+pub(super) fn capture_upvalues(
+    sources: &[UpvalueSource],
+    locals: &LocalsMut<'_>,
+    current: SelfClosure<'_>,
+) -> Vec<Cell> {
     let upvalues = current.upvalues.as_deref().map_or_else(|| &[][..], Vec::as_slice);
     sources
         .iter()
@@ -610,7 +614,7 @@ fn bind_params(
     let remaining_args = VecDeque::from(std::mem::take(args));
     let mut start_index = 0;
     if use_self_param && let Some(binding) = shape.bindings.first() {
-        let self_value = current_self(&callee_locals, context.chunks);
+        let self_value = current_self(&callee_locals.locals_mut(), context.chunks);
         callee_locals.set(binding.slot(), StackValue::Value(self_value));
         start_index = 1;
     }
@@ -722,7 +726,7 @@ fn resume_bind_params(
                 } else {
                     let captured = capture_upvalues(
                         default_upvalues,
-                        &callee_locals,
+                        &callee_locals.locals_mut(),
                         SelfClosure {
                             chunk_index: callee_chunk_index,
                             chunk: &context.chunks[callee_chunk_index.index()],
@@ -733,7 +737,7 @@ fn resume_bind_params(
                     let mut default_locals = context
                         .limits
                         .take_locals(default_chunk_ref.local_count, default_chunk_ref.captured_local_slots());
-                    default_locals.set(Slot::SELF, callee_locals.get(Slot::SELF));
+                    default_locals.set(Slot::SELF, callee_locals.locals_mut().get(Slot::SELF));
                     let callee_locals_reusable = !context.chunks[callee_chunk_index.index()].captures_local_slots();
                     let pending = PendingCall {
                         callee_locals,
@@ -811,10 +815,8 @@ fn bind_fixed_required_params(
         return Err(VmError::arity_mismatch(name, arity, arg_count));
     };
     if arg_count != arity {
-        callee_locals.set(
-            Slot::SELF.next(),
-            StackValue::Value(current_self(callee_locals, chunks)),
-        );
+        let self_value = current_self(&callee_locals.locals_mut(), chunks);
+        callee_locals.set(Slot::SELF.next(), StackValue::Value(self_value));
     }
 
     // `drain` (rather than `into_iter`) leaves `args`'s allocation for the caller to recycle.

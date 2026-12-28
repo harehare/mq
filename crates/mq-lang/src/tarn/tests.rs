@@ -5422,6 +5422,19 @@ fn unstarted_generator_nested_in_a_captured_container_is_released(#[case] contai
 }
 
 #[rstest]
+#[case::iterable(
+    "var s = None | def g(): foreach (x, [s, 2]): yield: x;; | s = g() | next(s) | next(s)[\"value\"]",
+    2
+)]
+#[case::accumulator(
+    "var s = None | def g(): foreach (x, [1, 2, 3]): yield: x | s;; | s = g() | next(s) | next(s) | next(s)[\"value\"]",
+    3
+)]
+fn generator_resumes_a_foreach_holding_itself(#[case] code: &str, #[case] expected: i64) {
+    assert_eq!(run(code), RuntimeValue::Number(expected.into()));
+}
+
+#[rstest]
 #[case::upvalue("var a = [] | def g(): yield: a; | let s = g() | def f(): a += [s]; | f() | s")]
 #[case::captured_local("var a = [] | def g(): yield: a; | let s = g() | a += [s] | s")]
 fn unstarted_generator_appended_to_a_captured_array_is_released(#[case] code: &str) {
@@ -6108,4 +6121,28 @@ fn failed_bytes_assignment_keeps_the_bytes_intact() {
         run("var b = to_bytes([1, 2]) | (try: b[0] = 300 catch: None) | b == to_bytes([1, 2])"),
         RuntimeValue::from(true)
     );
+}
+
+#[rstest]
+#[case::direct_call(r#"def f(x): x + "!"; | f(.)"#)]
+#[case::captured_top_level_local(r#"var seen = "" | def f(x): seen + x; | seen = f(.) | seen"#)]
+#[case::generator(r#"def g(x): yield: x | yield: x; | let s = g(.) | next(s) | next(s)"#)]
+#[case::caught_error(r#"def f(x): if (x == "b"): error("no") else: x; | try: f(.) catch: "caught""#)]
+fn state_does_not_leak_between_inputs(#[case] code: &str) {
+    let mut engine = crate::DefaultEngine::default();
+    let compiled = engine.compile(code).unwrap();
+    let mut eval = |inputs: &[&str]| {
+        let inputs: Vec<RuntimeValue> = inputs.iter().map(|input| RuntimeValue::from(*input)).collect();
+        engine
+            .eval_compiled(&compiled, inputs.into_iter())
+            .unwrap()
+            .into_iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    let together = eval(&["a", "b", "c"]);
+    let apart = ["a", "b", "c"].map(|input| eval(&[input])).concat();
+
+    assert_eq!(together, apart);
 }
