@@ -4051,7 +4051,7 @@ impl<R: ModuleResolver> Compiler<R> {
         let mut operands = Vec::new();
         let mut node = value;
         while let Expr::BinaryOp(ast::BinaryOp::Add, lhs, rhs) = &node.expr {
-            operands.push((node.token_id, rhs));
+            operands.push((node, rhs));
             node = lhs;
         }
         if operands.len() < 2 || !matches!(&node.expr, Expr::Ident(ident) if ident.name == name) {
@@ -4071,9 +4071,14 @@ impl<R: ModuleResolver> Compiler<R> {
             return Ok(false);
         }
 
-        for (token_id, operand) in operands.into_iter().rev() {
+        for (add, operand) in operands.into_iter().rev() {
             self.compile_expr(operand)?;
-            self.set_call_token_id(token_id);
+            // The `+` node is never compiled itself, so register it for `SyncCallNode`.
+            #[cfg(feature = "debugger")]
+            if self.instrument {
+                self.chunk_mut().debug_nodes.push((add.token_id, Shared::clone(add)));
+            }
+            self.set_call_token_id(add.token_id);
             self.emit(OpCode::AddAssignLocal(slot));
         }
         self.emit(OpCode::GetLocal(Slot::SELF));

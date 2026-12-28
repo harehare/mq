@@ -127,8 +127,6 @@ fn returning_add_leaves_the_caller_value_untouched(#[case] code: &str, #[case] e
     );
 }
 
-/// Calls live on the heap, so recursion deeper than the debug default needs only the limit.
-///
 #[rstest]
 #[case::strings("var r = \"a\" | r = r + \"b\" + \"c\" | r", "abc")]
 #[case::arrays("var r = [1] | let x = 2 | r = r + [x] + [3] | r", "[1, 2, 3]")]
@@ -144,6 +142,8 @@ fn chained_add_assign_matches_left_associative_add(#[case] code: &str, #[case] e
     assert_eq!(run_with_call_depth_limit(code, 100).unwrap().to_string(), expected);
 }
 
+/// Calls live on the heap, so recursion deeper than the debug default needs only the limit.
+///
 /// The depths stay small because the `debugger` feature makes each call cost time proportional
 /// to the depth; the scale of the release default is covered by the next tests.
 #[rstest]
