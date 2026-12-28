@@ -4020,6 +4020,89 @@ fn vm_debugger_hook_adapts_breakpoints_to_existing_handler() {
 
 #[cfg(feature = "debugger")]
 #[rstest]
+#[case::second_add_operator(13, "zbc")]
+#[case::later_operand(15, "abc")]
+fn chained_add_assign_keeps_the_target_until_stored_when_debugged(#[case] column: usize, #[case] expected: &str) {
+    use crate::{DebugContext, DebuggerAction, DebuggerHandler, Source};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug)]
+    struct MutatingHandler {
+        seen: Arc<Mutex<Vec<RuntimeValue>>>,
+    }
+
+    impl DebuggerHandler for MutatingHandler {
+        fn on_breakpoint_hit(&self, _breakpoint: &crate::Breakpoint, context: &DebugContext) -> DebuggerAction {
+            let target = context
+                .vm_bindings()
+                .into_iter()
+                .find(|(name, _)| *name == crate::Ident::new("s"));
+            self.seen.lock().unwrap().extend(target.map(|(_, value)| value));
+            assert!(context.set_vm_variable("s", RuntimeValue::String(Shared::new("z".into())), false));
+            DebuggerAction::Continue
+        }
+    }
+
+    let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
+    let program = crate::parse(
+        "var s = \"a\" |\ns = s + \"b\" + \"c\" |\ns",
+        Shared::clone(&token_arena),
+    )
+    .unwrap();
+    let compiled = compiler::compile_program(
+        &program,
+        Shared::clone(&token_arena),
+        ModuleLoader::new(StdModuleResolver),
+    )
+    .unwrap();
+
+    let debugger = Shared::new(SharedCell::new(crate::Debugger::new()));
+    debugger.write().unwrap().activate();
+    debugger
+        .write()
+        .unwrap()
+        .add_breakpoint_with_options(2, Some(column), None, None, None, None);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let handler: Shared<SharedCell<Box<dyn DebuggerHandler>>> =
+        Shared::new(SharedCell::new(Box::new(MutatingHandler {
+            seen: Arc::clone(&seen),
+        })));
+    let mut hook = debugger::VmDebuggerHook::new(
+        debugger,
+        handler,
+        token_arena,
+        Source {
+            name: None,
+            code: String::new(),
+        },
+        Default::default(),
+        ModuleLoader::new(StdModuleResolver),
+        HostFunctions::default(),
+    );
+
+    let result = interpreter::run_with_debug_hook_and_globals(
+        &compiled,
+        RuntimeValue::None,
+        interpreter::RunOptions {
+            host_functions: &HostFunctions::default(),
+            timeout: None,
+            max_call_stack_depth: Options::default().max_call_stack_depth,
+            capture_stack_trace: false,
+            global_bindings: &[],
+        },
+        &mut hook,
+    )
+    .unwrap();
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![RuntimeValue::String(Shared::new("a".into()))]
+    );
+    assert_eq!(result.to_string(), expected);
+}
+
+#[cfg(feature = "debugger")]
+#[rstest]
 #[case::local_slot("let x = 1 |\nx + 1", 0, "x", false, true, 42)]
 #[case::captured_upvalue("let x = 1 |\nlet f = fn():\n  x + 1; |\nf()", 1, "x", true, true, 42)]
 #[case::top_level_global_scope("let x = 1 |\nx + 1", 0, "x", true, true, 42)]

@@ -4047,7 +4047,13 @@ impl<R: ModuleResolver> Compiler<R> {
     /// Operands must not read `x`, run user code or leave early, any of which could observe the
     /// partially updated value. A number literal operand marks arithmetic, which has nothing to
     /// append in place and is faster as a plain expression.
+    ///
+    /// Instrumented code is left as is: a debugger must stop at each `+` and see `x` unchanged.
     fn compile_add_chain_assign_local(&mut self, name: Ident, value: &Shared<Node>) -> CompileResult<bool> {
+        #[cfg(feature = "debugger")]
+        if self.instrument {
+            return Ok(false);
+        }
         let mut operands = Vec::new();
         let mut node = value;
         while let Expr::BinaryOp(ast::BinaryOp::Add, lhs, rhs) = &node.expr {
@@ -4073,12 +4079,7 @@ impl<R: ModuleResolver> Compiler<R> {
 
         for (add, operand) in operands.into_iter().rev() {
             self.compile_expr(operand)?;
-            // The `+` node is never compiled itself, so register it for `SyncCallNode`.
-            #[cfg(feature = "debugger")]
-            if self.instrument {
-                self.chunk_mut().debug_nodes.push((add.token_id, Shared::clone(add)));
-            }
-            self.set_call_token_id(add.token_id);
+            self.current_token_id = add.token_id;
             self.emit(OpCode::AddAssignLocal(slot));
         }
         self.emit(OpCode::GetLocal(Slot::SELF));
