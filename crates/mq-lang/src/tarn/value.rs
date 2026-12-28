@@ -493,10 +493,19 @@ impl<'a> LocalsMut<'a> {
             .expect("bytecode attempted to capture a local slot without a cell")
     }
 
+    #[inline(always)]
+    fn restore_downgraded(&mut self, slot: Slot) {
+        let stored = &mut self.slots[slot.index()];
+        if matches!(stored, StackValue::NestedWeakCoroutine(_)) {
+            *stored = stored.upgraded();
+        }
+    }
+
     pub(crate) fn append_to_array_at(&mut self, slot: Slot, value: RuntimeValue) -> Result<(), &'static str> {
         if let Some(cell) = self.captured_cell(slot) {
             return append_to_array_cell(cell, value);
         }
+        self.restore_downgraded(slot);
         let StackValue::Value(RuntimeValue::Array(array)) = &mut self.slots[slot.index()] else {
             return Err("ForeachCollect accumulator is not an array");
         };
@@ -519,6 +528,7 @@ impl<'a> LocalsMut<'a> {
         {
             return self.advance_captured_foreach(array_slot, index_slot, value_slot, self_slot);
         }
+        self.restore_downgraded(array_slot);
         let slots = &mut *self.slots;
         let StackValue::Value(RuntimeValue::Number(index)) = &slots[index_slot.index()] else {
             return Err("ForeachNext has invalid loop state");
