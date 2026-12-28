@@ -1,11 +1,12 @@
 //! Per-execution frame state: deadline/call-depth tracking and the `Locals`/operand-stack
 //! pools that let repeated calls reuse allocations instead of hitting the allocator.
+use super::calls::DirectCall;
 use super::errors::{VmError, VmResult};
 use crate::Shared;
 use crate::runtime::host::HostFunctions;
 use crate::tarn::VmEnv;
 use crate::tarn::bytecode::Chunk;
-use crate::tarn::index::{ChunkIdx, Slot};
+use crate::tarn::index::{ArgCount, ChunkIdx, Slot};
 use crate::tarn::value::{Cell, Closure, Locals, StackValue};
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -72,6 +73,15 @@ impl Frame {
             #[cfg(feature = "debugger")]
             pushed_call_stack_entry: false,
         }
+    }
+
+    #[cfg(feature = "debugger")]
+    fn record_caller(&mut self, debug: &mut DebugRuntime<'_>) {
+        self.caller_node = debug.current_node.clone();
+        if let Some(node) = &self.caller_node {
+            debug.call_stack.push(Shared::clone(node));
+        }
+        self.pushed_call_stack_entry = self.caller_node.is_some();
     }
 }
 
@@ -261,17 +271,92 @@ impl ExecutionLimits {
         self.call_depth += 1;
         frame.call_depth_cost = 1;
         #[cfg(feature = "debugger")]
-        {
-            let caller_node = debug.current_node.clone();
-            frame.pushed_call_stack_entry = if let Some(node) = &caller_node {
-                debug.call_stack.push(Shared::clone(node));
-                true
-            } else {
-                false
-            };
-            frame.caller_node = caller_node;
-        }
+        frame.record_caller(debug);
         frames.push(frame);
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub(super) fn push_direct_frame(
+        &mut self,
+        frames: &mut Vec<Frame>,
+        call: DirectCall,
+        stack: &mut Vec<StackValue>,
+        #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
+    ) -> VmResult<()> {
+        if self.call_depth >= self.max_call_stack_depth {
+            return Err(VmError::RecursionError(self.max_call_stack_depth));
+        }
+        let argc = call.argc.index();
+        let Some(stack_base) = stack.len().checked_sub(argc + usize::from(call.remove_callee)) else {
+            return Err(VmError::Corrupt("stack underflow in direct call"));
+        };
+        let Ok(stack_base) = u32::try_from(stack_base) else {
+            return Err(VmError::OperandStackLimit);
+        };
+        let Some(caller) = frames.last() else {
+            return Err(VmError::Corrupt("frame stack is empty"));
+        };
+        let self_value = caller.locals.get(Slot::SELF);
+        let chunks = caller.chunks.clone();
+        let mut locals = self.take_locals(call.local_count, &[]);
+        locals.set(Slot::SELF, self_value);
+        for offset in (0..argc).rev() {
+            if let Some(argument) = stack.pop() {
+                locals.set(Slot::SELF.next().offset(offset), argument);
+            }
+        }
+        if call.remove_callee {
+            stack.pop();
+        }
+        self.call_depth += 1;
+        let mut frame = Frame::new(
+            call.chunk_index,
+            chunks,
+            locals,
+            call.upvalues,
+            true,
+            Continuation::Push,
+        );
+        frame.stack_base = stack_base;
+        frame.call_depth_cost = 1;
+        #[cfg(feature = "debugger")]
+        frame.record_caller(debug);
+        frames.push(frame);
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub(super) fn restart_top_frame(
+        &mut self,
+        frames: &mut [Frame],
+        argc: ArgCount,
+        stack: &mut Vec<StackValue>,
+        #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
+    ) -> VmResult<()> {
+        if self.call_depth >= self.max_call_stack_depth {
+            return Err(VmError::RecursionError(self.max_call_stack_depth));
+        }
+        let Some(frame) = frames.last_mut() else {
+            return Err(VmError::Corrupt("frame stack is empty"));
+        };
+        if stack.len() < frame.stack_base as usize + argc.index() {
+            return Err(VmError::Corrupt("stack underflow in tail call"));
+        }
+        for offset in (0..argc.index()).rev() {
+            if let Some(argument) = stack.pop() {
+                frame.locals.set(Slot::SELF.next().offset(offset), argument);
+            }
+        }
+        frame.locals.reset_from(argc.index() + 1);
+        stack.truncate(frame.stack_base as usize);
+        frame.ip = 0;
+        self.call_depth += 1;
+        frame.call_depth_cost += 1;
+        #[cfg(feature = "debugger")]
+        {
+            debug.current_node = frame.caller_node.clone();
+        }
         Ok(())
     }
 
@@ -339,14 +424,7 @@ impl ExecutionLimits {
                 debug.call_stack.pop();
             }
             debug.current_node = frame.caller_node;
-            let caller_node = debug.current_node.clone();
-            replacement.pushed_call_stack_entry = if let Some(node) = &caller_node {
-                debug.call_stack.push(Shared::clone(node));
-                true
-            } else {
-                false
-            };
-            replacement.caller_node = caller_node;
+            replacement.record_caller(debug);
         }
         frames.push(replacement);
         Ok(())

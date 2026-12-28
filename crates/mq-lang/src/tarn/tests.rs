@@ -162,6 +162,21 @@ fn deep_tail_recursion_runs_within_a_large_limit() {
     );
 }
 
+#[rstest]
+#[case::swapped_arguments("def f(n, a, b): if (n == 0): a - b else: f(n - 1, b, a); | f(3, 10, 4)", -6)]
+#[case::keeps_self("def f(n): if (n == 0): . else: f(n - 1); | 7 | f(3)", 7)]
+#[case::local_declared_each_time(
+    "def f(n, acc): let m = n * 2 | if (n == 0): acc + m else: f(n - 1, acc + m); | f(4, 0)",
+    20
+)]
+#[case::callee_error_in_try("def f(n): if (n == 0): error(\"x\") else: f(n - 1); | 1 + (try: f(3) catch: 8)", 9)]
+fn tail_self_call_rebinds_its_frame(#[case] code: &str, #[case] expected: i64) {
+    assert_eq!(
+        run_with_call_depth_limit(code, 1_000).unwrap(),
+        RuntimeValue::Number(expected.into())
+    );
+}
+
 #[cfg(not(feature = "debugger"))]
 #[rstest]
 #[case::non_tail("def f(n): if (n == 0): 0 else: 1 + f(n - 1); | f(200000)", 200_000)]
