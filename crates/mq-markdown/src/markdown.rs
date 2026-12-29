@@ -280,7 +280,7 @@ impl Markdown {
 
             let previous = previous_rendered.take();
             let mut plain = false;
-            let value = if let Node::List(list) = node
+            let mut value = if let Node::List(list) = node
                 && is_continuation(i)
             {
                 // The rest of an item after its nested items, aligned with the content of the item.
@@ -330,8 +330,6 @@ impl Markdown {
                 };
                 continue;
             }
-            previous_rendered = plain.then(|| value.clone());
-
             if let Some(pos) = node.position() {
                 // A reconstructed marker is followed on its line by the first item nested in it.
                 let mut new_line_count = if i > 0 && prev_index == Some(i - 1) && holds_next(i - 1) {
@@ -354,13 +352,9 @@ impl Markdown {
                 };
 
                 // An item that starts on the line of the marker that holds it follows it directly.
-                let value =
-                    if new_line_count == 0 && matches!(node, Node::List(_)) && matches!(prev_node, Some(Node::List(_)))
-                    {
-                        value.trim_start().to_string()
-                    } else {
-                        value
-                    };
+                if new_line_count == 0 && matches!(node, Node::List(_)) && matches!(prev_node, Some(Node::List(_))) {
+                    value = value.trim_start().to_string();
+                }
 
                 // Same-list adjacent items separate by `spread`, not source line gap.
                 if let Node::List(cur_list) = node
@@ -396,6 +390,7 @@ impl Markdown {
                 buffer.push_str(&value);
             }
 
+            previous_rendered = plain.then_some(value);
             prev_index = Some(i);
             is_first = false;
         }

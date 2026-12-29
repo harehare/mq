@@ -14,62 +14,50 @@ struct Cell<'a> {
 }
 
 /// Splits a row into cells on unescaped pipes. Leading and trailing pipes do not make cells.
-fn split_row<'a>(line: &Line<'a>) -> Vec<Cell<'a>> {
+fn split_row<'a>(line: &Line<'a>) -> impl Iterator<Item = Cell<'a>> {
     let text = line.text;
     let indent = line.ws();
     let end = text.trim_end_matches([' ', '\t']).len().max(indent);
-    let bytes = text.as_bytes();
+    let leading = next_pipe(text.as_bytes(), indent, end) == Some(indent);
 
-    let mut pipes = Vec::new();
-    let mut index = indent;
-    while index < end {
-        match bytes[index] {
-            b'\\' => index += 1,
-            b'|' => pipes.push(index),
+    let mut from = if leading { indent + 1 } else { indent };
+    let mut first = true;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let pipe = next_pipe(text.as_bytes(), from, end);
+        let to = pipe.unwrap_or(end);
+        // A pipe that ends the row is the trailing one.
+        done = pipe.is_none_or(|pipe| pipe + 1 == end);
+
+        let raw = &text[from..to];
+        let cell = Cell {
+            // The first cell starts at the start of the line, later ones at their leading pipe.
+            start: if first { 0 } else { from - 1 },
+            // The last cell takes the whitespace at the end of the line along.
+            end: if done { text.len() } else { to },
+            content: raw.trim_matches([' ', '\t']),
+            content_offset: from + (raw.len() - raw.trim_start_matches([' ', '\t']).len()),
+        };
+        first = false;
+        from = to + 1;
+        Some(cell)
+    })
+}
+
+/// The offset of the first unescaped pipe in `bytes[from..end]`.
+fn next_pipe(bytes: &[u8], mut from: usize, end: usize) -> Option<usize> {
+    while from < end {
+        match bytes[from] {
+            b'\\' => from += 1,
+            b'|' => return Some(from),
             _ => {}
         }
-        index += 1;
+        from += 1;
     }
-
-    let leading = pipes.first() == Some(&indent);
-    let trailing = pipes.last().is_some_and(|&pipe| pipe + 1 == end);
-
-    // Segments between pipes: (start of the leading pipe or content, content start, content end).
-    let mut segments = Vec::with_capacity(pipes.len() + 1);
-    let mut from = indent;
-    for &pipe in &pipes {
-        segments.push((from, pipe));
-        from = pipe + 1;
-    }
-    segments.push((from, end));
-
-    let mut first = 0;
-    let mut last = segments.len();
-    if leading {
-        first = 1;
-    }
-    if trailing && last - first > 1 {
-        last -= 1;
-    }
-
-    (first..last)
-        .map(|index| {
-            let (from, to) = segments[index];
-            let raw = &text[from..to];
-            let content = raw.trim_matches([' ', '\t']);
-            let content_offset = from + (raw.len() - raw.trim_start_matches([' ', '\t']).len());
-            // The first cell starts at the start of the line, later ones at their leading pipe.
-            let start = if index == first { 0 } else { pipes[index - 1] };
-            // The last cell takes the whitespace at the end of the line along.
-            let end = if index + 1 == last { text.len() } else { pipes[index] };
-            Cell {
-                start,
-                end,
-                content,
-                content_offset,
-            }
-        })
-        .collect()
+    None
 }
 
 /// Parses a delimiter cell such as `:-:` into its alignment.
@@ -89,7 +77,7 @@ fn align(content: &str) -> Option<TableAlignKind> {
 }
 
 /// The cells of `line` as the header row of a table.
-fn header_cells<'a>(line: &Line<'a>) -> Option<Vec<Cell<'a>>> {
+fn header_cells<'a>(line: &Line<'a>) -> Option<impl Iterator<Item = Cell<'a>>> {
     // A lone pipe is both the leading and the trailing one of a row, which then has no cells.
     (line.text[line.ws()..].trim_end_matches([' ', '\t']) != "|").then(|| split_row(line))
 }
@@ -99,15 +87,11 @@ pub(super) fn header_width(line: &Line<'_>) -> Option<usize> {
     if !line.flavor().has_gfm() {
         return None;
     }
-    header_cells(line).map(|cells| cells.len())
+    header_cells(line).map(Iterator::count)
 }
 
 /// The alignments of a table that starts with `lines[start]` as its header, if it is one.
-fn header<'a>(
-    lines: &[Line<'a>],
-    start: usize,
-    starts_block: fn(&Line<'_>) -> bool,
-) -> Option<(Vec<Cell<'a>>, Vec<TableAlignKind>)> {
+fn header<'a>(lines: &[Line<'a>], start: usize, starts_block: fn(&Line<'_>) -> bool) -> Option<Vec<TableAlignKind>> {
     let head = &lines[start];
     if !head.flavor().has_gfm() {
         return None;
@@ -130,12 +114,11 @@ fn header<'a>(
         return None;
     }
 
-    let cells = header_cells(head)?;
+    let width = header_cells(head)?.count();
     let aligns = split_row(delimiter)
-        .iter()
         .map(|cell| align(cell.content))
         .collect::<Option<Vec<_>>>()?;
-    (cells.len() == aligns.len()).then_some((cells, aligns))
+    (width == aligns.len()).then_some(aligns)
 }
 
 /// Whether a table starts at `lines[start]`.
@@ -169,11 +152,11 @@ pub(super) fn parse(
     starts_block: fn(&Line<'_>) -> bool,
     ends_row: fn(&Line<'_>) -> bool,
 ) -> Option<(Vec<TableItem>, usize)> {
-    let (cells, aligns) = header(lines, start, starts_block)?;
+    let aligns = header(lines, start, starts_block)?;
 
     let mut items = Vec::new();
-    for (column, cell) in cells.iter().enumerate() {
-        items.push(cell_item(&lines[start], 0, column, cell));
+    for (column, cell) in split_row(&lines[start]).enumerate() {
+        items.push(cell_item(&lines[start], 0, column, &cell));
     }
     let delimiter_line = lines[start + 1].number;
     items.push(TableItem::Align {
@@ -196,8 +179,8 @@ pub(super) fn parse(
         if line.is_blank() || line.indent().columns >= line.code_indent() || ends_row(line) {
             break;
         }
-        for (column, cell) in split_row(line).iter().enumerate() {
-            items.push(cell_item(line, row, column, cell));
+        for (column, cell) in split_row(line).enumerate() {
+            items.push(cell_item(line, row, column, &cell));
         }
         row += 1;
         index += 1;
@@ -216,9 +199,5 @@ pub(super) fn delimiter_cells(line: &Line<'_>) -> Option<usize> {
     {
         return None;
     }
-    let cells = split_row(line);
-    cells
-        .iter()
-        .all(|cell| align(cell.content).is_some())
-        .then_some(cells.len())
+    split_row(line).try_fold(0, |count, cell| align(cell.content).map(|_| count + 1))
 }
