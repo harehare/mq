@@ -14,7 +14,7 @@ fn build_element(element: HtmlElementRef<'_>) -> RuntimeValue {
     let mut attributes = DictMap::default();
 
     for (name, value) in element.attrs() {
-        attributes.insert(Ident::new(name), RuntimeValue::String(Shared::new(value.to_string())));
+        attributes.insert(name, RuntimeValue::String(Shared::new(value.to_string())));
     }
 
     let mut children = Vec::new();
@@ -58,4 +58,15 @@ fn build_element(element: HtmlElementRef<'_>) -> RuntimeValue {
 pub(super) fn parse_html(html: &str) -> RuntimeValue {
     let document = mq_markdown::parse_html_document(html);
     build_element(document.root_element())
+}
+
+#[cfg(all(test, feature = "owned-dict-keys"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_html_does_not_intern_attribute_names() {
+        let _result = parse_html("<p data-unique-attribute-of-this-test='x'></p>");
+        assert!(Ident::lookup("data-unique-attribute-of-this-test").is_none());
+    }
 }
