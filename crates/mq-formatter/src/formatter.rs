@@ -1137,9 +1137,7 @@ impl Formatter {
         };
 
         if let Some(colon) = colon_or_do {
-            self.append_comments_before(colon, indent_level);
-            self.append_display(colon);
-            self.append_space();
+            self.append_colon_or_do(colon, indent_level);
         } else if !body.has_new_line() {
             self.append_space();
         }
@@ -1173,14 +1171,24 @@ impl Formatter {
         }
 
         if let Some(colon) = colon_or_do {
-            self.append_comments_before(colon, indent_level);
-            self.append_display(colon);
-            self.append_space();
+            self.append_colon_or_do(colon, indent_level);
         } else if !body.has_new_line() {
             self.append_space();
         }
 
         self.format_indented_body(body, indent_level);
+    }
+
+    /// Unlike `:`, `do` is a word and needs a space before it.
+    fn append_colon_or_do(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {
+        self.append_comments_before(node, indent_level);
+
+        if matches!(node.kind, mq_syntax::CstNodeKind::Do) && !self.output.ends_with([' ', '\n']) {
+            self.append_space();
+        }
+
+        self.append_display(node);
+        self.append_space();
     }
 
     fn format_indented_body(&mut self, body: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {
@@ -1370,9 +1378,11 @@ impl Formatter {
 
     fn format_or_pattern(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {
         for child in node.children() {
+            self.append_comments_before(child, indent_level);
+
             match &child.kind {
                 mq_syntax::CstNodeKind::Pattern { .. } | mq_syntax::CstNodeKind::OrPattern { .. } => {
-                    self.format_pattern(&mq_syntax::Shared::clone(child), indent_level);
+                    self.format_sub_pattern(child, indent_level);
                 }
                 mq_syntax::CstNodeKind::Token => {
                     if let Some(token) = &child.token
@@ -1386,82 +1396,44 @@ impl Formatter {
         }
     }
 
+    fn format_sub_pattern(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {
+        if matches!(node.kind, mq_syntax::CstNodeKind::OrPattern { .. }) {
+            self.format_or_pattern(node, indent_level);
+        } else {
+            self.format_pattern(node, indent_level);
+        }
+    }
+
     fn format_array_pattern(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>) {
         for child in node.children() {
             self.append_comments_before(child, 0);
 
             match &child.kind {
-                mq_syntax::CstNodeKind::Token => {
-                    if let Some(token) = &child.token {
-                        match &token.kind {
-                            mq_syntax::TokenKind::Comma => self.output.push_str(", "),
-                            _ => self.append_display(token),
-                        }
-                    }
+                mq_syntax::CstNodeKind::Pattern { .. } | mq_syntax::CstNodeKind::OrPattern { .. } => {
+                    self.format_sub_pattern(child, 0);
                 }
-                _ => self.append_display(child),
+                _ => match &child.token {
+                    Some(token) if matches!(token.kind, mq_syntax::TokenKind::Comma) => self.output.push_str(", "),
+                    _ => self.append_display(child),
+                },
             }
-
-            child.children().for_each(|gc| {
-                self.format_node(gc, 0);
-            });
         }
     }
 
     fn format_dict_pattern(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>) {
-        let mut i = 0;
-        let children = node.all_children();
-
-        while i < children.len() {
-            let child = &children[i];
+        for child in node.children() {
             self.append_comments_before(child, 0);
 
-            if let Some(token) = &child.token {
-                match &token.kind {
-                    mq_syntax::TokenKind::Comma => {
-                        self.output.push_str(", ");
-                        i += 1;
-                        continue;
-                    }
-                    mq_syntax::TokenKind::Ident(name) => {
-                        self.output.push_str(name);
-
-                        // Check for colon and pattern after the identifier
-                        if let Some(next) = children.get(i + 1)
-                            && let Some(next_token) = &next.token
-                            && matches!(next_token.kind, mq_syntax::TokenKind::Colon)
-                        {
-                            self.append_comments_before(next, 0);
-                            self.append_display(next_token);
-                            self.output.push(' ');
-                            i += 2; // Skip colon
-
-                            // Format the pattern after colon
-                            if let Some(pattern_node) = children.get(i)
-                                && let Some(pattern_token) = &pattern_node.token
-                                && {
-                                    self.append_comments_before(pattern_node, 0);
-                                    true
-                                }
-                                && let mq_syntax::TokenKind::Ident(pattern_name) = &pattern_token.kind
-                            {
-                                self.output.push_str(pattern_name);
-                            }
-                        }
-                    }
-                    _ => {
-                        self.append_display(token);
-                        i += 1;
-                        continue;
-                    }
+            match &child.kind {
+                mq_syntax::CstNodeKind::Pattern { .. } | mq_syntax::CstNodeKind::OrPattern { .. } => {
+                    self.format_sub_pattern(child, 0);
                 }
+                _ => match &child.token {
+                    Some(token) if matches!(token.kind, mq_syntax::TokenKind::Comma) => self.output.push_str(", "),
+                    Some(token) if matches!(token.kind, mq_syntax::TokenKind::Colon) => self.output.push_str(": "),
+                    _ => self.append_display(child),
+                },
             }
-
-            child.children().for_each(|gc| {
-                self.format_node(gc, 0);
-            });
-
-            i += 1;
         }
     }
 

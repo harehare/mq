@@ -575,6 +575,15 @@ process();"#,
 )]
 #[case::comment_before_match_end("match (x) do | _: 1 # c\n end", "match (x) do | _: 1 # c\nend\n")]
 #[case::comment_before_qualified("m # c\n::f(1)", "m # c\n  ::f(1)\n")]
+#[case::try_catch_do("try do f() catch do 1 end", "try do f() catch do 1 end")]
+#[case::try_catch_do_with_binder("try do f() catch(e) do e", "try do f() catch(e) do e")]
+#[case::try_catch_do_multiline("try do\n  f()\ncatch do\n  1\nend", "try do\n  f()\ncatch do\n  1\nend\n")]
+#[case::dict_pattern_nested("let {a: {b: [c, ..d]}, e} = x", "let {a: {b: [c, ..d]}, e} = x")]
+#[case::dict_pattern_literals("let {a: 1, b: \"s\", c: :string} = x", "let {a: 1, b: \"s\", c: :string} = x")]
+#[case::dict_pattern_or("let {a: 1 || 2} = x", "let {a: 1 || 2} = x")]
+#[case::array_pattern_dict("let [{a}, {b: c}] = x", "let [{a}, {b: c}] = x")]
+#[case::array_pattern_string_and_or("let [1 || 2, \"s\"] = x", "let [1 || 2, \"s\"] = x")]
+#[case::comment_in_or_pattern("let [1 || # c\n 2] = x", "let [1 || # c\n2] = x\n")]
 #[case::comment_multiline(
     "let x = 1\n# multiline comment\n| let y = 2",
     "let x = 1\n# multiline comment\n| let y = 2\n"
