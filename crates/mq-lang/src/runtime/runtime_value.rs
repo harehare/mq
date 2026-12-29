@@ -735,9 +735,15 @@ impl RuntimeValue {
     /// If a selector is present, returns the selected child node.
     #[inline(always)]
     pub fn markdown_node(&self) -> Option<Node> {
+        self.markdown_node_ref().map(Cow::into_owned)
+    }
+
+    /// [`Self::markdown_node`] without copying the node and its children, for reading it.
+    #[inline(always)]
+    pub(crate) fn markdown_node_ref(&self) -> Option<Cow<'_, Node>> {
         match self {
-            RuntimeValue::Markdown(n, Some(sel)) => n.find_at_index(sel.index_value()),
-            RuntimeValue::Markdown(n, _) => Some((**n).clone()),
+            RuntimeValue::Markdown(n, Some(sel)) => n.find_at_index(sel.index_value()).map(Cow::Owned),
+            RuntimeValue::Markdown(n, _) => Some(Cow::Borrowed(n)),
             _ => None,
         }
     }
