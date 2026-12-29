@@ -8,7 +8,7 @@ use super::block;
 use super::flavor::Flavor;
 use super::inline::{self, Document};
 use super::resolve::{self, ReferenceLabels, References};
-use super::tree::{Block, FencedBlock, InlineBlock, InlineKind, InlineSource, ListBlock, TableItem};
+use super::tree::{Block, CellText, FencedBlock, InlineBlock, InlineKind, ListBlock, TableItem};
 use crate::node::{Code, Node, TableAlignKind};
 use rustc_hash::FxHashMap;
 
@@ -411,13 +411,14 @@ impl Html {
             })
             .unwrap_or_default();
 
-        let mut rows: Vec<Vec<&Option<InlineSource>>> = Vec::new();
+        let mut rows: Vec<Vec<&Option<CellText>>> = Vec::new();
         for item in items {
-            if let TableItem::Cell { row, source, .. } = item {
-                if rows.len() <= *row {
+            if let TableItem::Cell { row, text, .. } = item {
+                let row = *row as usize;
+                if rows.len() <= row {
                     rows.resize_with(row + 1, Vec::new);
                 }
-                rows[*row].push(source);
+                rows[row].push(text);
             }
         }
 
@@ -450,8 +451,9 @@ impl Html {
                     TableAlignKind::None => {}
                 }
                 self.out.push('>');
-                if let Some(Some(source)) = row.get(column) {
-                    let nodes = inline::parse(source, self.document()).unwrap_or_default();
+                if let Some(Some(text)) = row.get(column) {
+                    let source = text.clone().into_source();
+                    let nodes = inline::parse(&source, self.document()).unwrap_or_default();
                     self.inlines(&nodes);
                 }
                 self.out.push_str(&format!("</{tag}>"));

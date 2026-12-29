@@ -287,12 +287,36 @@ pub(super) struct Item {
     pub(super) content_end: Point,
 }
 
+/// The content of a table cell. A table has many, so its [`InlineSource`] is only built when parsed.
+#[derive(Clone)]
+pub(super) struct CellText {
+    pub(super) text: Box<str>,
+    /// Where the content starts in the document.
+    pub(super) start: Point,
+}
+
+impl CellText {
+    pub(super) fn into_source(self) -> InlineSource {
+        let mut source = InlineSource {
+            text: self.text.into_string(),
+            lines: SmallVec::from_iter([LineStart {
+                offset: 0,
+                point: self.start,
+            }]),
+            table: true,
+            non_ascii: None,
+        };
+        source.index_lines();
+        source
+    }
+}
+
 pub(super) enum TableItem {
     Cell {
-        row: usize,
-        column: usize,
+        row: u32,
+        column: u32,
         position: Position,
-        source: Option<InlineSource>,
+        text: Option<CellText>,
     },
     Align {
         align: Vec<TableAlignKind>,

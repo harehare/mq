@@ -220,14 +220,14 @@ fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Resu
                             row,
                             column,
                             position,
-                            source,
+                            text,
                         } => Node::TableCell(TableCell {
-                            values: match source {
-                                Some(source) => inline::parse(&source, doc)?,
+                            values: match text {
+                                Some(text) => inline::parse(&text.into_source(), doc)?,
                                 None => Vec::new(),
                             },
-                            column: saturating_u32(column),
-                            row: saturating_u32(row),
+                            column,
+                            row,
                             position: Some(position),
                         }),
                         TableItem::Align { align, position } => Node::TableAlign(TableAlign {

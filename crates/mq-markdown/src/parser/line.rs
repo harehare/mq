@@ -60,8 +60,6 @@ pub(super) struct Line<'a> {
     pub(super) text: &'a str,
     /// Byte offset of the line in the document.
     pub(super) base: usize,
-    /// The tabs of the line, to compute columns without scanning the line again.
-    pub(super) stops: &'a [TabStop],
     pub(super) number: u32,
     /// Columns left over from a tab that a container consumed only in part. They count as leading
     /// whitespace of `text`.
@@ -69,10 +67,11 @@ pub(super) struct Line<'a> {
     /// How many bytes of `text` are leading spaces and tabs, so that deeply indented lines in nested
     /// containers are not scanned again by every container.
     pub(super) ws: u32,
-    /// For `*`, `-` and `_`: one past the offset in the line of the last byte that is neither that
-    /// character, nor a space or tab, or 0 if there is none. A thematic break is a run of one of them
-    /// and whitespace to the end of the line, so this tells at once, from any offset, that it is not.
-    pub(super) others: [u32; 3],
+    /// The offset in the line from which only whitespace and its last other byte follow. A thematic
+    /// break cannot start before it.
+    pub(super) run_start: u32,
+    /// Whether the line has a tab, without which a column is an offset.
+    pub(super) tabbed: bool,
     /// Line terminator that follows `text`.
     pub(super) eol: Eol,
     /// Whether this is the last line of the document.
@@ -125,7 +124,10 @@ impl<'a> Line<'a> {
 
     /// The zero-based visual column of the byte at `offset` in the line.
     fn visual_column(&self, offset: usize) -> usize {
-        tab_adjusted_column(self.stops, self.base + offset, offset)
+        if !self.tabbed {
+            return offset;
+        }
+        tab_adjusted_column(&self.source.stops, self.base, offset)
     }
 
     /// The leading whitespace.
@@ -191,13 +193,14 @@ pub(super) struct TabStop {
     after: usize,
 }
 
-/// The column of the byte at `at` in the document: counted from the last tab before it, or `offset` if none.
-/// `stops` is sorted by `at`.
-fn tab_adjusted_column(stops: &[TabStop], at: usize, offset: usize) -> usize {
+/// The column of the byte at `offset` in the line starting at `base`: counted from the last tab before
+/// it on that line, or `offset` if none. `stops` holds every tab of the document, sorted by `at`.
+fn tab_adjusted_column(stops: &[TabStop], base: usize, offset: usize) -> usize {
+    let at = base + offset;
     let passed = stops.partition_point(|stop| stop.at < at);
     match passed.checked_sub(1).map(|index| stops[index]) {
-        Some(stop) => stop.after + (at - stop.at - 1),
-        None => offset,
+        Some(stop) if stop.at >= base => stop.after + (at - stop.at - 1),
+        _ => offset,
     }
 }
 
@@ -278,28 +281,17 @@ pub(super) fn leading_ws(text: &str) -> usize {
     text.bytes().take_while(|byte| matches!(byte, b' ' | b'\t')).count()
 }
 
-/// The `Line::others` of `text`. Scans from the end, where the first ordinary byte settles all three.
-fn last_others(text: &str) -> [u32; 3] {
-    let mut last = [0; 3];
-    let mut settled = [false; 3];
-    for (index, byte) in text.bytes().enumerate().rev() {
-        let others: [bool; 3] = match byte {
-            b' ' | b'\t' => continue,
-            b'*' => [false, true, true],
-            b'-' => [true, false, true],
-            b'_' => [true, true, false],
-            _ => [true; 3],
-        };
-        for marker in 0..3 {
-            if others[marker] && !settled[marker] {
-                (last[marker], settled[marker]) = (to_u32(index + 1), true);
-            }
-        }
-        if settled == [true; 3] {
-            break;
-        }
-    }
-    last
+/// The `Line::run_start` of `text`.
+fn run_start(text: &str) -> u32 {
+    let mut bytes = text
+        .bytes()
+        .enumerate()
+        .rev()
+        .filter(|(_, byte)| !matches!(byte, b' ' | b'\t'));
+    let Some((_, last)) = bytes.next() else {
+        return 0;
+    };
+    to_u32(bytes.find(|&(_, byte)| byte != last).map_or(0, |(index, _)| index + 1))
 }
 
 /// Splits `src` into lines on `\n`, `\r\n` and `\r`. A trailing terminator does not add a line.
@@ -312,7 +304,6 @@ pub(super) fn split_lines<'a>(source: &'a Source<'a>) -> Vec<Line<'a>> {
     let mut next_stop = 0;
     let mut line = |number: usize, start: usize, end: usize, eol: Eol| {
         let text = &src[start..end];
-        // The tabs between `start` and `end`.
         let first = next_stop;
         while stops.get(next_stop).is_some_and(|stop| stop.at < end) {
             next_stop += 1;
@@ -320,12 +311,12 @@ pub(super) fn split_lines<'a>(source: &'a Source<'a>) -> Vec<Line<'a>> {
         Line {
             source,
             text,
-            stops: &stops[first..next_stop],
             base: start,
             number: to_u32(number),
             pad: 0,
             ws: to_u32(leading_ws(text)),
-            others: last_others(text),
+            run_start: run_start(text),
+            tabbed: next_stop > first,
             eol,
             eof: end + eol.as_str().len() == bytes.len(),
             item_end: false,
@@ -389,15 +380,14 @@ mod tests {
             prop_assert_eq!(extra_bytes(&bytes[..offset]), extra_bytes(&bytes[..at]) + extra_bytes(&bytes[at..offset]));
         }
 
-        /// `others[m]` is one past the last byte that is neither marker `m` nor whitespace.
+        /// From `run_start` on there is only whitespace and one other byte, and not from before it.
         #[test]
-        fn last_others_finds_the_last_byte_that_is_not_the_marker(text in "[-*_ \ta\u{e9}]{0,16}") {
-            let expected = (*b"*-_").map(|marker| {
-                text.bytes()
-                    .rposition(|byte| !matches!(byte, b' ' | b'\t') && byte != marker)
-                    .map_or(0, |index| to_u32(index + 1))
+        fn run_start_begins_the_trailing_run(text in "[-*_ \ta\u{e9}]{0,16}") {
+            let last = text.bytes().rfind(|byte| !matches!(byte, b' ' | b'\t'));
+            let expected = last.and_then(|last| {
+                text.bytes().rposition(|byte| !matches!(byte, b' ' | b'\t') && byte != last)
             });
-            prop_assert_eq!(last_others(&text), expected);
+            prop_assert_eq!(run_start(&text), expected.map_or(0, |index| to_u32(index + 1)));
         }
 
         /// Lines and their tabs cover the source exactly, whatever the terminators.
@@ -409,7 +399,6 @@ mod tests {
             prop_assert_eq!(&joined, &src);
             prop_assert!(lines.iter().all(|line| !line.text.contains(['\r', '\n'])));
             prop_assert!(lines.iter().all(|line| src[line.base..].starts_with(line.text)));
-            prop_assert_eq!(lines.iter().map(|line| line.stops.len()).sum::<usize>(), src.matches('\t').count());
             let columns: Vec<usize> = source.stops.iter().map(|stop| stop.after).collect();
             let mut expected = Vec::new();
             let mut column = 0;
@@ -427,16 +416,20 @@ mod tests {
         }
 
         #[test]
-        fn tab_adjusted_column_counts_from_the_last_tab(src in "[a\t\u{e9}\u{1f600}]{0,24}", at in 0usize..32) {
+        fn tab_adjusted_column_counts_from_the_last_tab_of_the_line(
+            src in "[a\t\u{e9}\u{1f600}]{0,24}", base in 0usize..32, at in 0usize..32,
+        ) {
             let stops = tab_stops(&src);
             let at = at.min(src.len());
-            let column = tab_adjusted_column(&stops, at, at);
-            match src.as_bytes()[..at].iter().rposition(|byte| *byte == b'\t') {
+            let base = base.min(at);
+            let column = tab_adjusted_column(&stops, base, at - base);
+            match src.as_bytes()[base..at].iter().rposition(|byte| *byte == b'\t') {
                 Some(tab) => {
+                    let tab = base + tab;
                     let stop = stops.iter().find(|stop| stop.at == tab).unwrap();
                     prop_assert_eq!(column, stop.after + (at - tab - 1));
                 }
-                None => prop_assert_eq!(column, at),
+                None => prop_assert_eq!(column, at - base),
             }
         }
     }
@@ -490,13 +483,13 @@ mod proofs {
         kani::assume(stops[0].at < stops[1].at && stops[1].at < stops[2].at);
         // Bounded so that `after + (at - stop.at - 1)` stays within a document's size.
         kani::assume(stops.iter().all(|stop| stop.at < 1 << 32 && stop.after < 1 << 32));
-        let (at, offset): (usize, usize) = (kani::any(), kani::any());
-        kani::assume(at < 1 << 32 && offset < 1 << 32);
-        let column = tab_adjusted_column(&stops, at, offset);
-        if let Some(stop) = stops.iter().rev().find(|stop| stop.at < at) {
-            assert_eq!(column, stop.after + (at - stop.at - 1));
-        } else {
-            assert_eq!(column, offset);
+        let (base, offset): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(base < 1 << 31 && offset < 1 << 31);
+        let at = base + offset;
+        let column = tab_adjusted_column(&stops, base, offset);
+        match stops.iter().rev().find(|stop| stop.at < at) {
+            Some(stop) if stop.at >= base => assert_eq!(column, stop.after + (at - stop.at - 1)),
+            _ => assert_eq!(column, offset),
         }
     }
 

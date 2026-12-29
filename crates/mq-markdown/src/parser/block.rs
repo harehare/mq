@@ -387,17 +387,13 @@ fn offset_in(parent: &str, child: &str) -> usize {
 /// Whether the rest of `line` after `indent` bytes is a thematic break.
 fn is_thematic_break(line: &Line<'_>, indent: usize) -> bool {
     let rest = &line.text[indent..];
-    let marker = match rest.as_bytes().first() {
-        Some(b'*') => 0,
-        Some(b'-') => 1,
-        Some(b'_') => 2,
-        _ => return false,
+    let Some(&marker @ (b'*' | b'-' | b'_')) = rest.as_bytes().first() else {
+        return false;
     };
     // Anything else after this point rules it out without looking at the rest of the line.
-    if line.others[marker] as usize > line.column() + indent {
+    if (line.run_start as usize) > line.column() + indent {
         return false;
     }
-    let marker = rest.as_bytes()[0];
     rest.bytes().filter(|&byte| byte == marker).take(3).count() == 3
 }
 
