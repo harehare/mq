@@ -426,9 +426,14 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
 
     // Cells carried down from a `rowspan` in an earlier row: column index -> (content, rows left).
     let mut rowspan_carry: FxHashMap<usize, (String, usize)> = FxHashMap::default();
-    let body_rows = rows
+    let mut body_rows = rows
         .map(|row| expand_data_row_cells(row, &mut rowspan_carry))
         .collect::<miette::Result<Vec<_>>>()?;
+    // GFM allows short rows. Padding them would grow the output with rows times columns.
+    for (row, _) in &mut body_rows {
+        let len = row.iter().rposition(|cell| !cell.is_empty()).map_or(0, |last| last + 1);
+        row.truncate(len);
+    }
 
     // `colspan` padding doesn't widen the table, since a `colspan` can exceed the real columns.
     let column_count = body_rows
@@ -458,13 +463,7 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
 
     for (row_cells, _) in &body_rows {
         markdown_table.push_str("| ");
-        for cell_idx in 0..column_count {
-            if let Some(cell_content) = row_cells.get(cell_idx) {
-                markdown_table.push_str(cell_content);
-            }
-            markdown_table.push_str(" | ");
-        }
-        markdown_table.truncate(markdown_table.len() - 3);
+        markdown_table.push_str(&row_cells.join(" | "));
         markdown_table.push_str(" |\n");
     }
     let table_md = markdown_table.trim_end_matches('\n').to_string();

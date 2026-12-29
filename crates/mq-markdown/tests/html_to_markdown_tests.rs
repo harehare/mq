@@ -856,7 +856,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_with_empty_cells(
     "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td></td><td>C2</td></tr><tr><td>D1</td><td></td></tr></tbody></table>",
     ConversionOptions::default(),
-    "| H1 | H2 |\n|---|---|\n|  | C2 |\n| D1 |  |"
+    "| H1 | H2 |\n|---|---|\n|  | C2 |\n| D1 |"
 )]
 #[case::table_header_cell_empty(
     "<table><thead><tr><th></th><th>H2</th></tr></thead><tbody><tr><td>C1</td><td>C2</td></tr></tbody></table>",
@@ -876,7 +876,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_row_with_fewer_cells_than_header(
     "<table><thead><tr><th>H1</th><th>H2</th><th>H3</th></tr></thead><tbody><tr><td>C1</td><td>C2</td></tr></tbody></table>",
     ConversionOptions::default(),
-    "| H1 | H2 | H3 |\n|---|---|---|\n| C1 | C2 |  |"
+    "| H1 | H2 | H3 |\n|---|---|---|\n| C1 | C2 |"
 )]
 #[case::table_row_with_more_cells_than_header(
     "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td>C1</td><td>C2</td><td>C3</td></tr></tbody></table>",
@@ -886,7 +886,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_colspan_wider_than_table(
     "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td colspan=\"50\">C1</td></tr></tbody></table>",
     ConversionOptions::default(),
-    "| H1 | H2 |\n|---|---|\n| C1 |  |"
+    "| H1 | H2 |\n|---|---|\n| C1 |"
 )]
 #[case::table_with_colspan_padded_with_empty_cells(
     "<table><thead><tr><th colspan=\"2\">H</th></tr></thead><tbody><tr><td>A</td><td>B</td></tr></tbody></table>",
@@ -1750,7 +1750,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
         "</tbody></table>"
     ),
     ConversionOptions::default(),
-    "| A | B | C |\n|---|---|---|\n| R1 | wide |  |\n| R1 | x | y |"
+    "| A | B | C |\n|---|---|---|\n| R1 | wide |\n| R1 | x | y |"
 )]
 #[case::nested_table_falls_back_to_raw_html(
     "<table><tr><td>outer<table><tr><td>inner</td></tr></table></td></tr></table>",
@@ -2309,11 +2309,8 @@ fn test_json_ld_front_matter_ignores_visibility(#[case] content: &str) {
 }
 
 #[rstest]
-#[case::beyond_header("<td>Lee</td><td></td>", "| Name |  |\n|---|---|\n| Lee |  |")]
-#[case::after_colspan(
-    r#"<td colspan="2">Lee</td><td></td>"#,
-    "| Name |  |  |\n|---|---|---|\n| Lee |  |  |"
-)]
+#[case::beyond_header("<td>Lee</td><td></td>", "| Name |  |\n|---|---|\n| Lee |")]
+#[case::after_colspan(r#"<td colspan="2">Lee</td><td></td>"#, "| Name |  |  |\n|---|---|---|\n| Lee |")]
 #[case::colspan_padding(r#"<td colspan="3">Lee</td>"#, "| Name |\n|---|\n| Lee |")]
 fn test_explicit_blank_cells_keep_their_column(#[case] cells: &str, #[case] expected: &str) {
     let html = format!("<table><thead><tr><th>Name</th></tr></thead><tbody><tr>{cells}</tr></tbody></table>");
@@ -2367,4 +2364,18 @@ fn test_invisible_cell_keeps_its_column(#[case] row: &str) {
     let html = format!("<table><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody>{row}</tbody></table>");
     let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
     assert_eq!(md.trim(), "| Name | Status |\n|---|---|\n|  | Approved |");
+}
+
+#[rstest]
+#[case::wide_header("th", "td")]
+#[case::wide_body_row("td", "th")]
+fn test_table_size_does_not_grow_with_rows_times_columns(#[case] wide: &str, #[case] narrow: &str) {
+    let html = format!(
+        "<table><tr><{narrow}>a</{narrow}></tr><tr>{}</tr>{}</table>",
+        format!("<{wide}>x</{wide}>").repeat(500),
+        "<tr><td>y</td></tr>".repeat(500),
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert!(md.len() < html.len(), "{} bytes", md.len());
+    assert_eq!(md.lines().last(), Some("| y |"));
 }
