@@ -6,6 +6,8 @@ pub mod assign_to_immutable;
 pub mod bare_pipe_in_branch;
 /// The `deprecated_function_call` rule.
 pub mod deprecated_function_call;
+/// The `duplicate_dict_key` rule.
+pub mod duplicate_dict_key;
 /// The `duplicate_import` rule.
 pub mod duplicate_import;
 /// The `duplicate_match_arm` rule.
@@ -40,6 +42,7 @@ pub fn all() -> Vec<Box<dyn LintRule>> {
         Box::new(infinite_loop::InfiniteLoop),
         Box::new(deprecated_function_call::DeprecatedFunctionCall),
         Box::new(duplicate_match_arm::DuplicateMatchArm),
+        Box::new(duplicate_dict_key::DuplicateDictKey),
         Box::new(duplicate_import::DuplicateImport),
         Box::new(shadow_variable::ShadowVariable),
         Box::new(missing_else_in_expr::MissingElseInExpr),

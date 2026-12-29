@@ -133,6 +133,7 @@ config.complexity.max_interpolation_exprs = 4;
 | `unreachable_code`      | error    |         | Code following `break`/`continue` that can never execute                       |
 | `infinite_loop`         | warn     |         | `loop` body without a `break`                                                  |
 | `duplicate_match_arm`   | error    |         | Same pattern appears more than once in a `match`                               |
+| `duplicate_dict_key`    | warn     |         | Same key appears more than once in a dict literal, so only the last value is kept |
 | `shadow_variable`       | warn     |         | Variable re-declared in an inner scope with the same name as an outer variable |
 | `missing_else_in_expr`  | warn     |         | `if` expression with no `else` branch (evaluates to `none` on false)           |
 | `always_true_condition` | warn     |         | `if` condition is a literal `true` or `false`                                  |
