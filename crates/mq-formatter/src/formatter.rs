@@ -310,6 +310,8 @@ impl Formatter {
             // For CallDynamic, all nodes are output again, so do not output a newline here.
             mq_syntax::CstNodeKind::Token
                 | mq_syntax::CstNodeKind::BinaryOp { .. }
+                // `format_binary_op` writes them before the operator.
+                | mq_syntax::CstNodeKind::Assign { .. }
                 | mq_syntax::CstNodeKind::End
                 | mq_syntax::CstNodeKind::Do
                 | mq_syntax::CstNodeKind::CallDynamic { .. }
@@ -576,8 +578,9 @@ impl Formatter {
             if after_newline && !is_multiline && !has_comment {
                 self.append_newline();
             }
-        } else {
-            self.format_node(last, indent_level);
+        } else if let Some(token) = &last.token {
+            // Not `format_node`, which would write the comments again.
+            self.append_display(token);
         }
     }
 
@@ -1108,6 +1111,7 @@ impl Formatter {
 
         if let (Some(eq_token), Some(default)) = (eq_token, default) {
             self.append_space();
+            self.append_comments_before(eq_token, indent_level);
             self.append_display(eq_token);
             self.append_space();
             if matches!(default.kind, mq_syntax::CstNodeKind::Selector { .. }) {
@@ -1133,6 +1137,7 @@ impl Formatter {
         };
 
         if let Some(colon) = colon_or_do {
+            self.append_comments_before(colon, indent_level);
             self.append_display(colon);
             self.append_space();
         } else if !body.has_new_line() {
@@ -1168,6 +1173,7 @@ impl Formatter {
         }
 
         if let Some(colon) = colon_or_do {
+            self.append_comments_before(colon, indent_level);
             self.append_display(colon);
             self.append_space();
         } else if !body.has_new_line() {
@@ -1251,8 +1257,12 @@ impl Formatter {
             if i == remaining_children.len() - 1 && matches!(child.kind, mq_syntax::CstNodeKind::End) {
                 // Add newline before end for multiline match
                 if is_multiline {
-                    self.append_newline();
-                    self.append_indent(end_indent_level);
+                    if child.leading_trivia.iter().any(|trivia| trivia.is_comment()) {
+                        self.append_comments_before(child, end_indent_level);
+                    } else {
+                        self.append_newline();
+                        self.append_indent(end_indent_level);
+                    }
                     self.output.push_str("end");
                     continue;
                 }
@@ -1287,8 +1297,9 @@ impl Formatter {
 
         self.format_node(pattern, 0);
 
-        if if_token.is_some() {
+        if let Some(if_token) = if_token {
             self.append_space();
+            self.append_comments_before(if_token, indent_level + 1);
             self.output.push_str("if ");
             for expr in guard_args.iter().flatten() {
                 self.format_node(expr, 0);
@@ -1296,6 +1307,7 @@ impl Formatter {
         }
 
         if let Some(token) = colon.token.as_ref() {
+            self.append_comments_before(colon, indent_level);
             self.append_display(token);
             self.append_space();
         }
@@ -1376,6 +1388,8 @@ impl Formatter {
 
     fn format_array_pattern(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>) {
         for child in node.children() {
+            self.append_comments_before(child, 0);
+
             match &child.kind {
                 mq_syntax::CstNodeKind::Token => {
                     if let Some(token) = &child.token {
@@ -1400,6 +1414,7 @@ impl Formatter {
 
         while i < children.len() {
             let child = &children[i];
+            self.append_comments_before(child, 0);
 
             if let Some(token) = &child.token {
                 match &token.kind {
@@ -1416,6 +1431,7 @@ impl Formatter {
                             && let Some(next_token) = &next.token
                             && matches!(next_token.kind, mq_syntax::TokenKind::Colon)
                         {
+                            self.append_comments_before(next, 0);
                             self.append_display(next_token);
                             self.output.push(' ');
                             i += 2; // Skip colon
@@ -1423,6 +1439,10 @@ impl Formatter {
                             // Format the pattern after colon
                             if let Some(pattern_node) = children.get(i)
                                 && let Some(pattern_token) = &pattern_node.token
+                                && {
+                                    self.append_comments_before(pattern_node, 0);
+                                    true
+                                }
                                 && let mq_syntax::TokenKind::Ident(pattern_name) = &pattern_token.kind
                             {
                                 self.output.push_str(pattern_name);
@@ -1521,6 +1541,18 @@ impl Formatter {
                     self.output.push('\n');
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// For the places which write a token themselves: writes the comments before it, which
+    /// would otherwise be lost. A comment ends its line, so the token starts a new one.
+    fn append_comments_before(&mut self, node: &mq_syntax::Shared<mq_syntax::CstNode>, indent_level: usize) {
+        if node.leading_trivia.iter().any(|trivia| trivia.is_comment()) {
+            self.append_leading_trivia(node, indent_level);
+
+            if self.output.ends_with('\n') {
+                self.append_indent(indent_level);
             }
         }
     }
@@ -1779,6 +1811,19 @@ impl Formatter {
             ..
         } = &**node
         {
+            // The other kinds write their comments below.
+            if !matches!(
+                token.kind,
+                mq_syntax::TokenKind::Comma
+                    | mq_syntax::TokenKind::SemiColon
+                    | mq_syntax::TokenKind::Pipe
+                    | mq_syntax::TokenKind::RParen
+                    | mq_syntax::TokenKind::LBracket
+                    | mq_syntax::TokenKind::LParen
+            ) {
+                self.append_comments_before(node, indent_level);
+            }
+
             match token.kind {
                 mq_syntax::TokenKind::Comma => {
                     if node.has_new_line() {

@@ -561,6 +561,20 @@ process();"#,
 #[case::comment_trims_trailing_spaces("# comment   \nlet x = 1", "# comment\nlet x = 1\n")]
 #[case::comment_keeps_leading_spaces_before_close("[\n  1,\n  #   c\n]", "[\n  1,\n  #   c\n]\n")]
 #[case::comment_inline("let x = 1 # inline comment", "let x = 1 # inline comment")]
+#[case::comment_before_assign("x # c\n = 1", "x # c\n = 1\n")]
+#[case::comment_before_let("let x # c\n = 1 | x", "let x # c\n   = 1 | x\n")]
+#[case::comment_before_def_colon("def f(a) # c\n: a;", "def f(a) # c\n  : a;\n")]
+#[case::comment_before_param_default("def f(a # c\n = 1): a;", "def f(a # c\n= 1): a;\n")]
+#[case::comment_before_index_close("a[0 # c\n]", "a[0 # c\n  ]\n")]
+#[case::comment_before_array_close("[1, 2 # c\n]", "[1, 2 # c\n]\n")]
+#[case::comment_before_dict_pattern("let { # c\na: b} = x", "let { # c\na: b} = x\n")]
+#[case::comment_before_array_pattern_rest("let [a, # c\n..r] = x", "let [a, # c\n..r] = x\n")]
+#[case::comment_before_match_guard(
+    "match (x) do | a # c\n if (a > 1): a end",
+    "match (x) do | a # c\n  if (a > 1): a end\n"
+)]
+#[case::comment_before_match_end("match (x) do | _: 1 # c\n end", "match (x) do | _: 1 # c\nend\n")]
+#[case::comment_before_qualified("m # c\n::f(1)", "m # c\n  ::f(1)\n")]
 #[case::comment_multiline(
     "let x = 1\n# multiline comment\n| let y = 2",
     "let x = 1\n# multiline comment\n| let y = 2\n"
