@@ -23,6 +23,7 @@ rustc-hash = {workspace = true}
 scraper = {workspace = true, optional = true}
 serde = {workspace = true, features = ["derive"], optional = true}
 serde_json = {workspace = true, optional = true}
+smallvec = {workspace = true}
 smol_str = {workspace = true}
 unicode-id = {workspace = true}
 unicode-width = {workspace = true}

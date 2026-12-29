@@ -297,7 +297,13 @@ fn inline_block(block: InlineBlock, doc: Document<'_>, nodes: &mut Vec<Node>) ->
 /// Emits one flat `Node::List` per item, followed by the items of its nested lists one level deeper.
 fn list_nodes(list: ListBlock, level: Level, doc: Document<'_>, nodes: &mut Vec<Node>) -> Result<(), MdxError> {
     for (index, item) in list.items.into_iter().enumerate() {
-        let (nested, others): (Vec<_>, Vec<_>) = item.children.into_iter().partition(|b| matches!(b, Block::List(_)));
+        let is_list = |block: &Block| matches!(block, Block::List(_));
+        // Most items have no nested list, and then need no second `Vec`.
+        let (nested, others): (Vec<_>, Vec<_>) = if item.children.iter().any(is_list) {
+            item.children.into_iter().partition(is_list)
+        } else {
+            (Vec::new(), item.children)
+        };
         let mut values = Vec::new();
         flatten(others, doc, &mut values)?;
         let position = match (

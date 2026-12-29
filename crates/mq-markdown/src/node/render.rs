@@ -59,7 +59,7 @@ impl Node {
                 // Lines after the first are indented to the content of the item, whatever column they
                 // had in the source, which is not reliable after an escape.
                 let content = render_values_block(values, options, theme);
-                let content = indent_continuation(&content, prefix_width);
+                let content = indent_continuation(content, prefix_width);
                 let (ms, me) = &theme.list_marker;
                 format!(
                     "{}{}{}{} {}{}",
@@ -164,7 +164,7 @@ impl Node {
                 format!(
                     "[^{}]: {}",
                     escape_brackets(ident),
-                    indent_continuation(&render_values_block(values, options, theme), 4)
+                    indent_continuation(render_values_block(values, options, theme), 4)
                 )
             }
             Self::FootnoteRef(inner) => {
@@ -374,7 +374,7 @@ impl Node {
                     let children = if mdx_jsx_flow_element.children.iter().any(has_multiline_expression) {
                         children
                     } else {
-                        indent_continuation(&format!("  {}", children), 2)
+                        indent_continuation(format!("  {}", children), 2)
                     };
                     format!("<{name}{attributes}>{eol}{children}{eol}</{name}>")
                 }
@@ -608,9 +608,9 @@ pub(crate) fn indent_lines(content: &str, width: usize) -> String {
 }
 
 /// Indents every line after the first by `width` spaces, except empty ones.
-fn indent_continuation(content: &str, width: usize) -> String {
+fn indent_continuation(content: String, width: usize) -> String {
     let Some((first, rest)) = content.split_once('\n') else {
-        return content.to_string();
+        return content;
     };
     let pad = " ".repeat(width);
     let mut result = String::with_capacity(content.len() + width * 2);
@@ -829,58 +829,51 @@ pub(crate) fn render_before(
 pub(crate) fn render_values(values: &[Node], options: &RenderOptions, theme: &ColorTheme<'_>) -> String {
     let mut pre_position: Option<Position> = None;
     let mut previous: Option<String> = None;
+    let mut result = String::new();
     let eol = options.line_ending.as_str();
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            let raw = render_before(
-                value,
-                &values[..index],
-                previous.as_deref(),
-                values.get(index + 1),
-                options,
-                theme,
-            );
-            let rendered = || raw.as_str();
-            if let Some(pos) = value.position() {
-                let new_line_count = pre_position
-                    .as_ref()
-                    .map(|p: &Position| pos.start.line.saturating_sub(p.end.line))
-                    .unwrap_or_default();
 
-                let space = if new_line_count > 0
-                    && pre_position
-                        .as_ref()
-                        .map(|p| pos.start.line > p.end.line)
-                        .unwrap_or_default()
-                {
-                    " ".repeat(pos.start.column.saturating_sub(1) as usize)
-                } else {
-                    "".to_string()
-                };
-
-                pre_position = Some(pos);
-
-                let piece = if space.is_empty() {
-                    format!("{}{}", eol.repeat(new_line_count as usize), rendered())
-                } else {
-                    format!(
-                        "{}{}",
-                        eol.repeat(new_line_count as usize),
-                        rendered().lines().map(|line| format!("{}{}", space, line)).join(eol)
-                    )
-                };
-                previous = Some(raw);
-                piece
+    for (index, value) in values.iter().enumerate() {
+        let raw = render_before(
+            value,
+            &values[..index],
+            previous.as_deref(),
+            values.get(index + 1),
+            options,
+            theme,
+        );
+        if let Some(pos) = value.position() {
+            let new_line_count = pre_position
+                .as_ref()
+                .map(|p| pos.start.line.saturating_sub(p.end.line))
+                .unwrap_or_default();
+            let indent = if new_line_count > 0 {
+                pos.start.column.saturating_sub(1) as usize
             } else {
-                pre_position = None;
-                let piece = raw.clone();
-                previous = Some(raw);
-                piece
+                0
+            };
+
+            result.extend(std::iter::repeat_n(eol, new_line_count as usize));
+            if indent == 0 {
+                result.push_str(&raw);
+            } else {
+                let space = " ".repeat(indent);
+                for (line_index, line) in raw.lines().enumerate() {
+                    if line_index > 0 {
+                        result.push_str(eol);
+                    }
+                    result.push_str(&space);
+                    result.push_str(line);
+                }
             }
-        })
-        .collect::<String>()
+            pre_position = Some(pos);
+        } else {
+            pre_position = None;
+            result.push_str(&raw);
+        }
+        previous = Some(raw);
+    }
+
+    result
 }
 
 /// The number of line endings to write before `node` after `previous`, raised to a blank line where
@@ -1599,7 +1592,7 @@ mod tests {
     #[case::empty_lines_untouched("a\n\nb", 2, "a\n\n  b")]
     #[case::first_line_never_indented("  a\nb", 3, "  a\n   b")]
     fn test_indent_continuation(#[case] content: &str, #[case] width: usize, #[case] expected: &str) {
-        assert_eq!(indent_continuation(content, width), expected);
+        assert_eq!(indent_continuation(content.to_string(), width), expected);
     }
 
     #[rstest]

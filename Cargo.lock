@@ -2618,6 +2618,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
+ "smallvec",
  "smol_str",
  "unicode-id",
  "unicode-width 0.2.3",
