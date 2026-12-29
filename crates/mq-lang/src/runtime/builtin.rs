@@ -624,7 +624,7 @@ fn base64_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
         [RuntimeValue::String(s)] => convert::base64(s),
         [RuntimeValue::Bytes(b)] => convert::base64_bytes(b),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::base64(md.value().as_str()).and_then(|b| match b {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -642,7 +642,7 @@ fn base64d_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::base64d(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::base64d(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -660,7 +660,7 @@ fn base64url_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::base64url(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::base64url(md.value().as_str()).and_then(|b| match b {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -678,7 +678,7 @@ fn base64urld_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::base64urld(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::base64urld(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -696,7 +696,7 @@ fn base64d_bytes_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Share
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::base64d_bytes(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| convert::base64d_bytes(md.value().as_str()))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
@@ -714,7 +714,7 @@ fn base64urld_bytes_impl(
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::base64urld_bytes(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| convert::base64urld_bytes(md.value().as_str()))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
@@ -728,7 +728,7 @@ fn md5_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
         [RuntimeValue::String(s)] => convert::md5(s),
         [RuntimeValue::Bytes(b)] => convert::md5_bytes(b),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::md5(md.value().as_str()).and_then(|h| match h {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -748,7 +748,7 @@ fn sha256_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
         [RuntimeValue::String(s)] => convert::sha256(s),
         [RuntimeValue::Bytes(b)] => convert::sha256_bytes(b),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::sha256(md.value().as_str()).and_then(|h| match h {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -768,7 +768,7 @@ fn sha512_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
         [RuntimeValue::String(s)] => convert::sha512(s),
         [RuntimeValue::Bytes(b)] => convert::sha512_bytes(b),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::sha512(md.value().as_str()).and_then(|h| match h {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -1024,7 +1024,7 @@ fn from_hex_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv)
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::from_hex(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| convert::from_hex(md.value().as_str()))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::None] => Ok(RuntimeValue::NONE),
@@ -1276,7 +1276,7 @@ fn html_escape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::html_escape(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::html_escape(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -1295,7 +1295,7 @@ fn html_unescape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Share
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::html_unescape(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::html_unescape(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -1346,7 +1346,7 @@ fn sanitize_html_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Share
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::sanitize_html(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::sanitize_html(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -1365,7 +1365,7 @@ fn strip_tags_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::strip_tags(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::strip_tags(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -1440,7 +1440,7 @@ fn url_encode_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::url_encode(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::url_encode(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -1458,7 +1458,7 @@ fn url_decode_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => convert::url_decode(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| {
                 convert::url_decode(md.value().as_str()).and_then(|o| match o {
                     RuntimeValue::String(s) => Ok(node.update_markdown_value(&s)),
@@ -1483,7 +1483,7 @@ fn to_text_impl(ident: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> R
 fn ends_with_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, env: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(md.value().ends_with(&**s).into()))
             .unwrap_or_else(|| Ok(RuntimeValue::FALSE)),
         [RuntimeValue::String(s1), RuntimeValue::String(s2)] => Ok(s1.ends_with(&**s2).into()),
@@ -1512,7 +1512,7 @@ fn ends_with_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, env: &SharedE
 fn starts_with_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, env: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(md.value().starts_with(&**s).into()))
             .unwrap_or_else(|| Ok(RuntimeValue::FALSE)),
         [RuntimeValue::String(s1), RuntimeValue::String(s2)] => Ok(s1.starts_with(&**s2).into()),
@@ -1542,7 +1542,7 @@ fn regex_match_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
     match args.as_mut_slice() {
         [RuntimeValue::String(s), RuntimeValue::String(pattern)] => match_re(s, pattern),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(pattern)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| match_re(&md.value(), pattern))
             .unwrap_or_else(|| Ok(RuntimeValue::empty_array())),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::empty_array()),
@@ -1564,7 +1564,7 @@ fn regex_match_info_impl(
     match args.as_mut_slice() {
         [RuntimeValue::String(s), RuntimeValue::String(pattern)] => match_details(s, pattern),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(pattern)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| match_details(&md.value(), pattern))
             .unwrap_or_else(|| Ok(RuntimeValue::empty_array())),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::empty_array()),
@@ -1581,7 +1581,7 @@ fn is_regex_match_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Shar
     match args.as_mut_slice() {
         [RuntimeValue::String(s), RuntimeValue::String(pattern)] => is_match_re(s, pattern),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(pattern)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| is_match_re(&md.value(), pattern))
             .unwrap_or_else(|| Ok(RuntimeValue::FALSE)),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::FALSE),
@@ -1609,7 +1609,7 @@ fn capture_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
     match args.as_mut_slice() {
         [RuntimeValue::String(s), RuntimeValue::String(pattern)] => capture_re(s, pattern),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(pattern)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| capture_re(&md.value(), pattern))
             .unwrap_or_else(|| Ok(RuntimeValue::new_dict())),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::new_dict()),
@@ -1626,7 +1626,7 @@ fn scan_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
     match args.as_mut_slice() {
         [RuntimeValue::String(s), RuntimeValue::String(pattern)] => scan_re(s, pattern),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(pattern)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| scan_re(&md.value(), pattern))
             .unwrap_or_else(|| Ok(RuntimeValue::empty_array())),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::empty_array()),
@@ -1648,7 +1648,7 @@ fn regex_replace_matches_impl(
     match args.as_mut_slice() {
         [RuntimeValue::String(s), RuntimeValue::String(pattern)] => regex_replace_matches(s, pattern),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(pattern)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| regex_replace_matches(&md.value(), pattern))
             .unwrap_or_else(|| regex_replace_matches("", pattern)),
         [a, b] => Err(Error::InvalidTypes(
@@ -1664,7 +1664,7 @@ fn regex_escape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Shared
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => Ok(regex_escape(s)),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| match regex_escape(md.value().as_str()) {
                 RuntimeValue::String(escaped) => Ok(node.update_markdown_value(&escaped)),
                 _ => unreachable!("regex_escape always returns a String"),
@@ -1817,7 +1817,7 @@ fn word_wrap_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
         [RuntimeValue::String(s), RuntimeValue::Number(width)] => Ok(word_wrap(s, width.value() as usize).into()),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::Number(width)] => {
             let width = width.value() as usize;
-            node.markdown_node()
+            node.markdown_node_ref()
                 .map(|md| Ok(node.update_markdown_value(&word_wrap(&md.value(), width))))
                 .unwrap_or_else(|| Ok(RuntimeValue::NONE))
         }
@@ -1866,7 +1866,7 @@ fn explode_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
                 .collect::<Vec<_>>(),
         ))),
         [node @ RuntimeValue::Markdown(_, _)] => Ok(RuntimeValue::Array(Shared::new(
-            node.markdown_node()
+            node.markdown_node_ref()
                 .map(|md| {
                     md.value()
                         .chars()
@@ -1891,7 +1891,7 @@ fn chars_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => Ok(split(s)),
         [node @ RuntimeValue::Markdown(_, _)] => Ok(node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| split(&md.value()))
             .unwrap_or_else(RuntimeValue::empty_array)),
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
@@ -1936,7 +1936,7 @@ fn trim_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => Ok(s.trim().to_string().into()),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(node.update_markdown_value(md.value().trim())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::Bytes(b)] => {
@@ -1961,7 +1961,7 @@ fn ltrim_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => Ok(s.trim_start().to_string().into()),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(node.update_markdown_value(md.value().trim_start())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::Bytes(b)] => {
@@ -1979,7 +1979,7 @@ fn rtrim_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => Ok(s.trim_end().to_string().into()),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(node.update_markdown_value(md.value().trim_end())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::Bytes(b)] => {
@@ -2081,7 +2081,7 @@ fn update_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
             node1 @ RuntimeValue::Markdown(_, _),
             node2 @ RuntimeValue::Markdown(_, _),
         ] => node2
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(node1.map_markdown_node(|node| node.into_with_value(&md.value()))))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => {
@@ -2165,7 +2165,7 @@ fn slice_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
             RuntimeValue::Number(start),
             RuntimeValue::Number(end),
         ] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(node.update_markdown_value(slice_str(&Shared::new(md.value().to_string()), *start, *end))))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [
@@ -2400,7 +2400,7 @@ fn index_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
     match args.as_mut_slice() {
         [RuntimeValue::String(s1), RuntimeValue::String(s2)] => Ok(RuntimeValue::Number(char_find(s1, s2).into())),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(RuntimeValue::Number(char_find(md.value().as_str(), s).into())))
             .unwrap_or_else(|| Ok(RuntimeValue::Number((-1_i64).into()))),
         [RuntimeValue::Bytes(haystack), RuntimeValue::Bytes(needle)] => {
@@ -2429,9 +2429,10 @@ fn index_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
 fn contains_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::String(s1), RuntimeValue::String(s2)] => Ok(s1.contains(s2.as_str()).into()),
-        [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => {
-            Ok(node.markdown_node().is_some_and(|md| md.value().contains(&**s)).into())
-        }
+        [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => Ok(node
+            .markdown_node_ref()
+            .is_some_and(|md| md.value().contains(&**s))
+            .into()),
         [RuntimeValue::Bytes(haystack), RuntimeValue::Bytes(needle)] => {
             Ok((!needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle.as_slice())).into())
         }
@@ -2477,7 +2478,7 @@ fn indices_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
             Ok(RuntimeValue::Array(Shared::new(string_indices(s1, s2))))
         }
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => Ok(RuntimeValue::Array(Shared::new(
-            node.markdown_node()
+            node.markdown_node_ref()
                 .map(|md| string_indices(md.value().as_str(), s))
                 .unwrap_or_default(),
         ))),
@@ -2522,7 +2523,7 @@ fn len_impl(ident: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Resul
         }
         [RuntimeValue::String(s)] => Ok(RuntimeValue::Number(char_index::cached_count(s).into())),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(RuntimeValue::Number(char_index::count_chars(&md.value()).into())))
             .unwrap_or_else(|| Ok(RuntimeValue::Number(0.into()))),
         [a] => Ok(RuntimeValue::Number(a.len().into())),
@@ -2549,7 +2550,7 @@ fn graphemes_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Res
             s.graphemes(true).map(RuntimeValue::from).collect::<Vec<_>>(),
         ))),
         [node @ RuntimeValue::Markdown(_, _)] => Ok(RuntimeValue::Array(Shared::new(
-            node.markdown_node()
+            node.markdown_node_ref()
                 .map(|md| md.value().graphemes(true).map(RuntimeValue::from).collect::<Vec<_>>())
                 .unwrap_or_default(),
         ))),
@@ -2563,7 +2564,7 @@ fn grapheme_len_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> 
     match args.as_slice() {
         [RuntimeValue::String(s)] => Ok(RuntimeValue::Number(s.graphemes(true).count().into())),
         [node @ RuntimeValue::Markdown(_, _)] => Ok(RuntimeValue::Number(
-            node.markdown_node()
+            node.markdown_node_ref()
                 .map(|md| md.value().graphemes(true).count())
                 .unwrap_or(0)
                 .into(),
@@ -2595,7 +2596,7 @@ fn token_count_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
     match args.as_mut_slice() {
         [RuntimeValue::String(text)] => Ok(RuntimeValue::Number(tokenizer::token_count_estimate(text).into())),
         [node @ RuntimeValue::Markdown(_, _)] => Ok(RuntimeValue::Number(
-            node.markdown_node()
+            node.markdown_node_ref()
                 .map(|md| tokenizer::token_count_estimate(md.value().as_str()))
                 .unwrap_or(0)
                 .into(),
@@ -2605,7 +2606,7 @@ fn token_count_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
             tokenizer::token_count(text, model).map(|n| RuntimeValue::Number(n.into()))
         }
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(model)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| tokenizer::token_count(md.value().as_str(), model).map(|n| RuntimeValue::Number(n.into())))
             .unwrap_or(Ok(RuntimeValue::Number(0.into()))),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::Number(0.into())),
@@ -2673,7 +2674,7 @@ fn rindex_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
     match args.as_mut_slice() {
         [RuntimeValue::String(s1), RuntimeValue::String(s2)] => Ok(RuntimeValue::Number(char_rfind(s1, s2).into())),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(RuntimeValue::Number(char_rfind(md.value().as_str(), s).into())))
             .unwrap_or_else(|| Ok(RuntimeValue::Number((-1_i64).into()))),
         [RuntimeValue::Bytes(haystack), RuntimeValue::Bytes(needle)] => {
@@ -2970,7 +2971,7 @@ fn split_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
     match args.as_mut_slice() {
         [RuntimeValue::String(s1), RuntimeValue::String(s2)] => Ok(split_re(s1, s2)?),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| split_re(md.value().as_str(), s))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::Bytes(haystack), RuntimeValue::Bytes(needle)] => {
@@ -3045,7 +3046,7 @@ fn split_records_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Share
     match args.as_mut_slice() {
         [RuntimeValue::String(s1), RuntimeValue::String(s2)] => split_records_re(s1, s2),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| split_records_re(md.value().as_str(), s))
             .unwrap_or_else(|| Ok(RuntimeValue::empty_array())),
         [RuntimeValue::None, RuntimeValue::String(_)] => Ok(RuntimeValue::empty_array()),
@@ -3062,7 +3063,7 @@ fn extract_urls_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Shared
     match args.as_mut_slice() {
         [RuntimeValue::String(s)] => extract_urls(s),
         [node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| extract_urls(md.value().as_str()))
             .unwrap_or_else(|| Ok(RuntimeValue::empty_array())),
         [RuntimeValue::None] => Ok(RuntimeValue::empty_array()),
@@ -3150,21 +3151,21 @@ fn add_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
             Ok(std::mem::take(s1).into())
         }
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(s)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(node.update_markdown_value(format!("{}{}", md.value(), s).as_str())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::String(s), node @ RuntimeValue::Markdown(_, _)] => node
-            .markdown_node()
+            .markdown_node_ref()
             .map(|md| Ok(node.update_markdown_value(format!("{}{}", s, md.value()).as_str())))
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [
             node1 @ RuntimeValue::Markdown(_, _),
             node2 @ RuntimeValue::Markdown(_, _),
         ] => Ok(node2
-            .markdown_node()
+            .markdown_node_ref()
             .and_then(|md2| {
                 node1
-                    .markdown_node()
+                    .markdown_node_ref()
                     .map(|md1| node1.update_markdown_value(format!("{}{}", md1.value(), md2.value()).as_str()))
             })
             .unwrap_or(RuntimeValue::NONE)),
@@ -7450,7 +7451,7 @@ fn repeat(value: &mut RuntimeValue, n: usize) -> Result<RuntimeValue, Error> {
             Ok(s.repeat(n).into())
         }
         node @ RuntimeValue::Markdown(_, _) => {
-            if let Some(md) = node.markdown_node() {
+            if let Some(md) = node.markdown_node_ref() {
                 let total_size = md.value().len().saturating_mul(n);
                 if total_size > MAX_ALLOC_SIZE {
                     return Err(Error::Runtime(format!(
