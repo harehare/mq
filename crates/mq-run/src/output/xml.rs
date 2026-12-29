@@ -160,7 +160,7 @@ fn write_json_as_xml(writer: &mut Writer<&mut Vec<u8>>, tag: &str, value: &serde
 /// Converts a list of [`RuntimeValue`]s into an XML string, indented with `indent_size` repetitions of `indent_char` per nesting level.
 pub(crate) fn runtime_values_to_xml(
     runtime_values: &[RuntimeValue],
-    indent_char: u8,
+    indent_char: char,
     indent_size: usize,
 ) -> miette::Result<String> {
     let non_none: Vec<&RuntimeValue> = runtime_values.iter().filter(|v| !v.is_none()).collect();
@@ -204,7 +204,7 @@ mod tests {
         );
 
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
-        let result = runtime_values_to_xml(&values, b' ', 2).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 2).unwrap();
         assert!(result.contains("<root id=\"1\">hello</root>"));
     }
 
@@ -216,7 +216,7 @@ mod tests {
             RuntimeValue::String(Shared::new("Alice".to_string())),
         );
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
-        let result = runtime_values_to_xml(&values, b' ', 2).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 2).unwrap();
         assert!(result.contains("<root>"));
         assert!(result.contains("<name>Alice</name>"));
     }
@@ -227,7 +227,7 @@ mod tests {
             RuntimeValue::String(Shared::new("a".to_string())),
             RuntimeValue::String(Shared::new("b".to_string())),
         ]))];
-        let result = runtime_values_to_xml(&values, b' ', 2).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 2).unwrap();
         assert!(result.contains("<item>a</item>"));
         assert!(result.contains("<item>b</item>"));
     }
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn test_text_escaping() {
         let values = vec![RuntimeValue::String(Shared::new("<tag> & \"quote\"".to_string()))];
-        let result = runtime_values_to_xml(&values, b' ', 2).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 2).unwrap();
         assert!(result.contains("&lt;tag&gt; &amp;"));
     }
 
@@ -250,7 +250,7 @@ mod tests {
         map.insert(Ident::new("tag"), RuntimeValue::String(Shared::new("a".to_string())));
         map.insert(Ident::new("attributes"), RuntimeValue::Dict(Shared::new(attrs)));
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
-        let result = runtime_values_to_xml(&values, b' ', 2).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 2).unwrap();
         assert!(result.contains("k=\"a &amp; &lt;b&gt;\""));
     }
 
@@ -261,7 +261,7 @@ mod tests {
             map.insert(Ident::new(k), RuntimeValue::Number((i as i64).into()));
         }
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
-        let result = runtime_values_to_xml(&values, b' ', 2).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 2).unwrap();
         assert!(result.contains("<item key=\"a&lt;b\">0</item>"));
         assert!(result.contains("<item key=\"k y\">1</item>"));
         assert!(result.contains("<item key=\"1x\">2</item>"));
@@ -274,14 +274,14 @@ mod tests {
         let mut map = DictMap::default();
         map.insert(Ident::new("tag"), RuntimeValue::String(Shared::new("a b".to_string())));
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
-        let err = runtime_values_to_xml(&values, b' ', 2).unwrap_err();
+        let err = runtime_values_to_xml(&values, ' ', 2).unwrap_err();
         assert!(err.to_string().contains("a b"));
     }
 
     #[test]
     fn test_empty_dict() {
         let values = vec![RuntimeValue::Dict(Shared::new(DictMap::default()))];
-        let result = runtime_values_to_xml(&values, b' ', 2).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 2).unwrap();
         assert!(result.contains("<root/>"));
     }
 
@@ -293,7 +293,7 @@ mod tests {
             RuntimeValue::String(Shared::new("Alice".to_string())),
         );
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
-        let result = runtime_values_to_xml(&values, b' ', 4).unwrap();
+        let result = runtime_values_to_xml(&values, ' ', 4).unwrap();
         assert!(result.contains("\n    <name>Alice</name>"));
     }
 
@@ -305,7 +305,7 @@ mod tests {
             RuntimeValue::String(Shared::new("Alice".to_string())),
         );
         let values = vec![RuntimeValue::Dict(Shared::new(map))];
-        let result = runtime_values_to_xml(&values, b'\t', 1).unwrap();
+        let result = runtime_values_to_xml(&values, '\t', 1).unwrap();
         assert!(result.contains("\n\t<name>Alice</name>"));
     }
 
@@ -313,7 +313,7 @@ mod tests {
     fn test_non_finite_number() {
         let values = vec![mq_lang::RuntimeValue::Number(f64::INFINITY.into())];
         assert!(
-            runtime_values_to_xml(&values, b' ', 2)
+            runtime_values_to_xml(&values, ' ', 2)
                 .unwrap()
                 .contains("<root>inf</root>")
         );

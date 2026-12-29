@@ -1085,11 +1085,11 @@ impl OutputArgs {
     }
 
     /// The `(indent_char, indent_size)` pair for pretty-printed XML output, honoring `--tab`/`--indent`.
-    fn xml_indent(&self) -> (u8, usize) {
+    fn xml_indent(&self) -> (char, usize) {
         if self.tab {
-            (b'\t', 1)
+            ('\t', 1)
         } else {
-            (b' ', self.indent.unwrap_or(2) as usize)
+            (' ', self.indent.unwrap_or(2) as usize)
         }
     }
 }
