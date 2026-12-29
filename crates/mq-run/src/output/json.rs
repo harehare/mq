@@ -79,6 +79,8 @@ impl Serialize for JsonOutput<'_> {
 struct ThemedFormatter<'a> {
     theme: &'a ColorTheme<'a>,
     indent_unit: Option<&'a str>,
+    /// A line ending followed by the deepest indentation written so far.
+    line_start: String,
     depth: usize,
     has_value: bool,
     in_key: bool,
@@ -89,6 +91,7 @@ impl<'a> ThemedFormatter<'a> {
         Self {
             theme,
             indent_unit,
+            line_start: String::from("\n"),
             depth: 0,
             has_value: false,
             in_key: false,
@@ -99,21 +102,30 @@ impl<'a> ThemedFormatter<'a> {
         &self.theme.code.1
     }
 
-    fn scalar<W: ?Sized + Write>(&self, writer: &mut W, style: &str, text: &str) -> io::Result<()> {
-        writer.write_all(style.as_bytes())?;
-        writer.write_all(text.as_bytes())?;
-        writer.write_all(self.reset().as_bytes())
+    /// Writes a color code, which is empty without colors.
+    fn style<W: ?Sized + Write>(writer: &mut W, code: &str) -> io::Result<()> {
+        if code.is_empty() {
+            return Ok(());
+        }
+        writer.write_all(code.as_bytes())
     }
 
-    fn line_break<W: ?Sized + Write>(&self, writer: &mut W) -> io::Result<()> {
+    fn scalar<W: ?Sized + Write>(&self, writer: &mut W, style: &str, text: &str) -> io::Result<()> {
+        Self::style(writer, style)?;
+        writer.write_all(text.as_bytes())?;
+        Self::style(writer, self.reset())
+    }
+
+    fn line_break<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
         let Some(indent_unit) = self.indent_unit else {
             return Ok(());
         };
-        writer.write_all(b"\n")?;
-        for _ in 0..self.depth {
-            writer.write_all(indent_unit.as_bytes())?;
+        let len = 1 + self.depth * indent_unit.len();
+        while self.line_start.len() < len {
+            self.line_start.push_str(indent_unit);
         }
-        Ok(())
+        // One write per line is much faster than one per level.
+        writer.write_all(&self.line_start.as_bytes()[..len])
     }
 
     fn open<W: ?Sized + Write>(&mut self, writer: &mut W, bracket: &[u8]) -> io::Result<()> {
@@ -143,9 +155,9 @@ macro_rules! themed_numbers {
     ($($method:ident: $ty:ty),* $(,)?) => {
         $(
             fn $method<W: ?Sized + Write>(&mut self, writer: &mut W, value: $ty) -> io::Result<()> {
-                writer.write_all(self.theme.emphasis.0.as_bytes())?;
+                Self::style(writer, &self.theme.emphasis.0)?;
                 serde_json::ser::CompactFormatter.$method(writer, value)?;
-                writer.write_all(self.reset().as_bytes())
+                Self::style(writer, self.reset())
             }
         )*
     };
@@ -172,13 +184,13 @@ impl serde_json::ser::Formatter for ThemedFormatter<'_> {
         } else {
             &self.theme.code.0
         };
-        writer.write_all(style.as_bytes())?;
+        Self::style(writer, style)?;
         writer.write_all(b"\"")
     }
 
     fn end_string<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
         writer.write_all(b"\"")?;
-        writer.write_all(self.reset().as_bytes())
+        Self::style(writer, self.reset())
     }
 
     fn begin_array<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
@@ -385,6 +397,26 @@ mod tests {
             runtime_values_to_json(&nested(), None, compact, indent).unwrap(),
             expected
         );
+    }
+
+    #[rstest]
+    #[case::none("")]
+    #[case::two_spaces("  ")]
+    #[case::seven_spaces("       ")]
+    #[case::tab("\t")]
+    fn test_indentation_matches_serde_json(#[case] indent: &str) {
+        // Depth goes down and up again, so the indentation is both reused and extended.
+        let value = serde_json::json!([[1], [[[[2]]]], {"a": [3]}, 4]);
+        let mut actual = Vec::new();
+        write_json(&mut actual, &value, None, Some(indent)).unwrap();
+
+        let mut expected = Vec::new();
+        let formatter = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
+        value
+            .serialize(&mut serde_json::Serializer::with_formatter(&mut expected, formatter))
+            .unwrap();
+
+        assert_eq!(String::from_utf8(actual).unwrap(), String::from_utf8(expected).unwrap());
     }
 
     #[test]
