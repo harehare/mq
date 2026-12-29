@@ -40,6 +40,8 @@ mq '.' data.json         # the query receives the parsed value
 mq -I raw '.' data.json  # the query receives the file as a string
 ```
 
+If a JSON or JSONL input is invalid, the error names the input, line and column, such as `data.json:1:7: invalid JSON: expected value`.
+
 ## Text encoding
 
 Text input (files and stdin) is read as UTF-8. A UTF-8 BOM is removed, and UTF-16 (LE or BE) is decoded when the input starts with a BOM, such as a file written by Windows PowerShell's `>`. Text output is UTF-8.
