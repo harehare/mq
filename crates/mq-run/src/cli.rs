@@ -4166,7 +4166,8 @@ impl Cli {
         if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) && !handle.may_be_shared()
         {
             // Written as it is serialized: the text can be many times the size of the input.
-            let mut writer = BufWriter::new(&mut handle);
+            // Larger than the default: the output can be hundreds of megabytes.
+            let mut writer = BufWriter::with_capacity(64 * 1024, &mut handle);
             let written = self
                 .write_json_output(&mut writer, &runtime_values, colorize)
                 .map_err(io::Error::from)
