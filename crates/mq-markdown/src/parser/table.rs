@@ -1,7 +1,7 @@
 //! GFM tables.
 
-use super::line::Line;
-use super::tree::{InlineSource, TableItem};
+use super::line::{Line, to_u32};
+use super::tree::{CellText, TableItem};
 use crate::node::{Point, Position, TableAlignKind};
 
 /// One cell of a row, as byte offsets within the line.
@@ -127,19 +127,18 @@ pub(super) fn starts_at(lines: &[Line<'_>], start: usize, starts_block: fn(&Line
 }
 
 fn cell_item(line: &Line<'_>, row: usize, column: usize, cell: &Cell<'_>) -> TableItem {
-    let source = (!cell.content.is_empty()).then(|| {
-        let mut source = InlineSource::new(std::iter::once((cell.content, "", line.point(cell.content_offset))));
-        source.table = true;
-        source
+    let text = (!cell.content.is_empty()).then(|| CellText {
+        text: cell.content.into(),
+        start: line.point(cell.content_offset),
     });
     TableItem::Cell {
-        row,
-        column,
+        row: to_u32(row),
+        column: to_u32(column),
         position: Position {
             start: line.point(cell.start),
             end: line.point(cell.end),
         },
-        source,
+        text,
     }
 }
 
