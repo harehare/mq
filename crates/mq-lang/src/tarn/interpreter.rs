@@ -1033,7 +1033,6 @@ fn run_chunk(
 /// Result of one dispatched step inside `run_frame_slice`.
 enum FrameOutcome {
     Enter(Frame),
-    Restart(ArgCount),
     /// A call followed immediately by `Return`; the callee can replace this frame.
     TailEnter(Frame),
     /// `OpCode::Yield`. Unlike a return, nothing is popped; frames are left as-is for the
@@ -1870,6 +1869,13 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                     .map_err(|e| locate(chunk, ip, e))?;
                             }
                             OpCode::BinaryLocalLocal { op, left, right } => {
+                                if let (Some(RuntimeValue::Number(a)), Some(RuntimeValue::Number(b))) =
+                                    (locals.direct_runtime_value(*left), locals.direct_runtime_value(*right))
+                                    && let Some(result) = number_arithmetic(*op, *a, *b)
+                                {
+                                    stack.push(StackValue::Value(RuntimeValue::Number(result)));
+                                    continue 'dispatch;
+                                }
                                 stack.push(StackValue::Value(
                                     eval_local_local_binary_op(*op, locals, *left, *right, chunks, execution)
                                         .map_err(|e| locate(chunk, ip, e))?,
@@ -2009,6 +2015,12 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                 stack.push(StackValue::Value(result));
                             }
                             OpCode::BinaryLocalNumberConst { op, local, constant } => {
+                                if let Some(RuntimeValue::Number(value)) = locals.direct_runtime_value(*local)
+                                    && let Some(result) = number_arithmetic(*op, *value, Number::new(*constant as f64))
+                                {
+                                    stack.push(StackValue::Value(RuntimeValue::Number(result)));
+                                    continue 'dispatch;
+                                }
                                 let result = eval_local_number_const_binary_op(
                                     *op, locals, *local, *constant, chunks, execution,
                                 )
@@ -2142,7 +2154,18 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                 let argc = self_call_argc(op);
                                 if is_tail_call(chunk, ip) {
                                     if DirectCall::accepts(chunk, argc) {
-                                        break 'dispatch FrameOutcome::Restart(argc);
+                                        execution
+                                            .limits
+                                            .restart_top_frame(
+                                                frames,
+                                                argc,
+                                                stack,
+                                                windows,
+                                                #[cfg(feature = "debugger")]
+                                                debug,
+                                            )
+                                            .map_err(|e| locate_at_top(frames, root_chunks, e))?;
+                                        continue 'frames;
                                     }
                                 } else if let Some(call) =
                                     DirectCall::new(frame.chunk_index, &frame.upvalues, argc, false, chunks)
@@ -2299,19 +2322,6 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                 };
                 save_frame_state!(matches!(outcome, FrameOutcome::Enter(_)));
                 match outcome {
-                    FrameOutcome::Restart(argc) => {
-                        execution
-                            .limits
-                            .restart_top_frame(
-                                frames,
-                                argc,
-                                stack,
-                                windows,
-                                #[cfg(feature = "debugger")]
-                                debug,
-                            )
-                            .map_err(|e| locate_at_top(frames, root_chunks, e))?;
-                    }
                     FrameOutcome::Enter(new_frame) => {
                         enter_frame(
                             new_frame,
@@ -2665,7 +2675,7 @@ fn call_native_from_stack(
     execution: &ExecutionContext<'_>,
 ) -> VmResult<()> {
     let args = pop_call_args(stack, argc, chunks);
-    let result = builtin::eval_resolved_builtin(func, &borrow_self(locals, chunks), ident, args, execution.env)?;
+    let result = call_native(func, ident, args, locals, chunks, execution)?;
     stack.push(StackValue::Value(result));
     Ok(())
 }
@@ -2682,9 +2692,28 @@ fn call_native_local(
 ) -> VmResult<()> {
     let mut args = Args::new();
     args.push(local_runtime_value(locals, local, chunks)?);
-    let result = builtin::eval_resolved_builtin(func, &borrow_self(locals, chunks), ident, args, execution.env)?;
+    let result = call_native(func, ident, args, locals, chunks, execution)?;
     stack.push(StackValue::Value(result));
     Ok(())
+}
+
+#[inline(always)]
+fn call_native(
+    func: &builtin::BuiltinFunction,
+    ident: &Ident,
+    args: Args,
+    locals: &LocalsMut<'_>,
+    chunks: &Shared<Vec<Chunk>>,
+    execution: &ExecutionContext<'_>,
+) -> VmResult<RuntimeValue> {
+    // An exact argument count skips the arity handling, which would copy `args` once more.
+    let result = match locals.direct_runtime_value(Slot::SELF) {
+        Some(self_value) if func.num_params.is_valid(args.len() as u8) => {
+            (func.func)(ident, self_value, args, execution.env)
+        }
+        _ => builtin::eval_resolved_builtin(func, &borrow_self(locals, chunks), ident, args, execution.env),
+    };
+    result.map_err(VmError::from)
 }
 
 #[inline(never)]
