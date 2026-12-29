@@ -1,25 +1,26 @@
 //! Content-quality filters inspired by [defuddle](https://github.com/kepano/defuddle):
 //! drop unrendered elements and elements whose `class`/`id` mark them as boilerplate.
 
-use super::dom::HtmlElementRef;
-use super::node::HtmlElement;
+use super::dom::{Element, HtmlElementRef};
+use html5ever::local_name;
+
+/// Returns true for the elements whose content is never part of the Markdown.
+pub(super) fn is_skipped_tag(name: &str) -> bool {
+    matches!(name, "nav" | "aside" | "noscript")
+}
+
+/// Returns true if `element` and everything in it is left out of the Markdown, by tag or as noise.
+pub(super) fn is_omitted(element: &Element) -> bool {
+    is_skipped_tag(element.name()) || is_noise(element)
+}
 
 /// Returns true if `element` is never rendered: the `hidden` attribute,
 /// `aria-hidden="true"`, or an inline `display: none`. Unlike with `visibility`, nothing in it can
 /// become visible again.
-fn is_hidden_element(element: &HtmlElement) -> bool {
-    let attr = |name: &str| element.attributes.get(name).and_then(|v| v.as_deref());
-    is_hidden(
-        element.attributes.contains_key("hidden"),
-        attr("aria-hidden"),
-        attr("style"),
-    )
-}
-
-fn is_hidden(has_hidden_attr: bool, aria_hidden: Option<&str>, style: Option<&str>) -> bool {
-    has_hidden_attr
-        || aria_hidden == Some("true")
-        || style.is_some_and(|style| {
+fn is_hidden_element(element: &Element) -> bool {
+    element.attr("hidden").is_some()
+        || element.attr("aria-hidden") == Some("true")
+        || element.attr("style").is_some_and(|style| {
             style
                 .split(';')
                 .filter_map(|declaration| declaration.split_once(':'))
@@ -34,12 +35,13 @@ fn is_hidden(has_hidden_attr: bool, aria_hidden: Option<&str>, style: Option<&st
 pub(super) fn is_in_hidden_element(el: HtmlElementRef<'_>) -> bool {
     std::iter::once(el)
         .chain(el.ancestors())
-        .filter(|el| !matches!(el.name(), "html" | "body"))
-        .any(|el| is_hidden(el.attr("hidden").is_some(), el.attr("aria-hidden"), el.attr("style")))
+        .map(|el| el.value())
+        .filter(|el| !matches!(*el.local_name(), local_name!("html") | local_name!("body")))
+        .any(is_hidden_element)
 }
 
 /// Returns true if `element` and everything in it is left out of the Markdown output.
-pub(super) fn is_noise(element: &HtmlElement) -> bool {
+pub(super) fn is_noise(element: &Element) -> bool {
     is_hidden_element(element) || is_noise_by_class_id(element) || is_ui_control(element)
 }
 
@@ -103,10 +105,10 @@ const NOISE_TOKENS: &[&str] = &[
     "skiplink",
 ];
 
-fn class_id_tokens(element: &HtmlElement) -> impl Iterator<Item = String> + '_ {
+fn class_id_tokens(element: &Element) -> impl Iterator<Item = String> + '_ {
     ["class", "id"]
         .into_iter()
-        .filter_map(|attr| element.attributes.get(attr).and_then(|v| v.as_deref()))
+        .filter_map(|attr| element.attr(attr))
         .flat_map(|value| value.split(|c: char| !c.is_ascii_alphanumeric()))
         .filter(|token| !token.is_empty())
         .map(|token| token.to_ascii_lowercase())
@@ -114,42 +116,37 @@ fn class_id_tokens(element: &HtmlElement) -> impl Iterator<Item = String> + '_ {
 
 /// Returns true for interactive UI controls whose label/placeholder is chrome, not content:
 /// `<button>` and `<input>` of type search/button/submit/reset.
-fn is_ui_control(element: &HtmlElement) -> bool {
-    match element.tag_name.as_str() {
-        "button" => true,
-        "input" => element
-            .attributes
-            .get("type")
-            .and_then(|v| v.as_deref())
-            .is_some_and(|t| {
-                matches!(
-                    t.to_ascii_lowercase().as_str(),
-                    "search" | "button" | "submit" | "reset"
-                )
-            }),
+fn is_ui_control(element: &Element) -> bool {
+    match *element.local_name() {
+        local_name!("button") => true,
+        local_name!("input") => element.attr("type").is_some_and(|t| {
+            matches!(
+                t.to_ascii_lowercase().as_str(),
+                "search" | "button" | "submit" | "reset"
+            )
+        }),
         _ => false,
     }
 }
 
 /// Returns true for icon-font glyph elements (Material Icons/Symbols), whose text content is
 /// a ligature name like `bolt` that would otherwise leak into the output.
-fn is_icon_font(element: &HtmlElement) -> bool {
-    element
-        .attributes
-        .get("class")
-        .and_then(|v| v.as_deref())
-        .is_some_and(|class| {
-            class
-                .split_ascii_whitespace()
-                .any(|c| c.starts_with("material-icons") || c.starts_with("material-symbols"))
-        })
+fn is_icon_font(element: &Element) -> bool {
+    element.attr("class").is_some_and(|class| {
+        class
+            .split_ascii_whitespace()
+            .any(|c| c.starts_with("material-icons") || c.starts_with("material-symbols"))
+    })
 }
 
 /// Returns true if `element`'s `class`/`id` tokens identify it as boilerplate noise.
 /// Document-level wrappers are never noise: a token on `<body>` (e.g. `sidebar-available`)
 /// describes page layout and must not delete the whole document.
-fn is_noise_by_class_id(element: &HtmlElement) -> bool {
-    if matches!(element.tag_name.as_str(), "html" | "body" | "main") {
+fn is_noise_by_class_id(element: &Element) -> bool {
+    if matches!(
+        *element.local_name(),
+        local_name!("html") | local_name!("body") | local_name!("main")
+    ) {
         return false;
     }
     is_icon_font(element) || class_id_tokens(element).any(|token| NOISE_TOKENS.contains(&token.as_str()))
@@ -158,20 +155,23 @@ fn is_noise_by_class_id(element: &HtmlElement) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use html5ever::{Attribute, LocalName, QualName, ns};
     use proptest::prelude::*;
     use rstest::rstest;
-    use rustc_hash::FxHashMap;
 
-    fn element_with_attrs(attrs: &[(&str, &str)]) -> HtmlElement {
-        let mut attributes = FxHashMap::default();
-        for (k, v) in attrs {
-            attributes.insert(k.to_string(), Some(v.to_string()));
-        }
-        HtmlElement {
-            tag_name: "div".to_string(),
-            attributes,
-            children: vec![],
-        }
+    fn element(tag: &str, attrs: &[(&str, &str)]) -> Element {
+        let attrs = attrs
+            .iter()
+            .map(|(name, value)| Attribute {
+                name: QualName::new(None, ns!(), LocalName::from(*name)),
+                value: (*value).into(),
+            })
+            .collect();
+        Element::new(QualName::new(None, ns!(html), LocalName::from(tag)), attrs)
+    }
+
+    fn element_with_attrs(attrs: &[(&str, &str)]) -> Element {
+        element("div", attrs)
     }
 
     #[rstest]
@@ -195,9 +195,7 @@ mod tests {
     #[case("input", &[], false)]
     #[case("a", &[], false)]
     fn test_is_ui_control(#[case] tag: &str, #[case] attrs: &[(&str, &str)], #[case] expected: bool) {
-        let mut el = element_with_attrs(attrs);
-        el.tag_name = tag.to_string();
-        assert_eq!(is_ui_control(&el), expected);
+        assert_eq!(is_ui_control(&element(tag, attrs)), expected);
     }
 
     #[rstest]
@@ -229,8 +227,7 @@ mod tests {
     #[case("body")]
     #[case("main")]
     fn test_structural_elements_are_never_noise_by_class_id(#[case] tag: &str) {
-        let mut el = element_with_attrs(&[("class", "sidebar-available")]);
-        el.tag_name = tag.to_string();
+        let el = element(tag, &[("class", "sidebar-available")]);
         assert!(!is_noise_by_class_id(&el));
     }
 

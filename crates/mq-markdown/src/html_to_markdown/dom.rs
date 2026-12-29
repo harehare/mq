@@ -6,7 +6,7 @@ use std::cell::{Ref, RefCell};
 use ego_tree::{NodeId, NodeRef, Tree};
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
-use html5ever::{Attribute, QualName, local_name, ns};
+use html5ever::{Attribute, LocalName, QualName, local_name, ns};
 
 #[derive(Debug)]
 pub(crate) enum Node {
@@ -40,13 +40,18 @@ pub(crate) struct Element {
 }
 
 impl Element {
-    fn new(name: QualName, attrs: Vec<Attribute>) -> Self {
+    pub(super) fn new(name: QualName, attrs: Vec<Attribute>) -> Self {
         let mut attrs: Vec<_> = attrs.into_iter().map(|attr| (attr.name, attr.value)).collect();
         attrs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         Self { name, attrs }
     }
 
     pub(crate) fn name(&self) -> &str {
+        &self.name.local
+    }
+
+    /// Compare with `local_name!`, which rejects misspelled names at compile time.
+    pub(crate) fn local_name(&self) -> &LocalName {
         &self.name.local
     }
 

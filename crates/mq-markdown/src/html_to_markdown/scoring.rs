@@ -6,6 +6,7 @@
 
 use super::dom::{HtmlDocument, HtmlElementRef};
 use super::{find_element, noise};
+use html5ever::local_name;
 use rustc_hash::FxHashMap;
 
 const MIN_CANDIDATE_TEXT_LEN: usize = 25;
@@ -44,11 +45,24 @@ fn class_weight(el: &HtmlElementRef) -> f64 {
 }
 
 fn tag_score(el: &HtmlElementRef) -> f64 {
-    match el.name() {
-        "div" | "article" | "section" => 5.0,
-        "blockquote" | "pre" | "td" => 3.0,
-        "address" | "ol" | "ul" | "form" | "dl" | "dt" | "dd" | "li" => -3.0,
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th" => -5.0,
+    match *el.value().local_name() {
+        local_name!("div") | local_name!("article") | local_name!("section") => 5.0,
+        local_name!("blockquote") | local_name!("pre") | local_name!("td") => 3.0,
+        local_name!("address")
+        | local_name!("ol")
+        | local_name!("ul")
+        | local_name!("form")
+        | local_name!("dl")
+        | local_name!("dt")
+        | local_name!("dd")
+        | local_name!("li") => -3.0,
+        local_name!("h1")
+        | local_name!("h2")
+        | local_name!("h3")
+        | local_name!("h4")
+        | local_name!("h5")
+        | local_name!("h6")
+        | local_name!("th") => -5.0,
         _ => 0.0,
     }
 }
@@ -60,21 +74,40 @@ fn link_density(el: &HtmlElementRef) -> f64 {
     }
     let link_len: usize = el
         .descendants()
-        .filter(|a| a.name() == "a")
+        .filter(|a| *a.value().local_name() == local_name!("a"))
         .map(|a| a.text().collect::<String>().chars().count())
         .sum();
     link_len as f64 / total_len as f64
 }
 
+/// Navigation and other parts around the content.
+fn is_page_chrome(el: HtmlElementRef<'_>) -> bool {
+    matches!(
+        *el.value().local_name(),
+        local_name!("nav") | local_name!("header") | local_name!("footer") | local_name!("aside")
+    )
+}
+
 /// True if a heading/substantial paragraph exists in `el`'s subtree outside `best_id`.
 /// Page chrome (`nav`/`header`/`footer`/`aside`) is ignored.
 pub(super) fn has_heading_or_prose_outside(el: HtmlElementRef, best_id: ego_tree::NodeId) -> bool {
-    if el.id() == best_id || matches!(el.name(), "nav" | "header" | "footer" | "aside") {
+    if el.id() == best_id || is_page_chrome(el) {
         return false;
     }
-    let is_heading = matches!(el.name(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
-    let is_prose = matches!(el.name(), "p" | "pre" | "td" | "blockquote")
-        && el.text().collect::<String>().trim().chars().count() >= MIN_CANDIDATE_TEXT_LEN;
+    let name = el.value().local_name();
+    let is_heading = matches!(
+        *name,
+        local_name!("h1")
+            | local_name!("h2")
+            | local_name!("h3")
+            | local_name!("h4")
+            | local_name!("h5")
+            | local_name!("h6")
+    );
+    let is_prose = matches!(
+        *name,
+        local_name!("p") | local_name!("pre") | local_name!("td") | local_name!("blockquote")
+    ) && el.text().collect::<String>().trim().chars().count() >= MIN_CANDIDATE_TEXT_LEN;
     if is_heading || is_prose {
         return true;
     }
@@ -84,10 +117,21 @@ pub(super) fn has_heading_or_prose_outside(el: HtmlElementRef, best_id: ego_tree
 
 /// Returns the table that `el` is a part of, or `el` if it is not a table part.
 fn promote_table_part(el: HtmlElementRef<'_>) -> HtmlElementRef<'_> {
-    if !matches!(el.name(), "caption" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th") {
+    if !matches!(
+        *el.value().local_name(),
+        local_name!("caption")
+            | local_name!("thead")
+            | local_name!("tbody")
+            | local_name!("tfoot")
+            | local_name!("tr")
+            | local_name!("td")
+            | local_name!("th")
+    ) {
         return el;
     }
-    el.ancestors().find(|ancestor| ancestor.name() == "table").unwrap_or(el)
+    el.ancestors()
+        .find(|ancestor| *ancestor.value().local_name() == local_name!("table"))
+        .unwrap_or(el)
 }
 
 /// Finds the best "main content" candidate via content scoring, or `None` if no
@@ -96,7 +140,13 @@ fn promote_table_part(el: HtmlElementRef<'_>) -> HtmlElementRef<'_> {
 pub(super) fn find_best_candidate(html: &HtmlDocument) -> Option<HtmlElementRef<'_>> {
     let mut scores: FxHashMap<ego_tree::NodeId, f64> = FxHashMap::default();
 
-    for candidate in html.elements().filter(|el| matches!(el.name(), "p" | "pre" | "td")) {
+    let candidates = html.elements().filter(|el| {
+        matches!(
+            *el.value().local_name(),
+            local_name!("p") | local_name!("pre") | local_name!("td")
+        )
+    });
+    for candidate in candidates {
         let text = candidate.text().collect::<String>();
         let trimmed_len = text.trim().chars().count();
         if trimmed_len < MIN_CANDIDATE_TEXT_LEN {
@@ -126,7 +176,8 @@ pub(super) fn find_best_candidate(html: &HtmlDocument) -> Option<HtmlElementRef<
         .into_iter()
         .filter_map(|(id, score)| {
             let el = html.element(id)?;
-            if matches!(el.name(), "nav" | "header" | "footer" | "aside" | "body" | "html")
+            if is_page_chrome(el)
+                || matches!(*el.value().local_name(), local_name!("body") | local_name!("html"))
                 || noise::is_in_hidden_element(el)
             {
                 return None;

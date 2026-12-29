@@ -3,6 +3,7 @@
 use super::dom::{Element, Node};
 use ego_tree::iter::Edge;
 use ego_tree::{NodeId, NodeRef, Tree};
+use html5ever::local_name;
 
 /// Elements nested deeper than this are flattened, which bounds recursion over the tree.
 const MAX_DEPTH: usize = 256;
@@ -21,8 +22,13 @@ fn has_element_children(node: NodeRef<'_, Node>) -> bool {
 fn is_table_container(element: &Element) -> bool {
     element.is_html()
         && matches!(
-            element.name(),
-            "table" | "colgroup" | "thead" | "tbody" | "tfoot" | "tr"
+            *element.local_name(),
+            local_name!("table")
+                | local_name!("colgroup")
+                | local_name!("thead")
+                | local_name!("tbody")
+                | local_name!("tfoot")
+                | local_name!("tr")
         )
 }
 
@@ -41,12 +47,17 @@ impl Scope {
         if depth > MAX_SEMANTIC_DEPTH {
             return false;
         }
-        match element.name() {
-            "a" => element.attr("href").is_some(),
-            "table" => element.is_html() && depth + TABLE_LEVELS < MAX_SEMANTIC_DEPTH,
-            "colgroup" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption" => {
-                element.is_html() && self.keeps_table
-            }
+        match *element.local_name() {
+            local_name!("a") => element.attr("href").is_some(),
+            local_name!("table") => element.is_html() && depth + TABLE_LEVELS < MAX_SEMANTIC_DEPTH,
+            local_name!("colgroup")
+            | local_name!("thead")
+            | local_name!("tbody")
+            | local_name!("tfoot")
+            | local_name!("tr")
+            | local_name!("td")
+            | local_name!("th")
+            | local_name!("caption") => element.is_html() && self.keeps_table,
             _ => false,
         }
     }
@@ -187,7 +198,7 @@ impl<F: Fn(&Element) -> bool> Flattener<F> {
                 }
                 self.edits.push(Edit::Detach(id));
                 Children::Flatten(Scope {
-                    keeps_table: element.name() != "table" && scope.keeps_table,
+                    keeps_table: *element.local_name() != local_name!("table") && scope.keeps_table,
                     ..scope
                 })
             }
@@ -196,11 +207,11 @@ impl<F: Fn(&Element) -> bool> Flattener<F> {
 
     fn action(&self, node: NodeRef<'_, Node>, element: &Element, scope: Scope) -> Action {
         // The contents of a template are inert, and not bounded because they are not its children.
-        if (self.is_omitted)(element) || element.name() == "template" {
+        if (self.is_omitted)(element) || *element.local_name() == local_name!("template") {
             return Action::Omit;
         }
         let is_kept = scope.keeps(element);
-        if !is_kept && matches!(element.name(), "td" | "th") {
+        if !is_kept && matches!(*element.local_name(), local_name!("td") | local_name!("th")) {
             Action::UnwrapCell
         } else if !has_element_children(node) {
             Action::MoveWhole

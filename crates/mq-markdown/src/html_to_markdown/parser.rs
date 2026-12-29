@@ -1,52 +1,31 @@
 use super::dom::{Element, Node};
 use super::node::{HtmlElement, HtmlNode};
-use rustc_hash::FxHashMap;
+use ego_tree::NodeRef;
 
-pub(super) fn element_without_children(element: &Element) -> HtmlElement {
-    let mut attributes = FxHashMap::default();
-    for (attr_name, attr_value) in element.attrs() {
-        attributes.insert(attr_name.to_string(), Some(attr_value.to_string()));
-    }
-    HtmlElement {
-        tag_name: element.name().to_lowercase(),
-        attributes,
-        children: Vec::new(),
-    }
-}
-
-fn map_node_to_html_node(node_ref: ego_tree::NodeRef<Node>) -> miette::Result<Option<HtmlNode>> {
+fn map_node_to_html_node(node_ref: NodeRef<'_, Node>, is_skipped: fn(&Element) -> bool) -> Option<HtmlNode> {
     match node_ref.value() {
-        Node::Text(text) => {
-            let text_content = text.to_string();
-            Ok(Some(HtmlNode::Text(text_content)))
-        }
-        Node::Element(element) => {
-            // Convert children recursively
-            let mut children = Vec::new();
-            for child in node_ref.children() {
-                if let Some(html_node) = map_node_to_html_node(child)? {
-                    children.push(html_node);
-                }
-            }
-
-            Ok(Some(HtmlNode::Element(HtmlElement {
-                children,
-                ..element_without_children(element)
-            })))
-        }
-        Node::Comment(comment) => Ok(Some(HtmlNode::Comment(comment.to_string()))),
-        _ => Ok(None),
+        Node::Text(text) => Some(HtmlNode::Text(text.to_string())),
+        Node::Element(element) if is_skipped(element) => None,
+        Node::Element(element) => Some(HtmlNode::Element(HtmlElement {
+            tag_name: element.name().to_lowercase(),
+            attributes: element
+                .attrs()
+                .map(|(name, value)| (name.to_string(), Some(value.to_string())))
+                .collect(),
+            children: map_nodes_to_html_nodes(node_ref.children(), is_skipped),
+        })),
+        Node::Comment(comment) => Some(HtmlNode::Comment(comment.to_string())),
+        _ => None,
     }
 }
 
-pub fn map_nodes_to_html_nodes(nodes: Vec<ego_tree::NodeRef<Node>>) -> miette::Result<Vec<HtmlNode>> {
-    let mut html_nodes = Vec::new();
-    for node in nodes {
-        match map_node_to_html_node(node) {
-            Ok(Some(html_node)) => html_nodes.push(html_node),
-            Ok(None) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(html_nodes)
+/// Copies the subtrees of `nodes`, leaving out the elements that `is_skipped` returns true for.
+pub(super) fn map_nodes_to_html_nodes<'a>(
+    nodes: impl IntoIterator<Item = NodeRef<'a, Node>>,
+    is_skipped: fn(&Element) -> bool,
+) -> Vec<HtmlNode> {
+    nodes
+        .into_iter()
+        .filter_map(|node| map_node_to_html_node(node, is_skipped))
+        .collect()
 }

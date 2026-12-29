@@ -84,19 +84,6 @@ fn resolve_relative_urls(nodes: &mut [node::HtmlNode], base: &url::Url) {
     }
 }
 
-/// Recursively drops unrendered and boilerplate (ads/share/comments/cookie banners/...) nodes.
-fn strip_noise_nodes(nodes: &mut Vec<node::HtmlNode>) {
-    nodes.retain(|n| match n {
-        node::HtmlNode::Element(el) => !noise::is_noise(el),
-        _ => true,
-    });
-    for n in nodes.iter_mut() {
-        if let node::HtmlNode::Element(el) = n {
-            strip_noise_nodes(&mut el.children);
-        }
-    }
-}
-
 fn extract_title_text(html: &HtmlDocument) -> Option<String> {
     let head = find_element(html, "head")?;
     let title_text = head
@@ -336,8 +323,7 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
         })
         .unwrap_or_else(|| html.root_element().node().children().collect());
 
-    let mut nodes_for_markdown_conversion = parser::map_nodes_to_html_nodes(doc_children)?;
-    strip_noise_nodes(&mut nodes_for_markdown_conversion);
+    let mut nodes_for_markdown_conversion = parser::map_nodes_to_html_nodes(doc_children, noise::is_noise);
     if let Some(base) = resolve_base_url(&html, options.base_url.as_deref()) {
         resolve_relative_urls(&mut nodes_for_markdown_conversion, &base);
     }

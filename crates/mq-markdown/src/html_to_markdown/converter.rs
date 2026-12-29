@@ -2,10 +2,11 @@ use itertools::Itertools;
 use miette::miette;
 use rustc_hash::FxHashMap;
 
-use super::document::parse_html_document;
+use super::document::parse_html_document_for_markdown;
 use super::iframe::detect_embed;
 use super::node::HtmlElement;
 use super::node::HtmlNode;
+use super::noise;
 use super::options::ConversionOptions;
 use super::parser::map_nodes_to_html_nodes;
 
@@ -888,14 +889,14 @@ fn handle_iframe_srcdoc(element: &HtmlElement, options: &ConversionOptions) -> m
         return Ok(None);
     }
 
-    let doc = parse_html_document(srcdoc);
+    let doc = parse_html_document_for_markdown(srcdoc);
 
     let root = doc
         .elements()
         .find(|el| el.name() == "body")
         .unwrap_or_else(|| doc.root_element());
 
-    let mut nodes = map_nodes_to_html_nodes(root.node().children().collect())?;
+    let mut nodes = map_nodes_to_html_nodes(root.node().children(), noise::is_noise);
     remove_srcdoc(&mut nodes);
     let md = convert_nodes_to_markdown(&nodes, options)?;
 
@@ -1341,7 +1342,8 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                         }
                     }
                     "span" => parts.push(link_text),
-                    "nav" | "aside" | "noscript" | "style" | "script" => {} // skip
+                    "style" | "script" => {} // skip
+                    name if noise::is_skipped_tag(name) => {}
                     _ => parts.push(link_text),
                 }
             }
@@ -1501,9 +1503,7 @@ pub fn convert_nodes_to_markdown(nodes: &[HtmlNode], options: &ConversionOptions
             }
             HtmlNode::Element(element) => {
                 match element.tag_name.as_str() {
-                    "nav" | "aside" | "noscript" => {
-                        // Skip navigational/sidebar/noscript noise entirely
-                    }
+                    name if noise::is_skipped_tag(name) => {}
                     "html" | "head" | "header" | "footer" | "body" | "div" | "main" | "article" | "section"
                     | "hgroup" | "details" | "figure" | "form" | "fieldset" => {
                         if is_css_dropdown_widget(element) {
