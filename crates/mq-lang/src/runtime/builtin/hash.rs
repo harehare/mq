@@ -32,7 +32,6 @@ pub(super) fn bit_length(n: f64) -> u32 {
 }
 
 #[cfg(test)]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 mod tests {
     use super::*;
     use rstest::rstest;

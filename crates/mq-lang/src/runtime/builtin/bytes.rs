@@ -70,7 +70,6 @@ impl PackFormat {
     /// Packs `value` into bytes according to this format.
     ///
     /// Integer formats drop the fraction and reject NaN and values outside the format's range.
-    #[allow(clippy::cast_possible_truncation)]
     pub fn pack(self, value: f64) -> Result<RuntimeValue, Error> {
         let int = || -> Result<i128, Error> {
             // Saturates for infinities, which the range check below then rejects.

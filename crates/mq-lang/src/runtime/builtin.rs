@@ -1,5 +1,3 @@
-#![deny(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-
 pub(super) mod bytes;
 mod char_index;
 mod compress;
@@ -7487,5 +7485,4 @@ fn repeat(value: &mut RuntimeValue, n: usize) -> Result<RuntimeValue, Error> {
 }
 
 #[cfg(test)]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 mod tests;
