@@ -1890,15 +1890,12 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                 ));
                             }
                             OpCode::UpdateLocalConst { op, local, constant } => {
-                                update_local_const(
-                                    *op,
-                                    *local,
-                                    &chunk.constants[constant.index()],
-                                    locals,
-                                    chunks,
-                                    execution,
-                                )
-                                .map_err(|e| locate(chunk, ip, e))?;
+                                let rhs = &chunk.constants[constant.index()];
+                                // Appending in a loop is common enough to skip the call below.
+                                if !(*op == BinaryOp::Add && append_to_string_local(locals, *local, rhs)) {
+                                    update_local_const(*op, *local, rhs, locals, chunks, execution)
+                                        .map_err(|e| locate(chunk, ip, e))?;
+                                }
                             }
                             OpCode::UpdateLocalNumberConst { op, local, constant } => {
                                 let rhs = Number::new(*constant as f64);
@@ -2793,9 +2790,7 @@ fn update_local_const(
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<()> {
-    if op == BinaryOp::Add
-        && (append_to_string_local(locals, local, constant) || add_to_local_in_place(locals, local, constant)?)
-    {
+    if op == BinaryOp::Add && add_to_local_in_place(locals, local, constant)? {
         return Ok(());
     }
     let value = eval_local_const_general(op, locals, local, constant, chunks, execution)?;
@@ -3066,6 +3061,20 @@ fn call_closure_from_stack<const CHECK_TIMEOUT: bool>(
             };
             return call_fixed_closure_from_stack(call, stack, call_site, chunks, execution).map(Some);
         }
+    }
+    if let Some(StackValue::Value(RuntimeValue::NativeFunction(ident))) = target
+        && let Some(func) = builtin::get_builtin_functions(ident)
+    {
+        // Host functions have no builtin entry and take the general path.
+        let ident = *ident;
+        let args = pop_call_args(stack, argc, chunks);
+        if callee.is_none() {
+            stack.pop();
+        }
+        let result = call_native(func, &ident, args, call_site.locals, chunks, execution)
+            .map_err(|e| locate(call_site.chunk, call_site.ip, e))?;
+        stack.push(StackValue::Value(result));
+        return Ok(None);
     }
     call_with_stack_args::<CHECK_TIMEOUT>(
         callee,
