@@ -190,10 +190,14 @@ fn escape_line_leading_marker(line: &str) -> String {
 
     // Under another line these are a heading underline (`===`, `--`) or a table's second row (`-|-`).
     let underline = trimmed_start.trim_end();
-    if underline.chars().all(|c| c == '=')
-        || underline.contains('-') && underline.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '))
-    {
+    if underline.starts_with('=') && underline.chars().all(|c| c == '=') {
         return format!("{}\\{}", indent, trimmed_start);
+    }
+    // The dash is escaped, not a leading `|`, which a table cell would escape a second time.
+    if let Some(dash) = underline.find('-')
+        && underline.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '))
+    {
+        return format!("{}{}\\{}", indent, &trimmed_start[..dash], &trimmed_start[dash..]);
     }
 
     for marker in ['-', '_', '*'] {
@@ -537,6 +541,24 @@ fn is_text_block(node: &HtmlNode) -> bool {
         "ol",
         "li",
         "blockquote",
+        "hgroup",
+        "main",
+        "nav",
+        "aside",
+        "details",
+        "summary",
+        "form",
+        "fieldset",
+        "legend",
+        "address",
+        "dl",
+        "dt",
+        "dd",
+        "pre",
+        "table",
+        "tr",
+        "th",
+        "td",
         "h1",
         "h2",
         "h3",
@@ -1155,7 +1177,8 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
             }
             HtmlNode::Element(element) if element.tag_name == "code" => {
                 let raw_text = convert_children_to_string_impl(&element.children, false)?;
-                parts.push(wrap_code_span(&raw_text));
+                // A line of its own would get a block-marker backslash, which code keeps as content.
+                parts.push(wrap_code_span(&raw_text.replace("  \n", " ")));
             }
             HtmlNode::Element(element) => {
                 let link_text = convert_children_to_string_impl(&element.children, escape_text)?;

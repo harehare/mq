@@ -1919,7 +1919,7 @@ fn test_smart_extraction_uses_main() {
 #[case::dash("<p>a<br>-</p>", "a  \n\\-")]
 #[case::dashes("<p>a<br>--</p>", "a  \n\\--")]
 #[case::table_delimiter("<p>x|y<br>-|-</p>", "x|y  \n\\-|-")]
-#[case::table_delimiter_with_edges("<p>|x|<br>|:-:|</p>", "|x|  \n\\|:-:|")]
+#[case::table_delimiter_with_edges("<p>|x|<br>|:-:|</p>", "|x|  \n|:\\-:|")]
 #[case::lone_dash("<p>-</p>", "\\-")]
 #[case::text_with_dash("<p>a<br>-1 = b</p>", "a  \n-1 = b")]
 fn test_line_of_markers_stays_text(#[case] html: &str, #[case] expected: &str) {
@@ -1928,6 +1928,49 @@ fn test_line_of_markers_stays_text(#[case] html: &str, #[case] expected: &str) {
     for tag in ["<h1", "<h2", "<table", "<ul"] {
         assert!(!rendered.contains(tag), "got: {rendered}");
     }
+}
+
+#[rstest]
+#[case::tab("<p>a<br>\t<br>b</p>")]
+#[case::ideographic_space("<p>a<br>\u{3000}<br>b</p>")]
+#[case::em_space("<p>a<br>&emsp;<br>b</p>")]
+fn test_blank_line_gets_no_backslash(#[case] html: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert!(!md.contains('\\'), "got: {md:?}");
+}
+
+#[rstest]
+#[case::header("<table><tr><th><p>|:-:|</p></th></tr><tr><td>Value</td></tr></table>")]
+#[case::data("<table><tr><th>h</th></tr><tr><td><p>|:-:|</p></td></tr></table>")]
+fn test_delimiter_like_cell_keeps_one_column(#[case] html: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    let rendered = mq_markdown::to_html(&md);
+    assert_eq!(rendered.matches("<th>").count(), 1, "got: {rendered}");
+    assert_eq!(rendered.matches("<td>").count(), 1, "got: {rendered}");
+    assert!(rendered.contains("|:-:|"), "got: {rendered}");
+}
+
+#[test]
+fn test_line_break_in_inline_code_adds_no_backslash() {
+    assert_conversion_with_options(
+        "<p><code>left<br>-|-<br>right</code></p>",
+        "`left -|- right`",
+        ConversionOptions::default(),
+    );
+}
+
+#[rstest]
+#[case::heading_group(
+    r#"<a href="u"><hgroup><h3>Title</h3><p>Summary</p></hgroup><small>Read more</small></a>"#,
+    "[Title Summary Read more](u)"
+)]
+#[case::definition_list(
+    r#"<a href="u"><dl><dt>Term</dt><dd>Description</dd></dl></a>"#,
+    "[Term Description](u)"
+)]
+#[case::table(r#"<a href="u"><table><tr><td>a</td><td>b</td></tr></table></a>"#, "[a b](u)")]
+fn test_blocks_in_link_keep_words_apart(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
 }
 
 #[test]
