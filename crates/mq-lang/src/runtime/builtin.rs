@@ -1314,12 +1314,11 @@ fn html_unescape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Share
 #[mq_macros::mq_fn(name = "markdown_escape", params = Fixed(2))]
 fn markdown_escape_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
-        [RuntimeValue::String(s), RuntimeValue::String(context)] => {
-            convert::MarkdownEscapeContext::try_from(context.as_str())
-                .and_then(|context| convert::markdown_escape(s, context))
-        }
+        [RuntimeValue::String(s), RuntimeValue::String(context)] => context
+            .parse::<convert::MarkdownEscapeContext>()
+            .and_then(|context| convert::markdown_escape(s, context)),
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::String(context)] => {
-            let context = convert::MarkdownEscapeContext::try_from(context.as_str())?;
+            let context = context.parse::<convert::MarkdownEscapeContext>()?;
             // Nothing is escaped for code, so the text must not be marked as escaped.
             if matches!(context, convert::MarkdownEscapeContext::Code) {
                 return Ok(std::mem::take(node));

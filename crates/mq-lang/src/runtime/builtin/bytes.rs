@@ -1,5 +1,6 @@
 use super::Error;
 use crate::runtime::runtime_value::RuntimeValue;
+use std::str::FromStr;
 
 /// Supported binary packing formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,10 +25,10 @@ pub(super) enum PackFormat {
     F64Le,
 }
 
-impl TryFrom<&str> for PackFormat {
-    type Error = Error;
+impl FromStr for PackFormat {
+    type Err = Error;
 
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "u8" => Ok(Self::U8),
             "i8" => Ok(Self::I8),
@@ -161,12 +162,12 @@ impl PackFormat {
 
 /// Public helpers called from `builtin.rs`.
 pub(super) fn pack_number(fmt: &str, value: f64) -> Result<RuntimeValue, Error> {
-    let fmt: PackFormat = fmt.try_into()?;
+    let fmt: PackFormat = fmt.parse()?;
     fmt.pack(value)
 }
 
 pub(super) fn unpack_bytes(fmt: &str, bytes: &[u8]) -> Result<RuntimeValue, Error> {
-    let fmt: PackFormat = fmt.try_into()?;
+    let fmt: PackFormat = fmt.parse()?;
     fmt.unpack(bytes)
 }
 
@@ -175,7 +176,7 @@ mod tests {
     use super::*;
     use rstest::rstest;
 
-    // --- TryFrom<&str> / try_into ---
+    // --- FromStr ---
 
     #[rstest]
     #[case("u8", PackFormat::U8)]
@@ -196,8 +197,8 @@ mod tests {
     #[case("f32le", PackFormat::F32Le)]
     #[case("f64be", PackFormat::F64Be)]
     #[case("f64le", PackFormat::F64Le)]
-    fn test_try_from_valid(#[case] input: &str, #[case] expected: PackFormat) {
-        assert_eq!(PackFormat::try_from(input).unwrap(), expected);
+    fn test_from_str_valid(#[case] input: &str, #[case] expected: PackFormat) {
+        assert_eq!(PackFormat::from_str(input).unwrap(), expected);
     }
 
     #[rstest]
@@ -208,23 +209,16 @@ mod tests {
     #[case(" u8")]
     #[case("U32BE")]
     #[case("u32BE")]
-    fn test_try_from_invalid(#[case] input: &str) {
-        assert!(PackFormat::try_from(input).is_err());
+    fn test_from_str_invalid(#[case] input: &str) {
+        assert!(PackFormat::from_str(input).is_err());
     }
 
     #[test]
-    fn test_try_from_error_message_contains_format() {
-        let err = PackFormat::try_from("bad").unwrap_err();
+    fn test_from_str_error_message_contains_format() {
+        let err = PackFormat::from_str("bad").unwrap_err();
         let msg = format!("{err:?}");
         assert!(msg.contains("bad"), "error should mention the bad format string");
         assert!(msg.contains("u8"), "error should list supported formats");
-    }
-
-    #[test]
-    fn test_try_into_syntax() {
-        // Verify .try_into() ergonomics work as expected
-        let fmt: Result<PackFormat, _> = "u32be".try_into();
-        assert_eq!(fmt.unwrap(), PackFormat::U32Be);
     }
 
     // --- byte_size: all 18 variants ---

@@ -297,16 +297,16 @@ fn test_markdown_escape_code(#[case] input: &str) {
 #[case("link_label", MarkdownEscapeContext::LinkLabel)]
 #[case("table_cell", MarkdownEscapeContext::TableCell)]
 #[case("code", MarkdownEscapeContext::Code)]
-fn test_markdown_escape_context_try_from_valid(#[case] input: &str, #[case] expected: MarkdownEscapeContext) {
-    assert_eq!(MarkdownEscapeContext::try_from(input).unwrap(), expected);
+fn test_markdown_escape_context_from_str_valid(#[case] input: &str, #[case] expected: MarkdownEscapeContext) {
+    assert_eq!(MarkdownEscapeContext::from_str(input).unwrap(), expected);
 }
 
 #[rstest]
 #[case("")]
 #[case("Text")]
 #[case("paragraph")]
-fn test_markdown_escape_context_try_from_invalid(#[case] input: &str) {
-    assert!(MarkdownEscapeContext::try_from(input).is_err());
+fn test_markdown_escape_context_from_str_invalid(#[case] input: &str) {
+    assert!(MarkdownEscapeContext::from_str(input).is_err());
 }
 
 // Round-trip: escaping a value and embedding it in a table row keeps the table's
