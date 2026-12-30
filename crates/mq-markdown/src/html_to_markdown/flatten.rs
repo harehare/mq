@@ -320,7 +320,7 @@ mod tests {
     #[case::hidden("<div hidden><section><main><span>x</span></main></section></div>")]
     #[case::template("<template><section><main><span>x</span></main></section></template>")]
     fn test_omitted_elements_are_not_selectable(#[case] content: &str) {
-        let document = parse_html_document_for_markdown(&nested(content, MAX_DEPTH * 2));
+        let document = parse_html_document_for_markdown(&nested(content, MAX_DEPTH * 2), false);
         assert!(
             !document
                 .elements()

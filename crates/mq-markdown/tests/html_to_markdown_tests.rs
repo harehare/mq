@@ -2336,6 +2336,44 @@ fn test_entry_point_is_the_only_content(#[case] open: &str, #[case] close: &str)
 }
 
 #[rstest]
+#[case::default(false)]
+#[case::extract_scripts(true)]
+fn test_hidden_article_with_json_ld_keeps_outside_image(#[case] extract_scripts_as_code_blocks: bool) {
+    let html = concat!(
+        r#"<article style="visibility:hidden">"#,
+        r#"<script style="visibility:visible" type="application/ld+json">{}</script></article>"#,
+        r#"<figure><img src="a.png" alt="a"></figure>"#,
+    );
+    let options = ConversionOptions {
+        extract_scripts_as_code_blocks,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(html, options).unwrap();
+    assert_eq!(md.trim(), "![a](a.png)");
+}
+
+#[rstest]
+#[case::base(r#"<base href="https://preview.example/">"#)]
+#[case::title("<title>Preview</title>")]
+#[case::meta(r#"<meta name="author" content="Preview">"#)]
+#[case::json_ld(r#"<script type="application/ld+json">{"@type":"Article","author":"Preview"}</script>"#)]
+fn test_template_contents_are_not_metadata(#[case] metadata: &str) {
+    let html = format!(
+        r#"<head><template style="visibility:hidden">{metadata}</template><base href="https://example.com/"><title>Page</title></head><body><a href="a">x</a></body>"#
+    );
+    let options = ConversionOptions {
+        generate_front_matter: true,
+        use_title_as_h1: true,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(&html, options).unwrap();
+    assert_eq!(
+        md.trim(),
+        "---\ntitle: Page\n---\n\n# Page\n\n[x](https://example.com/a)"
+    );
+}
+
+#[rstest]
 #[case::display_none("<p style='display: none'>x</p>")]
 #[case::visibility_hidden("<p style='visibility: hidden'>x</p>")]
 #[case::hidden_attr("<p hidden>x</p>")]
@@ -2351,6 +2389,10 @@ fn test_srcdoc_leaves_out_hidden_and_noise_content(#[case] content: &str) {
 #[case::restored_in_display_none(r#"<div style="display:none"><p style="visibility:visible">x</p></div>"#)]
 #[case::restored_noise(r#"<div class="ads" style="visibility:visible">x</div>"#)]
 #[case::restored_skipped_tag(r#"<nav style="visibility:visible">x</nav>"#)]
+#[case::restored_json_ld(r#"<script style="visibility:visible" type="application/ld+json">{}</script>"#)]
+#[case::restored_script(r#"<script style="visibility:visible">x()</script>"#)]
+#[case::restored_style(r#"<style style="visibility:visible">p {}</style>"#)]
+#[case::restored_template(r#"<template style="visibility:visible">x</template>"#)]
 fn test_hidden_main_without_rendered_content_is_not_selected(#[case] content: &str) {
     let html = format!(r#"<main style="visibility:hidden">{content}</main><main>Public</main>"#);
     let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();

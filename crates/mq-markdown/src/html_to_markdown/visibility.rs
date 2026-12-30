@@ -50,8 +50,12 @@ impl Visibility {
 
 /// Removes content hidden by `visibility`. An invisible element stays, without its text, while it
 /// contains a visible one that is part of the Markdown. Table cells stay to keep their columns.
-pub(super) fn remove_invisible_content(tree: &mut Tree<Node>) {
-    let mut invisible = InvisibleContent::default();
+/// `renders_scripts` tells whether inline scripts are part of the Markdown.
+pub(super) fn remove_invisible_content(tree: &mut Tree<Node>, renders_scripts: bool) {
+    let mut invisible = InvisibleContent {
+        renders_scripts,
+        ..Default::default()
+    };
     for edge in tree.root().traverse() {
         match edge {
             Edge::Open(node) => invisible.open(node),
@@ -59,6 +63,21 @@ pub(super) fn remove_invisible_content(tree: &mut Tree<Node>) {
         }
     }
     invisible.remove_from(tree);
+}
+
+/// Returns true for the elements that add nothing to the body of the Markdown.
+/// JSON-LD is metadata even when scripts are rendered.
+fn is_unrendered(element: &Element, renders_scripts: bool) -> bool {
+    match *element.local_name() {
+        local_name!("base")
+        | local_name!("link")
+        | local_name!("meta")
+        | local_name!("style")
+        | local_name!("template")
+        | local_name!("title") => true,
+        local_name!("script") => !renders_scripts || element.attr("src").is_some() || element.is_json_ld(),
+        _ => false,
+    }
 }
 
 struct OpenElement {
@@ -87,6 +106,7 @@ struct InvisibleContent {
     ancestors: Vec<OpenElement>,
     texts: Vec<NodeId>,
     elements: Vec<NodeId>,
+    renders_scripts: bool,
 }
 
 impl InvisibleContent {
@@ -117,7 +137,7 @@ impl InvisibleContent {
                 self.elements.push(node.id());
             }
         } else if let Some(parent) = self.ancestors.last_mut() {
-            parent.is_kept |= !noise::is_omitted(element);
+            parent.is_kept |= !noise::is_omitted(element) && !is_unrendered(element, self.renders_scripts);
         }
     }
 

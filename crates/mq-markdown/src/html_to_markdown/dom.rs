@@ -60,6 +60,11 @@ impl Element {
         self.name.ns == ns!(html)
     }
 
+    pub(crate) fn is_json_ld(&self) -> bool {
+        self.attr("type")
+            .is_some_and(|value| value.eq_ignore_ascii_case("application/ld+json"))
+    }
+
     /// Returns the value of the attribute `name` that has no namespace.
     pub(crate) fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
@@ -104,6 +109,12 @@ impl HtmlDocument {
     /// Returns all elements in document order.
     pub fn elements(&self) -> impl Iterator<Item = HtmlElementRef<'_>> {
         self.tree.root().descendants().filter_map(HtmlElementRef::wrap)
+    }
+
+    /// Like [`HtmlDocument::elements`], but without `<template>` contents, which are not part of
+    /// the page.
+    pub(crate) fn active_elements(&self) -> impl Iterator<Item = HtmlElementRef<'_>> {
+        active_elements(self.tree.root())
     }
 
     pub(crate) fn element(&self, id: NodeId) -> Option<HtmlElementRef<'_>> {
@@ -160,6 +171,11 @@ impl<'a> HtmlElementRef<'a> {
         self.node.descendants().skip(1).filter_map(Self::wrap)
     }
 
+    /// Like [`HtmlElementRef::descendants`], but without `<template>` contents.
+    pub(crate) fn active_descendants(&self) -> impl Iterator<Item = HtmlElementRef<'a>> + use<'a> {
+        active_elements(self.node).skip(1)
+    }
+
     /// Returns the text of this element and the elements inside it.
     pub fn text(&self) -> impl Iterator<Item = &'a str> + use<'a> {
         self.node.descendants().filter_map(|node| match node.value() {
@@ -192,6 +208,24 @@ impl<'a> HtmlElementRef<'a> {
     pub(crate) fn ancestors(&self) -> impl Iterator<Item = HtmlElementRef<'a>> + use<'a> {
         self.node.ancestors().filter_map(Self::wrap)
     }
+}
+
+/// Returns `root` and the elements inside it in document order, without entering fragments.
+fn active_elements(root: NodeRef<'_, Node>) -> impl Iterator<Item = HtmlElementRef<'_>> {
+    std::iter::successors(Some(root), move |node| next_active_node(root, *node)).filter_map(HtmlElementRef::wrap)
+}
+
+/// Returns the node after `node` in the subtree of `root`, skipping the contents of fragments.
+fn next_active_node<'a>(root: NodeRef<'a, Node>, node: NodeRef<'a, Node>) -> Option<NodeRef<'a, Node>> {
+    let child = match node.value() {
+        Node::Fragment => None,
+        _ => node.first_child(),
+    };
+    child.or_else(|| {
+        std::iter::successors(Some(node), |node| node.parent())
+            .take_while(|node| node.id() != root.id())
+            .find_map(|node| node.next_sibling())
+    })
 }
 
 /// Builds the tree for `html5ever`, following the tree sink of `scraper` (ISC license).

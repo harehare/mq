@@ -890,7 +890,7 @@ fn handle_iframe_srcdoc(element: &HtmlElement, options: &ConversionOptions) -> m
         return Ok(None);
     }
 
-    let doc = parse_html_document_for_markdown(srcdoc);
+    let doc = parse_html_document_for_markdown(srcdoc, options.extract_scripts_as_code_blocks);
 
     let root = doc
         .elements()

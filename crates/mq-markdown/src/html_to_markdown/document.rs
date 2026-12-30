@@ -17,14 +17,14 @@ pub fn parse_html_document(html: &str) -> HtmlDocument {
 /// Like [`parse_html_document`], but without invisible content, and without elements below the limit
 /// that Markdown leaves out. Flattening would otherwise separate their content from the wrapper that
 /// marks it.
-pub(super) fn parse_html_document_for_markdown(html: &str) -> HtmlDocument {
+pub(super) fn parse_html_document_for_markdown(html: &str, renders_scripts: bool) -> HtmlDocument {
     let mut document = HtmlDocument::parse(html);
-    prepare_for_markdown(&mut document);
+    prepare_for_markdown(&mut document, renders_scripts);
     document
 }
 
 /// Prunes a parsed document for conversion. Metadata has to be read before this.
-pub(super) fn prepare_for_markdown(document: &mut HtmlDocument) {
-    remove_invisible_content(&mut document.tree);
+pub(super) fn prepare_for_markdown(document: &mut HtmlDocument, renders_scripts: bool) {
+    remove_invisible_content(&mut document.tree, renders_scripts);
     flatten_deep_elements(&mut document.tree, noise::is_omitted);
 }

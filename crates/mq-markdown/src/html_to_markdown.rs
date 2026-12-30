@@ -20,7 +20,7 @@ use yaml_rust2::Yaml;
 use yaml_rust2::yaml::Hash;
 
 fn find_element<'a>(html: &'a HtmlDocument, tag: &str) -> Option<HtmlElementRef<'a>> {
-    html.elements().find(|el| el.name() == tag)
+    html.active_elements().find(|el| el.name() == tag)
 }
 
 /// The containers that usually hold the main content of a page.
@@ -52,7 +52,7 @@ fn find_visible_element(html: &HtmlDocument, entry_point: EntryPoint) -> Option<
 fn resolve_base_url(html: &HtmlDocument, options_base: Option<&str>) -> Option<url::Url> {
     let explicit = options_base.and_then(|b| url::Url::parse(b).ok());
     let base_href = html
-        .elements()
+        .active_elements()
         .filter(|el| el.name() == "base")
         .find_map(|el| el.attr("href"));
     match (explicit, base_href) {
@@ -87,7 +87,7 @@ fn resolve_relative_urls(nodes: &mut [node::HtmlNode], base: &url::Url) {
 fn extract_title_text(html: &HtmlDocument) -> Option<String> {
     let head = find_element(html, "head")?;
     let title_text = head
-        .descendants()
+        .active_descendants()
         .find(|el| el.name() == "title")?
         .text()
         .collect::<String>();
@@ -100,7 +100,7 @@ fn extract_title_text(html: &HtmlDocument) -> Option<String> {
 /// tags use `property`/`name` inconsistently across sites, so both are checked).
 fn collect_meta_content(head: HtmlElementRef<'_>) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    for meta_node in head.descendants().filter(|el| el.name() == "meta") {
+    for meta_node in head.active_descendants().filter(|el| el.name() == "meta") {
         let Some(content) = meta_node.attr("content").map(str::trim).filter(|s| !s.is_empty()) else {
             continue;
         };
@@ -135,12 +135,9 @@ const SCHEMA_ARTICLE_TYPES: &[&str] = &["Article", "NewsArticle", "BlogPosting",
 /// sites commonly emit JSON-LD just before `</body>`).
 fn find_article_schema(html: &HtmlDocument) -> Option<serde_json::Value> {
     let mut docs = Vec::new();
-    let scripts = html.elements().filter(|el| {
-        el.name() == "script"
-            && el
-                .attr("type")
-                .is_some_and(|value| value.eq_ignore_ascii_case("application/ld+json"))
-    });
+    let scripts = html
+        .active_elements()
+        .filter(|el| el.name() == "script" && el.value().is_json_ld());
     for script in scripts {
         let text: String = script.text().collect();
         if let Ok(value) = serde_json::from_str(text.trim()) {
@@ -225,7 +222,7 @@ fn extract_front_matter_from_head_ref(html: &HtmlDocument) -> Option<BTreeMap<St
     let head_element = find_element(html, "head")?;
     let mut fm_map = BTreeMap::new();
 
-    if let Some(title_node) = head_element.descendants().find(|el| el.name() == "title") {
+    if let Some(title_node) = head_element.active_descendants().find(|el| el.name() == "title") {
         let title_str = title_node.text().collect::<String>().trim().to_string();
         if !title_str.is_empty() {
             fm_map.insert("title".to_string(), Yaml::String(title_str));
@@ -306,7 +303,7 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
     };
     let base_url = resolve_base_url(&html, options.base_url.as_deref());
 
-    document::prepare_for_markdown(&mut html);
+    document::prepare_for_markdown(&mut html, options.extract_scripts_as_code_blocks);
 
     // Smart extraction: prefer semantic/entry-point containers, then content-scoring
     // (for non-semantic markup), then fall back to the full document.
