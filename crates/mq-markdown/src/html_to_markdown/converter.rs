@@ -319,7 +319,7 @@ fn expand_header_row_cells(tr_element: &HtmlElement) -> miette::Result<(Vec<Stri
     let mut alignments = Vec::new();
     for cell_node in &tr_element.children {
         if let HtmlNode::Element(cell_element) = cell_node
-            && (cell_element.tag_name == "th" || cell_element.tag_name == "td")
+            && is_cell(cell_element)
         {
             let cell_content = convert_table_cell_content(&cell_element.children)?;
             let content = escape_table_cell_content(cell_content.trim());
@@ -344,7 +344,7 @@ fn expand_data_row_cells(
 ) -> miette::Result<(Vec<String>, usize)> {
     let mut current_row_cells: Vec<String> = Vec::new();
     let mut real_cells = tr_element.children.iter().filter_map(|n| match n {
-        HtmlNode::Element(el) if el.tag_name == "td" || el.tag_name == "th" => Some(el),
+        HtmlNode::Element(el) if is_cell(el) => Some(el),
         _ => None,
     });
     let mut col = 0usize;
@@ -395,7 +395,16 @@ fn child_elements(element: &HtmlElement) -> impl Iterator<Item = &HtmlElement> {
 }
 
 fn has_cells(row: &HtmlElement) -> bool {
-    child_elements(row).any(|el| matches!(el.tag_name.as_str(), "td" | "th"))
+    child_elements(row).any(is_cell)
+}
+
+fn is_cell(element: &HtmlElement) -> bool {
+    matches!(element.tag_name.as_str(), "td" | "th")
+}
+
+fn is_ui_toggle(element: &HtmlElement) -> bool {
+    let attr = |name: &str| element.attributes.get(name).and_then(|v| v.as_deref());
+    attr("role") == Some("button") || attr("aria-haspopup") == Some("true")
 }
 
 fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result<String> {
@@ -1222,9 +1231,7 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                     }
                     "input" => {
                         // Skip inputs used as CSS toggle triggers (not actual form inputs)
-                        let is_ui_toggle = element.attributes.get("role").and_then(|v| v.as_deref()) == Some("button")
-                            || element.attributes.get("aria-haspopup").and_then(|v| v.as_deref()) == Some("true");
-                        if !is_ui_toggle {
+                        if !is_ui_toggle(element) {
                             // No `type` attribute defaults to "text" per the HTML spec.
                             let type_attr = element
                                 .attributes
@@ -1437,12 +1444,10 @@ fn collapse_redundant_spaces(text: &str) -> String {
 ///    (e.g., tab bars built with radio inputs and labels).
 fn is_css_dropdown_widget(element: &HtmlElement) -> bool {
     // Pattern 1: checkbox/radio used as dropdown toggle trigger
-    let has_toggle_input = element.children.iter().any(|child| {
-        matches!(child, HtmlNode::Element(el)
-            if el.tag_name == "input"
-            && (el.attributes.get("role").and_then(|v| v.as_deref()) == Some("button")
-                || el.attributes.get("aria-haspopup").and_then(|v| v.as_deref()) == Some("true")))
-    });
+    let has_toggle_input = element
+        .children
+        .iter()
+        .any(|child| matches!(child, HtmlNode::Element(el) if el.tag_name == "input" && is_ui_toggle(el)));
     if has_toggle_input {
         return true;
     }
