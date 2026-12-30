@@ -100,7 +100,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.7
         with:
           tool: nextest
       - name: Configure RUSTFLAGS for Windows
@@ -128,7 +128,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.7
         with:
           tool: nextest,cargo-llvm-cov
       - name: Run tests
@@ -143,7 +143,7 @@ jobs:
           NEXTEST_PROFILE: ci
       - name: Upload coverage to Codecov
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
@@ -165,7 +165,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.7
         with:
           tool: nextest
       - name: Run feature-gated tests
@@ -193,7 +193,7 @@ jobs:
           shared-key: check-features
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.partition == 1 }}
       - name: Install tools
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.7
         with:
           tool: cargo-hack
       - name: Check each feature on its own
