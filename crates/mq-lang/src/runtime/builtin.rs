@@ -1,3 +1,5 @@
+#![deny(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+
 pub(super) mod bytes;
 mod char_index;
 mod compress;
@@ -79,7 +81,7 @@ fn bounded_size(value: &number::Number, maximum: usize, parameter: &str) -> Resu
             "{parameter} must be a finite, non-negative integer no greater than {maximum}"
         )));
     }
-    Ok(raw as usize)
+    not_nan(value.trunc_usize(), parameter)
 }
 
 /// Resolves the index `set` writes to in an array of length `len`, which may grow the array.
@@ -102,9 +104,9 @@ fn resolve_write_index(value: &number::Number, len: usize) -> Result<usize, Erro
                 "set index {raw} is out of range for array of length {len}"
             )));
         }
-        return Ok(from_end as usize);
+        return not_nan(number::Number::new(from_end).trunc_usize(), "set");
     }
-    Ok(raw as usize)
+    not_nan(value.trunc_usize(), "set")
 }
 
 /// Validates an array or string index for `insert`, which may grow its target collection.
@@ -119,19 +121,20 @@ fn bounded_growth_index(value: &number::Number, len: usize, operation: &str) -> 
             len.max(MAX_ALLOC_SIZE - 1)
         )));
     }
-    Ok(raw.max(0.0) as usize)
+    not_nan(value.trunc_usize(), operation)
 }
 
 /// Converts a user-supplied number into an index without permitting lossy or
 /// overflowing conversion to `usize`.
 fn checked_index(value: &number::Number, operation: &str) -> Result<usize, Error> {
-    let raw = value.value();
-    if !raw.is_finite() || !value.is_int() || raw < 0.0 || raw > usize::MAX as f64 {
-        return Err(Error::Runtime(format!(
-            "{operation} index must be a finite, non-negative integer"
-        )));
-    }
-    Ok(raw as usize)
+    value
+        .to_usize()
+        .ok_or_else(|| Error::Runtime(format!("{operation} index must be a finite, non-negative integer")))
+}
+
+/// Unwraps a `Number::trunc_*` conversion, which only fails on NaN.
+fn not_nan<T>(value: Option<T>, operation: impl std::fmt::Display) -> Result<T, Error> {
+    value.ok_or_else(|| Error::Runtime(format!("{operation}: expected a number, got NaN")))
 }
 
 type FunctionName = String;
@@ -215,8 +218,8 @@ fn partial_impl(
             if already_bound + provided.len() >= total_params {
                 return Err(Error::InvalidNumberOfArguments(
                     ident.to_string(),
-                    total_params as u8,
-                    (already_bound + provided.len()) as u8 + 1,
+                    u8::try_from(total_params).unwrap_or(u8::MAX),
+                    u8::try_from(already_bound + provided.len() + 1).unwrap_or(u8::MAX),
                 ));
             }
             let mut vc = vc;
@@ -231,10 +234,9 @@ fn partial_impl(
 fn halt_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Number(exit_code)] => {
-            let code = exit_code.value();
             // Only the low 8 bits of an exit status reach the parent on Unix.
-            if code.fract() == 0.0 && (0.0..=255.0).contains(&code) {
-                Err(Error::Halt(code as i32))
+            if let Some(code) = exit_code.to_u8() {
+                Err(Error::Halt(i32::from(code)))
             } else {
                 Err(Error::Runtime(format!(
                     "{ident}: exit code must be an integer from 0 to 255, got {exit_code}"
@@ -441,7 +443,7 @@ fn broken_down_time_array(dt: jiff::civil::DateTime) -> RuntimeValue {
 fn broken_down_time_to_civil(caller: &str, arr: &[RuntimeValue]) -> Result<jiff::civil::DateTime, Error> {
     let get_i64 = |v: &RuntimeValue| -> Result<i64, Error> {
         match v {
-            RuntimeValue::Number(n) => Ok(n.value() as i64),
+            RuntimeValue::Number(n) => not_nan(n.trunc_i64(), caller),
             _ => Err(Error::Runtime(format!("{caller}: array elements must be numbers"))),
         }
     };
@@ -462,7 +464,7 @@ fn broken_down_time_to_civil(caller: &str, arr: &[RuntimeValue]) -> Result<jiff:
 fn gmtime_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Number(secs)] => {
-            let secs_val = secs.value() as i64;
+            let secs_val = not_nan(secs.trunc_i64(), ident)?;
             date::from_unix_secs(secs_val)
                 .map(broken_down_time_array)
                 .ok_or_else(|| Error::Runtime(format!("Invalid timestamp: {}", secs_val)))
@@ -478,7 +480,7 @@ fn gmtime_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
 fn localtime_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Number(secs)] => {
-            let secs_val = secs.value() as i64;
+            let secs_val = not_nan(secs.trunc_i64(), ident)?;
             jiff::Timestamp::from_second(secs_val)
                 .map(|ts| broken_down_time_array(jiff::tz::TimeZone::system().to_datetime(ts)))
                 .ok()
@@ -510,7 +512,7 @@ fn mktime_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
 fn strftime_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Number(secs), RuntimeValue::String(fmt)] => {
-            let secs_val = secs.value() as i64;
+            let secs_val = not_nan(secs.trunc_i64(), ident)?;
             let ts = jiff::Timestamp::from_second(secs_val)
                 .map_err(|_| Error::Runtime(format!("strftime: invalid timestamp: {}", secs_val)))?;
             convert::format_datetime("strftime", ts, fmt.as_str()).map(|s| RuntimeValue::String(Shared::new(s)))
@@ -555,7 +557,7 @@ fn date_add_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv)
             RuntimeValue::Number(n),
             RuntimeValue::String(unit),
         ] if arr.len() == 8 => {
-            let amount = n.value() as i64;
+            let amount = not_nan(n.trunc_i64(), ident)?;
             let dt = broken_down_time_to_civil("date_add", arr)?;
             date::add(dt, amount, unit.as_str()).map(broken_down_time_array)
         }
@@ -602,7 +604,7 @@ fn date_diff_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
 fn date_relative_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Number(base), RuntimeValue::String(s)] => {
-            let base_secs = base.value() as i64;
+            let base_secs = not_nan(base.trunc_i64(), ident)?;
             let base_dt = date::from_unix_secs(base_secs)
                 .ok_or_else(|| Error::Runtime(format!("date_relative: invalid base timestamp: {}", base_secs)))?;
             let dt = date::parse_relative(s.as_str(), base_dt)?;
@@ -822,7 +824,7 @@ fn hash_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
                 )));
             }
             Ok(RuntimeValue::Number(
-                hash::hash53(s.as_bytes(), seed.to_int() as u64).into(),
+                hash::hash53(s.as_bytes(), seed.to_int().cast_unsigned()).into(),
             ))
         }
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
@@ -872,7 +874,7 @@ fn rand_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
     match args.as_mut_slice() {
         [] => Ok(RuntimeValue::Number(random::next_f64(None).into())),
         [RuntimeValue::Number(seed)] if seed.is_int() => Ok(RuntimeValue::Number(
-            random::next_f64(Some(seed.to_int() as u64)).into(),
+            random::next_f64(Some(seed.to_int().cast_unsigned())).into(),
         )),
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
         _ => Err(invalid_arity(ident, 0, args.len())),
@@ -897,7 +899,7 @@ fn rand_int_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv)
             RuntimeValue::Number(seed),
         ] if min.is_int() && max.is_int() && seed.is_int() => {
             let (min_i, max_i) = (min.to_int(), max.to_int());
-            random::next_range_i64(min_i, max_i, Some(seed.to_int() as u64))
+            random::next_range_i64(min_i, max_i, Some(seed.to_int().cast_unsigned()))
                 .map(|n| RuntimeValue::Number(n.into()))
                 .ok_or_else(|| Error::Runtime(format!("rand_int: min ({min_i}) must be <= max ({max_i})")))
         }
@@ -926,7 +928,7 @@ fn shuffle_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
         }
         [RuntimeValue::Array(arr), RuntimeValue::Number(seed)] if seed.is_int() => {
             let mut arr = std::mem::take(arr);
-            random::shuffle(runtime_value::array_mut(&mut arr), Some(seed.to_int() as u64));
+            random::shuffle(runtime_value::array_mut(&mut arr), Some(seed.to_int().cast_unsigned()));
             Ok(RuntimeValue::Array(arr))
         }
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
@@ -944,7 +946,7 @@ fn shuffle_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
 fn sample_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Array(arr), RuntimeValue::Number(n)] if n.is_int() && n.value() >= 0.0 => {
-            let n = n.to_int() as usize;
+            let n = n.to_usize().unwrap_or(usize::MAX);
             if n > arr.len() {
                 return Err(Error::Runtime(format!(
                     "sample: n ({n}) must not exceed the array length ({})",
@@ -958,7 +960,7 @@ fn sample_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
             RuntimeValue::Number(n),
             RuntimeValue::Number(seed),
         ] if n.is_int() && n.value() >= 0.0 && seed.is_int() => {
-            let n = n.to_int() as usize;
+            let n = n.to_usize().unwrap_or(usize::MAX);
             if n > arr.len() {
                 return Err(Error::Runtime(format!(
                     "sample: n ({n}) must not exceed the array length ({})",
@@ -968,7 +970,7 @@ fn sample_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
             Ok(RuntimeValue::Array(Shared::new(random::sample(
                 arr,
                 n,
-                Some(seed.to_int() as u64),
+                Some(seed.to_int().cast_unsigned()),
             ))))
         }
         [a, b] => Err(Error::InvalidTypes(
@@ -1003,7 +1005,7 @@ fn random_string_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Share
         ] if len.is_int() && len.value() >= 0.0 && seed.is_int() => {
             let len = bounded_size(len, MAX_ALLOC_SIZE, "random_string length")?;
             let charset: Vec<char> = charset.chars().collect();
-            random::next_string(len, &charset, Some(seed.to_int() as u64))
+            random::next_string(len, &charset, Some(seed.to_int().cast_unsigned()))
                 .map(|s| RuntimeValue::String(s.into()))
                 .ok_or_else(|| Error::Runtime("random_string: charset must not be empty".to_string()))
         }
@@ -1419,11 +1421,10 @@ fn to_bytes_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv)
             for v in arr.iter() {
                 match v {
                     RuntimeValue::Number(n) => {
-                        let f = n.value();
-                        if !f.is_finite() || !n.is_int() || !(0.0..=255.0).contains(&f) {
+                        let Some(byte) = n.to_u8() else {
                             return Err(Error::InvalidTypes(ident.to_string(), vec![v.clone()]));
-                        }
-                        bytes.push(f as u8);
+                        };
+                        bytes.push(byte);
                     }
                     other => return Err(Error::InvalidTypes(ident.to_string(), vec![other.clone()])),
                 }
@@ -1795,7 +1796,7 @@ fn repeat_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
             "{ident}: count must be non-negative, got {}",
             n.value()
         ))),
-        [v, RuntimeValue::Number(n)] => repeat(v, n.value() as usize),
+        [v, RuntimeValue::Number(n)] => repeat(v, not_nan(n.trunc_usize(), ident)?),
         [a, b] => Err(Error::InvalidTypes(
             ident.to_string(),
             vec![std::mem::take(a), std::mem::take(b)],
@@ -1814,9 +1815,11 @@ fn word_wrap_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
             "{ident}: width must be a positive integer, got {}",
             width.value()
         ))),
-        [RuntimeValue::String(s), RuntimeValue::Number(width)] => Ok(word_wrap(s, width.value() as usize).into()),
+        [RuntimeValue::String(s), RuntimeValue::Number(width)] => {
+            Ok(word_wrap(s, not_nan(width.trunc_usize(), ident)?).into())
+        }
         [node @ RuntimeValue::Markdown(_, _), RuntimeValue::Number(width)] => {
-            let width = width.value() as usize;
+            let width = not_nan(width.trunc_usize(), ident)?;
             node.markdown_node_ref()
                 .map(|md| Ok(node.update_markdown_value(&word_wrap(&md.value(), width))))
                 .unwrap_or_else(|| Ok(RuntimeValue::NONE))
@@ -1837,13 +1840,13 @@ fn truncate_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv)
             RuntimeValue::String(s),
             RuntimeValue::Number(len),
             RuntimeValue::String(ellipsis),
-        ] => Ok(truncate_str(s, len.value() as usize, ellipsis).into()),
+        ] => Ok(truncate_str(s, not_nan(len.trunc_usize(), ident)?, ellipsis).into()),
         [
             node @ RuntimeValue::Markdown(_, _),
             RuntimeValue::Number(len),
             RuntimeValue::String(ellipsis),
         ] => {
-            let len = len.value() as usize;
+            let len = not_nan(len.trunc_usize(), ident)?;
             node.markdown_node()
                 .map(|md| Ok(node.map_markdown_node(|_| md.edit_text(|text| truncate_edits(text, len, ellipsis)))))
                 .unwrap_or_else(|| Ok(RuntimeValue::NONE))
@@ -1901,11 +1904,7 @@ fn chars_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
 
 /// Maps an integral value to a `char`, or `None` if it is not a Unicode scalar value.
 fn code_point_to_char(value: f64) -> Option<char> {
-    if (0.0..=u32::MAX as f64).contains(&value) {
-        char::from_u32(value as u32)
-    } else {
-        None
-    }
+    number::Number::new(value).to_u32().and_then(char::from_u32)
 }
 
 #[mq_macros::mq_fn(name = "implode", params = Fixed(1))]
@@ -2097,11 +2096,12 @@ fn update_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
 /// is clamped to `0..=len`. The returned range is empty when `end <= start`.
 fn slice_bounds(start: number::Number, end: number::Number, len: usize) -> std::ops::Range<usize> {
     let clamp = |n: number::Number| {
-        let n = n.value() as isize;
+        // Callers reject non-integers, so NaN does not reach here.
+        let n = n.trunc_isize().unwrap_or(0);
         if n < 0 {
-            (len as isize + n).max(0) as usize
+            len.saturating_sub(n.unsigned_abs())
         } else {
-            (n as usize).min(len)
+            n.unsigned_abs().min(len)
         }
     };
     let (start, end) = (clamp(start), clamp(end));
@@ -2189,13 +2189,9 @@ fn slice_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
 fn pow_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_mut_slice() {
         [RuntimeValue::Number(base), RuntimeValue::Number(exp)] => {
-            if base.is_int() && exp.is_int() && exp.value() >= 0.0 {
-                match (base.value() as i64).checked_pow(exp.value() as u32) {
-                    Some(result) => Ok(RuntimeValue::Number(result.into())),
-                    None => Ok(RuntimeValue::Number(base.value().powf(exp.value()).into())),
-                }
-            } else {
-                Ok(RuntimeValue::Number(base.value().powf(exp.value()).into()))
+            match base.to_i64().zip(exp.to_u32()).and_then(|(b, e)| b.checked_pow(e)) {
+                Some(result) => Ok(RuntimeValue::Number(result.into())),
+                None => Ok(RuntimeValue::Number(base.value().powf(exp.value()).into())),
             }
         }
         [a, b] => Err(Error::InvalidTypes(
@@ -2634,7 +2630,7 @@ fn token_compress_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &Shar
             .into_iter()
             .filter_map(|v| v.markdown_node())
             .collect();
-        let budget = budget.value().max(0.0) as usize;
+        let budget = not_nan(budget.trunc_usize(), "token_compress")?;
         let counter = tokenizer::counter(model)?;
         let compressed = compress::token_compress(markdown_nodes, budget, counter.as_ref());
 
@@ -2708,13 +2704,13 @@ fn range_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
     match args.as_mut_slice() {
         // Numeric range: range(end)
         [RuntimeValue::Number(end)] => {
-            let end_val = end.value() as isize;
+            let end_val = not_nan(end.trunc_isize(), ident)?;
             generate_numeric_range(0, end_val, 1).map(|v| RuntimeValue::Array(Shared::new(v)))
         }
         // Numeric range: range(start, end)
         [RuntimeValue::Number(start), RuntimeValue::Number(end)] => {
-            let start_val = start.value() as isize;
-            let end_val = end.value() as isize;
+            let start_val = not_nan(start.trunc_isize(), ident)?;
+            let end_val = not_nan(end.trunc_isize(), ident)?;
             let step = if start_val <= end_val { 1 } else { -1 };
             generate_numeric_range(start_val, end_val, step).map(|v| RuntimeValue::Array(Shared::new(v)))
         }
@@ -2724,9 +2720,9 @@ fn range_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
             RuntimeValue::Number(end),
             RuntimeValue::Number(step),
         ] => {
-            let start_val = start.value() as isize;
-            let end_val = end.value() as isize;
-            let step_val = step.value() as isize;
+            let start_val = not_nan(start.trunc_isize(), ident)?;
+            let end_val = not_nan(end.trunc_isize(), ident)?;
+            let step_val = not_nan(step.trunc_isize(), ident)?;
             generate_numeric_range(start_val, end_val, step_val).map(|v| RuntimeValue::Array(Shared::new(v)))
         }
         // String range: range("a", "z") or range("A", "Z") or range("aa", "zz")
@@ -2750,7 +2746,8 @@ fn range_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
             let end_chars: Vec<char> = end.chars().collect();
 
             if start_chars.len() == 1 && end_chars.len() == 1 {
-                let step_val = step.value() as i32;
+                let step_val = not_nan(step.trunc_i64(), ident)?;
+                let step_val = i32::try_from(step_val).unwrap_or(if step_val < 0 { i32::MIN } else { i32::MAX });
                 generate_char_range(start_chars[0], end_chars[0], Some(step_val))
                     .map(|v| RuntimeValue::Array(Shared::new(v)))
             } else {
@@ -3244,7 +3241,7 @@ fn mul_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> R
         [RuntimeValue::None, _] | [_, RuntimeValue::None] => Ok(RuntimeValue::NONE),
         [v, RuntimeValue::Number(n)] | [RuntimeValue::Number(n), v] => {
             if n.is_int() && n.value() >= 0.0 {
-                repeat(v, n.value() as usize)
+                repeat(v, not_nan(n.trunc_usize(), "mul")?)
             } else {
                 Err(Error::InvalidTypes(
                     constants::builtins::MUL.to_string(),
@@ -3359,8 +3356,8 @@ fn set_attr_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv)
             let value = match value {
                 RuntimeValue::String(s) => mq_markdown::AttrValue::String(s.to_string()),
                 RuntimeValue::Number(n) => {
-                    if n.is_int() {
-                        mq_markdown::AttrValue::Integer(n.value() as i64)
+                    if let Some(n) = n.to_i64() {
+                        mq_markdown::AttrValue::Integer(n)
                     } else {
                         mq_markdown::AttrValue::Number(n.value())
                     }
@@ -3444,18 +3441,18 @@ fn to_code_inline_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -
 }
 
 #[mq_macros::mq_fn(name = "to_h", params = Fixed(2))]
-fn to_h_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+fn to_h_impl(ident: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_slice() {
         [RuntimeValue::Markdown(node, _), RuntimeValue::Number(depth)] => {
             Ok(mq_markdown::Node::Heading(mq_markdown::Heading {
-                depth: mq_markdown::HeadingDepth::saturating((*depth).value() as i64),
+                depth: mq_markdown::HeadingDepth::saturating(not_nan(depth.trunc_i64(), ident)?),
                 values: node.node_values(),
                 position: None,
             })
             .into())
         }
         [a, RuntimeValue::Number(depth)] if !a.is_none() => Ok(mq_markdown::Node::Heading(mq_markdown::Heading {
-            depth: mq_markdown::HeadingDepth::saturating((*depth).value() as i64),
+            depth: mq_markdown::HeadingDepth::saturating(not_nan(depth.trunc_i64(), ident)?),
             values: vec![a.to_string().into()],
             position: None,
         })
@@ -3773,7 +3770,7 @@ fn to_md_text_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Re
 }
 
 #[mq_macros::mq_fn(name = "to_md_list", params = Fixed(2))]
-fn to_md_list_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+fn to_md_list_impl(ident: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
     match args.as_slice() {
         [RuntimeValue::Markdown(node, _), RuntimeValue::Number(level)] => {
             Ok(mq_markdown::Node::List(mq_markdown::List {
@@ -3781,7 +3778,7 @@ fn to_md_list_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Re
                 values: node.node_values(),
                 index: 0,
                 ordered: false,
-                level: level.value() as u8,
+                level: not_nan(level.trunc_u8(), ident)?,
                 checked: None,
                 start: None,
                 spread: false,
@@ -3794,7 +3791,7 @@ fn to_md_list_impl(_: &Ident, _: &RuntimeValue, args: Args, _: &SharedEnv) -> Re
             values: vec![a.to_string().into()],
             index: 0,
             ordered: false,
-            level: level.value() as u8,
+            level: not_nan(level.trunc_u8(), ident)?,
             checked: None,
             start: None,
             spread: false,
@@ -3850,11 +3847,9 @@ const MAX_TABLE_COLUMN: usize = 65_535;
 /// Validates the `row` argument of `to_md_table_cell`. Rows allocate nothing, so only
 /// finiteness, integrality and `u32` range are checked.
 fn table_row_index(value: &number::Number) -> Result<u32, Error> {
-    let raw = value.value();
-    if !raw.is_finite() || !value.is_int() || raw < 0.0 || raw > u32::MAX as f64 {
-        return Err(Error::Runtime("row must be a finite, non-negative integer".to_string()));
-    }
-    Ok(raw as u32)
+    value
+        .to_u32()
+        .ok_or_else(|| Error::Runtime("row must be a finite, non-negative integer".to_string()))
 }
 
 #[mq_macros::mq_fn(name = "to_md_table_cell", params = Fixed(3))]
@@ -3867,7 +3862,7 @@ fn to_md_table_cell_impl(
     match args.as_mut_slice() {
         [value, RuntimeValue::Number(row), RuntimeValue::Number(column)] => {
             let row = table_row_index(row)?;
-            let column = bounded_size(column, MAX_TABLE_COLUMN, "column")? as u32;
+            let column = u32::try_from(bounded_size(column, MAX_TABLE_COLUMN, "column")?).unwrap_or(u32::MAX);
             Ok(RuntimeValue::Markdown(
                 Shared::new(mq_markdown::Node::TableCell(mq_markdown::TableCell {
                     row,
@@ -4120,7 +4115,7 @@ pub(crate) fn resolve_index(index: number::Number, len: usize) -> Option<usize> 
     if !index.is_int() {
         return None;
     }
-    let idx = index.value() as isize;
+    let idx = index.trunc_isize()?;
     let resolved = if idx < 0 { len as isize + idx } else { idx };
     usize::try_from(resolved).ok()
 }
@@ -4181,8 +4176,7 @@ fn has_impl(_: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Resul
         [RuntimeValue::Dict(map), RuntimeValue::String(key)] => Ok(map.contains_key(key.as_str()).into()),
         [RuntimeValue::Dict(map), RuntimeValue::Symbol(key)] => Ok(map.contains_key(key).into()),
         [RuntimeValue::Array(array), RuntimeValue::Number(index)] => {
-            let idx = index.value();
-            Ok((index.is_int() && idx >= 0.0 && (idx as usize) < array.len()).into())
+            Ok(index.to_usize().is_some_and(|i| i < array.len()).into())
         }
         _ => Ok(false.into()),
     }
@@ -4217,13 +4211,12 @@ pub(crate) fn set_in_place(
             let RuntimeValue::Number(number) = value else {
                 return Ok(false);
             };
-            if !number.is_int() || !(0.0..=255.0).contains(&number.value()) {
+            let Some(byte) = number.to_u8() else {
                 return Err(Error::Runtime(format!(
                     "set: a byte must be an integer from 0 to 255, got {}",
                     number.value()
                 )));
-            }
-            let byte = number.value() as u8;
+            };
             let index = resolve_write_index(index, bytes.len())?;
             let bytes = runtime_value::bytes_mut(bytes);
             if index >= bytes.len() {
@@ -4257,12 +4250,8 @@ fn element_mut<'a>(target: &'a mut RuntimeValue, key: &RuntimeValue) -> Option<&
             }
         }
         (RuntimeValue::Array(array), RuntimeValue::Number(index)) => {
-            let raw = index.value();
-            if index.is_int() && raw >= 0.0 && (raw as usize) < array.len() {
-                runtime_value::array_mut(array).get_mut(raw as usize)
-            } else {
-                None
-            }
+            let index = index.to_usize().filter(|&i| i < array.len())?;
+            runtime_value::array_mut(array).get_mut(index)
         }
         _ => None,
     }
@@ -4276,14 +4265,7 @@ pub(crate) fn path_exists(target: &RuntimeValue, keys: &[RuntimeValue]) -> bool 
         let next = match (current, key) {
             (RuntimeValue::Dict(map), RuntimeValue::String(key)) => map.get(key.as_str()),
             (RuntimeValue::Dict(map), RuntimeValue::Symbol(key)) => map.get(key),
-            (RuntimeValue::Array(array), RuntimeValue::Number(index)) => {
-                let raw = index.value();
-                if index.is_int() && raw >= 0.0 {
-                    array.get(raw as usize)
-                } else {
-                    None
-                }
-            }
+            (RuntimeValue::Array(array), RuntimeValue::Number(index)) => index.to_usize().and_then(|i| array.get(i)),
             _ => None,
         };
         match next {
@@ -5100,7 +5082,7 @@ fn shift_amount(n: &number::Number) -> Result<i64, Error> {
     if n.value() < 0.0 {
         Err(Error::Runtime("Shift amount must be non-negative".to_string()))
     } else {
-        Ok(n.to_int())
+        not_nan(n.trunc_i64(), "shift")
     }
 }
 
@@ -5109,11 +5091,11 @@ fn shift_left_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
     match args.as_mut_slice() {
         [RuntimeValue::Number(v), RuntimeValue::Number(n)] => u32::try_from(shift_amount(n)?)
             .ok()
-            .and_then(|amount| v.to_int().checked_shl(amount))
+            .and_then(|amount| v.trunc_i64()?.checked_shl(amount))
             .map(|result| RuntimeValue::Number(result.into()))
             .ok_or_else(|| Error::Runtime("Shift amount is too large".to_string())),
         [RuntimeValue::String(v), RuntimeValue::Number(n)] => {
-            let shift_amount = shift_amount(n)? as usize;
+            let shift_amount = usize::try_from(shift_amount(n)?).unwrap_or(usize::MAX);
             let shifted: String = v.chars().skip(shift_amount).collect();
             Ok(RuntimeValue::String(shifted.into()))
         }
@@ -5123,7 +5105,7 @@ fn shift_left_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEn
         }
         [RuntimeValue::Markdown(node, selector), RuntimeValue::Number(n)] => {
             if let mq_markdown::Node::Heading(heading) = runtime_value::markdown_mut(node) {
-                let shift_amount = shift_amount(n)?.min(u8::MAX as i64) as u8;
+                let shift_amount = u8::try_from(shift_amount(n)?).unwrap_or(u8::MAX);
 
                 heading.depth = heading.depth.saturating_sub(shift_amount);
                 Ok(mq_markdown::Node::Heading(std::mem::take(heading)).into())
@@ -5145,11 +5127,11 @@ fn shift_right_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
     match args.as_mut_slice() {
         [RuntimeValue::Number(v), RuntimeValue::Number(n)] => u32::try_from(shift_amount(n)?)
             .ok()
-            .and_then(|amount| v.to_int().checked_shr(amount))
+            .and_then(|amount| v.trunc_i64()?.checked_shr(amount))
             .map(|result| RuntimeValue::Number(result.into()))
             .ok_or_else(|| Error::Runtime("Shift amount is too large".to_string())),
         [RuntimeValue::String(v), RuntimeValue::Number(n)] => {
-            let shift_amount = shift_amount(n)? as usize;
+            let shift_amount = usize::try_from(shift_amount(n)?).unwrap_or(usize::MAX);
             let char_len = v.chars().count();
             if shift_amount >= char_len {
                 Ok(RuntimeValue::String(Shared::new(String::new())))
@@ -5165,7 +5147,7 @@ fn shift_right_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedE
         }
         [RuntimeValue::Markdown(node, selector), RuntimeValue::Number(n)] => {
             if let mq_markdown::Node::Heading(heading) = runtime_value::markdown_mut(node) {
-                let shift_amount = shift_amount(n)?.min(u8::MAX as i64) as u8;
+                let shift_amount = u8::try_from(shift_amount(n)?).unwrap_or(u8::MAX);
 
                 if let Some(depth) = heading.depth.checked_add(shift_amount) {
                     heading.depth = depth;
@@ -5483,7 +5465,7 @@ fn file_size_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
     match args.as_mut_slice() {
         [RuntimeValue::String(path)] => io_context::current()
             .file_size(std::path::Path::new(path.as_str()))
-            .map(|size| RuntimeValue::Number((size as usize).into()))
+            .map(|size| RuntimeValue::Number(size.into()))
             .map_err(|e| Error::Runtime(format!("Failed to get size of {}: {}", path, e))),
         [a] => Err(Error::InvalidTypes(ident.to_string(), vec![std::mem::take(a)])),
         _ => Err(invalid_arity(ident, 1, args.len())),
@@ -5505,10 +5487,7 @@ fn file_info_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv
                 Ident::new("kind"),
                 RuntimeValue::String(Shared::new(metadata.kind.as_str().to_string())),
             );
-            record.insert(
-                Ident::new("size"),
-                RuntimeValue::Number((metadata.size as usize).into()),
-            );
+            record.insert(Ident::new("size"), RuntimeValue::Number(metadata.size.into()));
             record.insert(
                 Ident::new("modified"),
                 metadata
@@ -6859,7 +6838,7 @@ pub fn eval_resolved_builtin(
     args: Args,
     env: &SharedEnv,
 ) -> Result<RuntimeValue, Error> {
-    let args_len = args.len() as u8;
+    let args_len = u8::try_from(args.len()).unwrap_or(u8::MAX);
     if f.num_params.is_valid(args_len) {
         (f.func)(ident, runtime_value, args, env)
     } else if f.num_params.is_missing_one_params(args_len) {
@@ -6878,18 +6857,18 @@ pub fn eval_resolved_builtin(
 
 /// Error for a builtin that received an argument count its `ParamNum` should have rejected.
 fn invalid_arity(name: impl ToString, expected: u8, got: usize) -> Error {
-    Error::InvalidNumberOfArguments(name.to_string(), expected, got as u8)
+    Error::InvalidNumberOfArguments(name.to_string(), expected, u8::try_from(got).unwrap_or(u8::MAX))
 }
 
 fn collect_depth_values(args: &[RuntimeValue]) -> Vec<u8> {
     args.iter()
         .flat_map(|arg| match arg {
-            RuntimeValue::Number(n) => vec![n.value() as u8],
+            RuntimeValue::Number(n) => vec![n.trunc_u8().unwrap_or(u8::MAX)],
             RuntimeValue::Array(arr) => arr
                 .iter()
                 .filter_map(|v| {
                     if let RuntimeValue::Number(n) = v {
-                        Some(n.value() as u8)
+                        Some(n.trunc_u8().unwrap_or(u8::MAX))
                     } else {
                         None
                     }
@@ -7509,4 +7488,5 @@ fn repeat(value: &mut RuntimeValue, n: usize) -> Result<RuntimeValue, Error> {
 }
 
 #[cfg(test)]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 mod tests;

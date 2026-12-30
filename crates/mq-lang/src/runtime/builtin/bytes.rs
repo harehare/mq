@@ -67,28 +67,49 @@ impl PackFormat {
     }
 
     /// Packs `value` into bytes according to this format.
-    pub fn pack(self, value: f64) -> RuntimeValue {
+    ///
+    /// Integer formats drop the fraction and reject NaN and values outside the format's range.
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn pack(self, value: f64) -> Result<RuntimeValue, Error> {
+        let int = || -> Result<i128, Error> {
+            // Saturates for infinities, which the range check below then rejects.
+            (!value.is_nan())
+                .then_some(value as i128)
+                .ok_or_else(|| self.out_of_range(value))
+        };
+        macro_rules! bytes_of {
+            ($ty:ty, $to_bytes:ident) => {
+                <$ty>::try_from(int()?)
+                    .map_err(|_| self.out_of_range(value))?
+                    .$to_bytes()
+                    .to_vec()
+            };
+        }
         let bytes = match self {
-            Self::U8 => vec![value as u8],
-            Self::I8 => vec![value as i8 as u8],
-            Self::U16Be => (value as u16).to_be_bytes().to_vec(),
-            Self::U16Le => (value as u16).to_le_bytes().to_vec(),
-            Self::I16Be => (value as i16).to_be_bytes().to_vec(),
-            Self::I16Le => (value as i16).to_le_bytes().to_vec(),
-            Self::U32Be => (value as u32).to_be_bytes().to_vec(),
-            Self::U32Le => (value as u32).to_le_bytes().to_vec(),
-            Self::I32Be => (value as i32).to_be_bytes().to_vec(),
-            Self::I32Le => (value as i32).to_le_bytes().to_vec(),
-            Self::U64Be => (value as u64).to_be_bytes().to_vec(),
-            Self::U64Le => (value as u64).to_le_bytes().to_vec(),
-            Self::I64Be => (value as i64).to_be_bytes().to_vec(),
-            Self::I64Le => (value as i64).to_le_bytes().to_vec(),
+            Self::U8 => bytes_of!(u8, to_be_bytes),
+            Self::I8 => bytes_of!(i8, to_be_bytes),
+            Self::U16Be => bytes_of!(u16, to_be_bytes),
+            Self::U16Le => bytes_of!(u16, to_le_bytes),
+            Self::I16Be => bytes_of!(i16, to_be_bytes),
+            Self::I16Le => bytes_of!(i16, to_le_bytes),
+            Self::U32Be => bytes_of!(u32, to_be_bytes),
+            Self::U32Le => bytes_of!(u32, to_le_bytes),
+            Self::I32Be => bytes_of!(i32, to_be_bytes),
+            Self::I32Le => bytes_of!(i32, to_le_bytes),
+            Self::U64Be => bytes_of!(u64, to_be_bytes),
+            Self::U64Le => bytes_of!(u64, to_le_bytes),
+            Self::I64Be => bytes_of!(i64, to_be_bytes),
+            Self::I64Le => bytes_of!(i64, to_le_bytes),
             Self::F32Be => (value as f32).to_be_bytes().to_vec(),
             Self::F32Le => (value as f32).to_le_bytes().to_vec(),
             Self::F64Be => value.to_be_bytes().to_vec(),
             Self::F64Le => value.to_le_bytes().to_vec(),
         };
-        RuntimeValue::Bytes(bytes.into())
+        Ok(RuntimeValue::Bytes(bytes.into()))
+    }
+
+    fn out_of_range(self, value: f64) -> Error {
+        Error::Runtime(format!("pack: {value} is out of range for {self:?}"))
     }
 
     /// Unpacks a number from `bytes` according to this format.
@@ -141,7 +162,7 @@ impl PackFormat {
 /// Public helpers called from `builtin.rs`.
 pub(super) fn pack_number(fmt: &str, value: f64) -> Result<RuntimeValue, Error> {
     let fmt: PackFormat = fmt.try_into()?;
-    Ok(fmt.pack(value))
+    fmt.pack(value)
 }
 
 pub(super) fn unpack_bytes(fmt: &str, bytes: &[u8]) -> Result<RuntimeValue, Error> {
@@ -281,7 +302,7 @@ mod tests {
     #[case(PackFormat::F64Be, 1.0, vec![0x3f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])]
     #[case(PackFormat::F64Le, 1.0, vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x3f])]
     fn test_pack(#[case] fmt: PackFormat, #[case] value: f64, #[case] expected: Vec<u8>) {
-        assert_eq!(fmt.pack(value), RuntimeValue::Bytes(expected.into()));
+        assert_eq!(fmt.pack(value).unwrap(), RuntimeValue::Bytes(expected.into()));
     }
 
     // --- unpack: all formats ---
@@ -398,7 +419,7 @@ mod tests {
     #[case(PackFormat::F64Be, 1.23456789)]
     #[case(PackFormat::F64Le, 1.23456789)]
     fn test_roundtrip(#[case] fmt: PackFormat, #[case] value: f64) {
-        let packed = fmt.pack(value);
+        let packed = fmt.pack(value).unwrap();
         let bytes = match packed {
             RuntimeValue::Bytes(b) => b,
             _ => panic!("expected Bytes"),
@@ -409,6 +430,17 @@ mod tests {
             RuntimeValue::Number(n) => assert!((n.value() - value).abs() < 1e-5),
             _ => panic!("expected Number"),
         }
+    }
+
+    #[rstest]
+    #[case(PackFormat::U8, 256.0)]
+    #[case(PackFormat::U8, -1.0)]
+    #[case(PackFormat::I8, 128.0)]
+    #[case(PackFormat::U64Be, 18446744073709551616.0)]
+    #[case(PackFormat::I64Be, f64::INFINITY)]
+    #[case(PackFormat::U32Le, f64::NAN)]
+    fn test_pack_out_of_range(#[case] fmt: PackFormat, #[case] value: f64) {
+        assert!(fmt.pack(value).is_err());
     }
 
     // --- pack_number / unpack_bytes wrappers ---

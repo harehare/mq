@@ -50,7 +50,9 @@ mod heuristic {
             })
             .sum();
 
-        estimate.ceil() as usize
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let tokens = estimate.ceil() as usize;
+        tokens
     }
 }
 

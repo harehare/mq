@@ -11,7 +11,7 @@ pub(super) fn generate_numeric_range(start: isize, end: isize, step: isize) -> R
     let range_size = if (step > 0 && end >= start) || (step < 0 && end <= start) {
         let diff = (end as i128) - (start as i128);
         let step_i128 = step as i128;
-        ((diff / step_i128).abs() + 1) as usize
+        usize::try_from((diff / step_i128).abs() + 1).unwrap_or(usize::MAX)
     } else {
         0
     };
@@ -61,7 +61,7 @@ pub(super) fn generate_char_range(
     let range_size = if (step > 0 && end_char >= start_char) || (step < 0 && end_char <= start_char) {
         let diff = (end_char as i64) - (start_char as i64);
         let step_i64 = step as i64;
-        ((diff / step_i64).abs() + 1) as usize
+        usize::try_from((diff / step_i64).abs() + 1).unwrap_or(usize::MAX)
     } else {
         0
     };
@@ -72,7 +72,7 @@ pub(super) fn generate_char_range(
 
     if step > 0 {
         while current <= end {
-            if let Some(ch) = char::from_u32(current as u32) {
+            if let Some(ch) = u32::try_from(current).ok().and_then(char::from_u32) {
                 result.push(RuntimeValue::String(Shared::new(ch.to_string())));
             }
             let Some(next) = current.checked_add(step) else {
@@ -82,7 +82,7 @@ pub(super) fn generate_char_range(
         }
     } else {
         while current >= end {
-            if let Some(ch) = char::from_u32(current as u32) {
+            if let Some(ch) = u32::try_from(current).ok().and_then(char::from_u32) {
                 result.push(RuntimeValue::String(Shared::new(ch.to_string())));
             }
             let Some(next) = current.checked_add(step) else {
