@@ -48,17 +48,8 @@ impl Visibility {
     }
 }
 
-/// JSON-LD is a source of front matter wherever it is in the document.
-pub(super) fn is_json_ld(element: &Element) -> bool {
-    *element.local_name() == local_name!("script")
-        && element
-            .attr("type")
-            .is_some_and(|value| value.eq_ignore_ascii_case("application/ld+json"))
-}
-
 /// Removes content hidden by `visibility`. An invisible element stays, without its text, while it
-/// contains a visible one that is part of the Markdown. Table cells stay to keep their columns, and
-/// JSON-LD moves to `<html>` so that it does not keep its wrappers.
+/// contains a visible one that is part of the Markdown. Table cells stay to keep their columns.
 pub(super) fn remove_invisible_content(tree: &mut Tree<Node>) {
     let mut invisible = InvisibleContent::default();
     for edge in tree.root().traverse() {
@@ -81,7 +72,7 @@ struct OpenElement {
 impl OpenElement {
     fn new(element: &Element, inherited: Visibility) -> Self {
         let visibility = Visibility::of(element, inherited);
-        let keeps_text = visibility == Visibility::Visible || is_json_ld(element);
+        let keeps_text = visibility == Visibility::Visible;
         Self {
             visibility,
             keeps_text,
@@ -96,7 +87,6 @@ struct InvisibleContent {
     ancestors: Vec<OpenElement>,
     texts: Vec<NodeId>,
     elements: Vec<NodeId>,
-    metadata: Vec<NodeId>,
 }
 
 impl InvisibleContent {
@@ -121,11 +111,7 @@ impl InvisibleContent {
         let Some(closed) = self.ancestors.pop() else {
             return;
         };
-        if is_json_ld(element) {
-            if closed.visibility == Visibility::Hidden {
-                self.metadata.push(node.id());
-            }
-        } else if !closed.is_kept {
+        if !closed.is_kept {
             // Removing a cell would move the ones after it to other columns.
             if !matches!(*element.local_name(), local_name!("td") | local_name!("th")) {
                 self.elements.push(node.id());
@@ -140,18 +126,6 @@ impl InvisibleContent {
             if let Some(mut node) = tree.get_mut(id) {
                 // The text still takes up space between its neighbors.
                 *node.value() = Node::Text(" ".into());
-            }
-        }
-        let html = tree
-            .root()
-            .children()
-            .find(|node| node.value().is_element())
-            .map(|node| node.id());
-        if let Some(html) = html {
-            for id in self.metadata {
-                if let Some(mut html) = tree.get_mut(html) {
-                    html.append_id(id);
-                }
             }
         }
         for id in self.elements {

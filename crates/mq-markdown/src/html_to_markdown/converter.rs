@@ -336,17 +336,19 @@ fn expand_header_row_cells(tr_element: &HtmlElement) -> miette::Result<(Vec<Stri
 }
 
 /// Extracts one `<tr>`'s cells, repeating content across `colspan` and carrying `rowspan`
-/// content into `rowspan_carry` for subsequent rows.
+/// content into `rowspan_carry` for subsequent rows. Also returns the number of columns up to the
+/// row's last `td`/`th`, not counting `colspan` padding.
 fn expand_data_row_cells(
     tr_element: &HtmlElement,
     rowspan_carry: &mut FxHashMap<usize, (String, usize)>,
-) -> miette::Result<Vec<String>> {
+) -> miette::Result<(Vec<String>, usize)> {
     let mut current_row_cells: Vec<String> = Vec::new();
     let mut real_cells = tr_element.children.iter().filter_map(|n| match n {
         HtmlNode::Element(el) if el.tag_name == "td" || el.tag_name == "th" => Some(el),
         _ => None,
     });
     let mut col = 0usize;
+    let mut width = 0usize;
     loop {
         if let Some((content, rows_left)) = rowspan_carry.get_mut(&col) {
             current_row_cells.push(content.clone());
@@ -371,9 +373,10 @@ fn expand_data_row_cells(
                 rowspan_carry.insert(col + i, (cell, rowspan - 1));
             }
         }
+        width = col + 1;
         col += colspan;
     }
-    Ok(current_row_cells)
+    Ok((current_row_cells, width))
 }
 
 /// Returns the rows of every `section` (`thead`, `tbody` or `tfoot`) of a table.
@@ -427,11 +430,10 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
         .map(|row| expand_data_row_cells(row, &mut rowspan_carry))
         .collect::<miette::Result<Vec<_>>>()?;
 
-    // Trailing empty cells don't widen the table, since a `colspan` can exceed the real columns.
+    // `colspan` padding doesn't widen the table, since a `colspan` can exceed the real columns.
     let column_count = body_rows
         .iter()
-        .filter_map(|row| row.iter().rposition(|cell| !cell.is_empty()))
-        .map(|last| last + 1)
+        .map(|(_, width)| *width)
         .fold(header_cells.len(), usize::max);
     header_cells.resize(column_count, String::new());
 
@@ -454,7 +456,7 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
     }
     markdown_table.push('\n');
 
-    for row_cells in &body_rows {
+    for (row_cells, _) in &body_rows {
         markdown_table.push_str("| ");
         for cell_idx in 0..column_count {
             if let Some(cell_content) = row_cells.get(cell_idx) {

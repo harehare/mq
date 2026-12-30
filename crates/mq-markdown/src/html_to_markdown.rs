@@ -135,7 +135,13 @@ const SCHEMA_ARTICLE_TYPES: &[&str] = &["Article", "NewsArticle", "BlogPosting",
 /// sites commonly emit JSON-LD just before `</body>`).
 fn find_article_schema(html: &HtmlDocument) -> Option<serde_json::Value> {
     let mut docs = Vec::new();
-    for script in html.elements().filter(|el| visibility::is_json_ld(el.value())) {
+    let scripts = html.elements().filter(|el| {
+        el.name() == "script"
+            && el
+                .attr("type")
+                .is_some_and(|value| value.eq_ignore_ascii_case("application/ld+json"))
+    });
+    for script in scripts {
         let text: String = script.text().collect();
         if let Ok(value) = serde_json::from_str(text.trim()) {
             flatten_json_ld(value, &mut docs);
@@ -264,7 +270,7 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
         return Ok("".to_string());
     }
 
-    let html = document::parse_html_document_for_markdown(html_input);
+    let mut html = HtmlDocument::parse(html_input);
 
     let mut front_matter_str = String::new();
 
@@ -288,6 +294,19 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
         let content = yaml.strip_prefix("---\n").unwrap_or(&yaml).trim_end_matches('\n');
         front_matter_str = format!("---\n{}\n---\n\n", content.trim());
     }
+
+    // Read <title> and <base> from <head> here too: smart extraction selects only the children of
+    // <main>/<article>, and CSS visibility does not apply to metadata.
+    let title_prefix = if options.use_title_as_h1 {
+        extract_title_text(&html)
+            .map(|t| format!("# {}\n\n", t))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let base_url = resolve_base_url(&html, options.base_url.as_deref());
+
+    document::prepare_for_markdown(&mut html);
 
     // Smart extraction: prefer semantic/entry-point containers, then content-scoring
     // (for non-semantic markup), then fall back to the full document.
@@ -324,20 +343,10 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
         .unwrap_or_else(|| html.root_element().node().children().collect());
 
     let mut nodes_for_markdown_conversion = parser::map_nodes_to_html_nodes(doc_children, noise::is_noise);
-    if let Some(base) = resolve_base_url(&html, options.base_url.as_deref()) {
+    if let Some(base) = base_url {
         resolve_relative_urls(&mut nodes_for_markdown_conversion, &base);
     }
     let body_markdown = converter::convert_nodes_to_markdown(&nodes_for_markdown_conversion, &options)?;
-
-    // Extract <title> from <head> separately so it is available even when smart extraction
-    // selected only the children of <main>/<article> (which do not include <head>).
-    let title_prefix = if options.use_title_as_h1 {
-        extract_title_text(&html)
-            .map(|t| format!("# {}\n\n", t))
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
 
     Ok(format!("{}{}{}", front_matter_str, title_prefix, body_markdown))
 }

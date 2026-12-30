@@ -2290,15 +2290,35 @@ fn test_visibility_can_be_restored(
     assert_eq!(md.trim(), expected);
 }
 
-#[test]
-fn test_json_ld_in_invisible_element_is_front_matter() {
-    let html = r#"<div style="visibility: hidden"><script type="application/ld+json">{"@type": "Article", "author": "Ann"}</script></div><p>Text</p>"#;
+#[rstest]
+#[case::hidden_wrapper(r#"<div style="visibility:hidden"><script type="application/ld+json">{"@type":"Article","author":"Ann"}</script></div>"#)]
+#[case::first_in_document_order(concat!(
+    r#"<div style="visibility:hidden"><script type="application/ld+json">{"@type":"Article","author":"Ann"}</script></div>"#,
+    r#"<script type="application/ld+json">{"@type":"Article","author":"Ben"}</script>"#,
+))]
+#[case::restored_in_hidden_wrapper(r#"<div style="visibility:hidden"><script style="visibility:visible" type="application/ld+json">{"@type":"Article","author":"Ann"}</script></div>"#)]
+#[case::hidden_head(r#"<head style="visibility:hidden"><script type="application/ld+json">{"@type":"Article","author":"Ann"}</script></head>"#)]
+fn test_json_ld_front_matter_ignores_visibility(#[case] content: &str) {
+    let html = format!("{content}<p>Text</p>");
     let options = ConversionOptions {
         generate_front_matter: true,
         ..Default::default()
     };
-    let md = convert_html_to_markdown(html, options).unwrap();
+    let md = convert_html_to_markdown(&html, options).unwrap();
     assert_eq!(md.trim(), "---\nauthor: Ann\n---\n\nText");
+}
+
+#[rstest]
+#[case::beyond_header("<td>Lee</td><td></td>", "| Name |  |\n|---|---|\n| Lee |  |")]
+#[case::after_colspan(
+    r#"<td colspan="2">Lee</td><td></td>"#,
+    "| Name |  |  |\n|---|---|---|\n| Lee |  |  |"
+)]
+#[case::colspan_padding(r#"<td colspan="3">Lee</td>"#, "| Name |\n|---|\n| Lee |")]
+fn test_explicit_blank_cells_keep_their_column(#[case] cells: &str, #[case] expected: &str) {
+    let html = format!("<table><thead><tr><th>Name</th></tr></thead><tbody><tr>{cells}</tr></tbody></table>");
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
 }
 
 #[rstest]
