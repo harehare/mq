@@ -2336,9 +2336,9 @@ fn test_entry_point_is_the_only_content(#[case] open: &str, #[case] close: &str)
 }
 
 #[rstest]
-#[case::default(false)]
-#[case::extract_scripts(true)]
-fn test_hidden_article_with_json_ld_keeps_outside_image(#[case] extract_scripts_as_code_blocks: bool) {
+#[case::default(false, "![a](a.png)")]
+#[case::extract_scripts(true, "```json\n{}\n```")]
+fn test_hidden_article_with_json_ld(#[case] extract_scripts_as_code_blocks: bool, #[case] expected: &str) {
     let html = concat!(
         r#"<article style="visibility:hidden">"#,
         r#"<script style="visibility:visible" type="application/ld+json">{}</script></article>"#,
@@ -2349,7 +2349,25 @@ fn test_hidden_article_with_json_ld_keeps_outside_image(#[case] extract_scripts_
         ..Default::default()
     };
     let md = convert_html_to_markdown(html, options).unwrap();
-    assert_eq!(md.trim(), "![a](a.png)");
+    assert_eq!(md.trim(), expected);
+}
+
+#[rstest]
+#[case::json_ld(
+    r#"<div style="visibility:hidden"><script type="application/ld+json" style="visibility:visible">{"name":"Example"}</script></div>"#,
+    "```json\n{\"name\":\"Example\"}\n```"
+)]
+#[case::svg_title(
+    r#"<svg style="visibility:hidden"><title style="visibility:visible">Route map</title></svg>"#,
+    "SVG: Route map"
+)]
+fn test_restored_content_in_hidden_wrapper(#[case] html: &str, #[case] expected: &str) {
+    let options = ConversionOptions {
+        extract_scripts_as_code_blocks: true,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(html, options).unwrap();
+    assert_eq!(md.trim(), expected);
 }
 
 #[rstest]

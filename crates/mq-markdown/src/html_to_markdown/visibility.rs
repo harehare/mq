@@ -66,16 +66,16 @@ pub(super) fn remove_invisible_content(tree: &mut Tree<Node>, renders_scripts: b
 }
 
 /// Returns true for the elements that add nothing to the body of the Markdown.
-/// JSON-LD is metadata even when scripts are rendered.
 fn is_unrendered(element: &Element, renders_scripts: bool) -> bool {
     match *element.local_name() {
         local_name!("base")
         | local_name!("link")
         | local_name!("meta")
         | local_name!("style")
-        | local_name!("template")
-        | local_name!("title") => true,
-        local_name!("script") => !renders_scripts || element.attr("src").is_some() || element.is_json_ld(),
+        | local_name!("template") => true,
+        // An SVG `<title>` is its description in the Markdown.
+        local_name!("title") => element.is_html(),
+        local_name!("script") => !renders_scripts || element.attr("src").is_some(),
         _ => false,
     }
 }
