@@ -483,6 +483,16 @@ impl Markdown {
             options: RenderOptions::default(),
         })
     }
+
+    /// Reads Markdown, passing each top-level node to `f` instead of holding all of them in a list.
+    pub fn for_each_node(content: &str, options: ParseOptions, f: impl FnMut(Node)) -> miette::Result<()> {
+        crate::parser::parse_each(content, options.frontmatter, false, f)
+    }
+
+    /// Like [`Self::for_each_node`], but reads MDX. Nodes before an error have been passed to `f`.
+    pub fn for_each_mdx_node(content: &str, options: ParseOptions, f: impl FnMut(Node)) -> miette::Result<()> {
+        crate::parser::parse_each(content, options.frontmatter, true, f)
+    }
 }
 
 /// Parses `content` into nodes.

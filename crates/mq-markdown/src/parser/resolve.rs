@@ -57,6 +57,26 @@ pub(super) fn resolve(
     Ok(nodes)
 }
 
+/// Like [`resolve`], but passes each top level node to `f` once it is complete.
+pub(super) fn resolve_each(blocks: Vec<Block>, flavor: Flavor, mut f: impl FnMut(Node)) -> Result<(), MdxError> {
+    let mut local = ReferenceLabels::default();
+    collect(&blocks, &mut local);
+
+    let doc = Document {
+        references: References {
+            local: &local,
+            outer: None,
+        },
+        flavor,
+    };
+    let mut frames = Frames::new(0, element);
+    for block in blocks {
+        convert(block, doc, &mut frames)?;
+        frames.root.drain(..).for_each(&mut f);
+    }
+    frames.finish().map(|_| ())
+}
+
 pub(super) fn collect(blocks: &[Block], references: &mut ReferenceLabels) {
     for block in blocks {
         match block {
@@ -190,57 +210,7 @@ fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Resu
                 root.reserve_exact(wanted - root.len());
             }
         }
-        match block {
-            Block::Node(mut node) => {
-                // The lines of a label keep their indentation in the block tree.
-                if let Node::Definition(definition) = &mut node
-                    && let Some(label) = definition.label.as_mut().filter(|label| label.contains(['\n', '\r']))
-                {
-                    *label = inline::remove_line_indent(label).into_owned();
-                }
-                frames.push(node);
-            }
-            Block::Fenced(fenced) => frames.push(fenced.node),
-            Block::Inline(block) => inline_block(block, doc, frames.target())?,
-            Block::Quote(quote) => frames.push(quote_node(quote, doc)?),
-            Block::List(list) => list_nodes(list, 0, doc, frames.target())?,
-            Block::Footnote(footnote) => {
-                let mut values = Vec::new();
-                flatten(footnote.children, doc, &mut values)?;
-                frames.push(Node::from(Footnote {
-                    ident: footnote.ident,
-                    values,
-                    position: Some(footnote.position),
-                }));
-            }
-            Block::Table(items) => {
-                for item in items {
-                    let node = match item {
-                        TableItem::Cell {
-                            row,
-                            column,
-                            position,
-                            text,
-                        } => Node::TableCell(TableCell {
-                            values: match text {
-                                Some(text) => inline::parse(&text.into_source(), doc)?,
-                                None => Vec::new(),
-                            },
-                            column,
-                            row,
-                            position: Some(position),
-                        }),
-                        TableItem::Align { align, position } => Node::TableAlign(TableAlign {
-                            align,
-                            position: Some(position),
-                        }),
-                    };
-                    frames.push(node);
-                }
-            }
-            Block::Jsx(tag) => frames.tag(tag)?,
-            Block::Error(error) => return Err(error),
-        }
+        convert(block, doc, &mut frames)?;
     }
 
     let mut root = frames.finish()?;
@@ -251,6 +221,62 @@ fn flatten(blocks: Vec<Block>, doc: Document<'_>, nodes: &mut Vec<Node>) -> Resu
         nodes.append(&mut root);
     }
 
+    Ok(())
+}
+
+/// Adds the nodes of `block` to `frames`.
+fn convert(block: Block, doc: Document<'_>, frames: &mut Frames<Node>) -> Result<(), MdxError> {
+    match block {
+        Block::Node(mut node) => {
+            // The lines of a label keep their indentation in the block tree.
+            if let Node::Definition(definition) = &mut node
+                && let Some(label) = definition.label.as_mut().filter(|label| label.contains(['\n', '\r']))
+            {
+                *label = inline::remove_line_indent(label).into_owned();
+            }
+            frames.push(node);
+        }
+        Block::Fenced(fenced) => frames.push(fenced.node),
+        Block::Inline(block) => inline_block(block, doc, frames.target())?,
+        Block::Quote(quote) => frames.push(quote_node(quote, doc)?),
+        Block::List(list) => list_nodes(list, 0, doc, frames.target())?,
+        Block::Footnote(footnote) => {
+            let mut values = Vec::new();
+            flatten(footnote.children, doc, &mut values)?;
+            frames.push(Node::from(Footnote {
+                ident: footnote.ident,
+                values,
+                position: Some(footnote.position),
+            }));
+        }
+        Block::Table(items) => {
+            for item in items {
+                let node = match item {
+                    TableItem::Cell {
+                        row,
+                        column,
+                        position,
+                        text,
+                    } => Node::TableCell(TableCell {
+                        values: match text {
+                            Some(text) => inline::parse(&text.into_source(), doc)?,
+                            None => Vec::new(),
+                        },
+                        column,
+                        row,
+                        position: Some(position),
+                    }),
+                    TableItem::Align { align, position } => Node::TableAlign(TableAlign {
+                        align,
+                        position: Some(position),
+                    }),
+                };
+                frames.push(node);
+            }
+        }
+        Block::Jsx(tag) => frames.tag(tag)?,
+        Block::Error(error) => return Err(error),
+    }
     Ok(())
 }
 
