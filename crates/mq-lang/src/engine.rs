@@ -14,7 +14,7 @@ pub use session::Session;
 #[cfg(feature = "debugger")]
 use crate::Source;
 use crate::io::{Io, NativeIo, SandboxedIo};
-use crate::tarn::{self, SessionBindings};
+use crate::tarn::{self, RunMode};
 use crate::{
     ArenaId, Ident, ModuleResolver, MqResult, Range, RuntimeValue, RuntimeValues, Shared, SharedCell, TokenKind,
     layered_token_arena, module::resolver::DefaultModuleResolver, token_alloc,
@@ -400,7 +400,7 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
         self.vm.module_loader.set_source_code(code.to_string());
 
         let compiled = CompiledProgram::cached(code.to_string(), program);
-        self.run_compiled(&compiled, input, token_arena, None)
+        self.run_compiled(&compiled, input, token_arena, RunMode::Eval)
             .map_err(|cause| Box::new(error::Error::from_error(code, cause, self.vm.module_loader.clone())))
     }
 
@@ -452,6 +452,33 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
         self.eval_compiled_vm(compiled, input)
     }
 
+    /// Evaluates `compiled` and merges each result into its input, as [`RuntimeValues::update_with`] does.
+    ///
+    /// Returns `None` when there are not as many results as inputs.
+    pub fn eval_compiled_update(
+        &mut self,
+        compiled: &CompiledProgram,
+        input: Vec<RuntimeValue>,
+    ) -> Result<Option<RuntimeValues>, Box<error::Error>> {
+        #[cfg(feature = "debugger")]
+        self.vm.module_loader.set_source_code(compiled.source.clone());
+
+        // Merging as it goes keeps one input and its result at a time, not all of both.
+        if compiled.runs_per_input() {
+            return self
+                .run_compiled(
+                    compiled,
+                    input.into_iter(),
+                    Shared::clone(&self.token_arena),
+                    RunMode::Update,
+                )
+                .map(Some)
+                .map_err(|cause| self.compiled_error(compiled, cause));
+        }
+        let results = self.eval_compiled_vm(compiled, input.iter().cloned())?;
+        Ok((results.len() == input.len()).then(|| RuntimeValues::from(input).update_with(results)))
+    }
+
     /// Lists the Tarn bytecode that would be executed for `compiled`, without running it.
     ///
     /// Available only with the `debug-trace` feature, for tools such as `mq-dbg`.
@@ -490,14 +517,16 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
     where
         I: Iterator<Item = RuntimeValue>,
     {
-        self.run_compiled(compiled, input, Shared::clone(&self.token_arena), None)
-            .map_err(|cause| {
-                Box::new(error::Error::from_error(
-                    &compiled.source,
-                    cause,
-                    self.vm.module_loader.clone(),
-                ))
-            })
+        self.run_compiled(compiled, input, Shared::clone(&self.token_arena), RunMode::Eval)
+            .map_err(|cause| self.compiled_error(compiled, cause))
+    }
+
+    fn compiled_error(&self, compiled: &CompiledProgram, cause: error::InnerError) -> Box<error::Error> {
+        Box::new(error::Error::from_error(
+            &compiled.source,
+            cause,
+            self.vm.module_loader.clone(),
+        ))
     }
 
     /// The arena for one `eval` query's tokens, freed once it has run. A debugger keeps them,
@@ -510,13 +539,13 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
         }
     }
 
-    /// Runs `compiled`, resolving its tokens in `token_arena` and carrying `session`'s bindings.
+    /// Runs `compiled`, resolving its tokens in `token_arena` and as `mode` says.
     pub(crate) fn run_compiled(
         &mut self,
         compiled: &CompiledProgram,
         input: impl Iterator<Item = RuntimeValue>,
         token_arena: TokenArena,
-        session: Option<&SessionBindings>,
+        mode: RunMode<'_>,
     ) -> Result<RuntimeValues, error::InnerError> {
         // Scoped like `eval`/`eval_compiled`, so bare `$VAR` resolution (and anything else
         // reading the ambient `Io`) inside VM-executed builtins sees this engine's `Io`
@@ -558,7 +587,7 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
                 token_arena: Shared::clone(&token_arena),
                 module_loader,
                 global_bindings: &global_bindings,
-                session,
+                mode,
                 preresolved_module_vars: Default::default(),
             },
             #[cfg(not(feature = "debugger"))]

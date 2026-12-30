@@ -217,23 +217,22 @@ fn map_input_values<F>(input: RuntimeValue, mut run_one: F) -> Result<RuntimeVal
 where
     F: FnMut(RuntimeValue) -> Result<RuntimeValue, interpreter::VmError>,
 {
-    match input {
-        // `input` owns its shared node. In the common case it is uniquely held, so move the
-        // Markdown tree into the transform instead of cloning it before walking every value.
-        RuntimeValue::Markdown(node, _) => Shared::unwrap_or_clone(node)
-            .map_values_into_owned(
-                &mut |child_node: mq_markdown::Node| -> Result<mq_markdown::Node, interpreter::VmError> {
-                    // The VM receives one shared reference and this fallback keeps the other.
-                    // Read-only work and no-match results move the same node back out without a
-                    // deep clone, while mutations naturally take the existing copy-on-write path.
-                    let child_node = Shared::new(child_node);
-                    let fallback = Shared::clone(&child_node);
-                    let value = run_one(RuntimeValue::Markdown(child_node, None))?;
-                    Ok(markdown_child_result(value, fallback))
-                },
-            )
+    let RuntimeValue::Markdown(node, _) = input else {
+        return run_one(input);
+    };
+    // The VM receives one shared reference and this fallback keeps the other, so read-only work and
+    // no-match results need no deep clone, while mutations take the copy-on-write path.
+    let fallback = Shared::clone(&node);
+    match run_one(RuntimeValue::Markdown(node, None))? {
+        // Stays behind its reference: the caller may hold the input as well, as `--update` does.
+        RuntimeValue::Markdown(node, _) if !node.is_fragment() => Ok(RuntimeValue::Markdown(node, None)),
+        value => markdown_child_result(value, fallback)
+            .map_fragment_into_owned(&mut |child: mq_markdown::Node| {
+                let child = Shared::new(child);
+                let fallback = Shared::clone(&child);
+                run_one(RuntimeValue::Markdown(child, None)).map(|value| markdown_child_result(value, fallback))
+            })
             .map(RuntimeValue::new_markdown),
-        other => run_one(other),
     }
 }
 
@@ -509,6 +508,17 @@ impl<T: ModuleResolver, IO: Io> VmState<T, IO> {
     }
 }
 
+/// What a run does with its bindings and results.
+#[derive(Clone, Copy)]
+pub(crate) enum RunMode<'a> {
+    /// Returns the results.
+    Eval,
+    /// Merges each result into its input. Only for programs that are [`engine::CompiledProgram::runs_per_input`].
+    Update,
+    /// Returns the results of a [`crate::Session`] query, keeping its top-level bindings.
+    Session(&'a SessionBindings),
+}
+
 /// Engine-provided services needed to compile and execute a VM program.
 pub(crate) struct EngineRunContext<'a, R: ModuleResolver> {
     pub(crate) host_functions: &'a HostFunctions,
@@ -518,8 +528,7 @@ pub(crate) struct EngineRunContext<'a, R: ModuleResolver> {
     pub(crate) token_arena: TokenArena,
     pub(crate) module_loader: ModuleLoader<R>,
     pub(crate) global_bindings: &'a [(Ident, RuntimeValue)],
-    /// `Some` when running a [`crate::Session`] query.
-    pub(crate) session: Option<&'a SessionBindings>,
+    pub(crate) mode: RunMode<'a>,
     /// Module var values computed once per eval. See [`resolve_module_prelude_globals`].
     pub(crate) preresolved_module_vars: compiler::ResolvedModuleVars,
 }
@@ -536,7 +545,7 @@ impl<'a, R: ModuleResolver> EngineRunContext<'a, R> {
             token_arena: Shared::clone(&self.token_arena),
             module_loader: self.module_loader.with_same_resolver(),
             global_bindings: self.global_bindings,
-            session: self.session,
+            mode: self.mode,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         }
     }
@@ -895,8 +904,8 @@ impl<'a, R: ModuleResolver> TarnVm<'a, R> {
                 },
             ),
             #[cfg(not(feature = "debugger"))]
-            engine::ProgramBody::Cached { program, cache } => match self.engine.session {
-                Some(session) => {
+            engine::ProgramBody::Cached { program, cache } => match self.engine.mode {
+                RunMode::Session(session) => {
                     let prepared = build_program(program, Shared::clone(&self.engine.token_arena), self.module_prelude)
                         .map_err(|error| compiler::CompileError::InvalidBytecode(error.to_string()))?;
                     compile_and_run_session(
@@ -906,7 +915,7 @@ impl<'a, R: ModuleResolver> TarnVm<'a, R> {
                         session,
                     )
                 }
-                None => self.run_cached(program, cache, input),
+                RunMode::Eval | RunMode::Update => self.run_cached(program, cache, input),
             },
             #[cfg(feature = "mqc")]
             engine::ProgramBody::Precompiled(precompiled) => precompiled.run_reusing(
@@ -1426,7 +1435,7 @@ where
     let deadline = shared_deadline(context.engine.timeout);
     context.engine.preresolved_module_vars = resolve_module_prelude_globals(program, &mut context.engine, deadline)?;
     let global_names: Vec<Ident> = context.engine.global_bindings.iter().map(|(ident, _)| *ident).collect();
-    if let Some(session) = context.engine.session {
+    if let RunMode::Session(session) = context.engine.mode {
         return run_with_session_debugged(program, inputs, context, session, &global_names, deadline);
     }
     let Some((before, after)) = split_at_nodes(program) else {

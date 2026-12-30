@@ -769,6 +769,78 @@ impl RuntimeValue {
         }
     }
 
+    /// Returns `updated_value`, the result of a query over this value, as a replacement for it: a
+    /// Markdown node keeps its kind and position, and stays as it is without a result.
+    pub(crate) fn update_with(self, mut updated_value: Self) -> Self {
+        let current_value = self;
+        if let (RuntimeValue::Markdown(current, _), RuntimeValue::Markdown(updated, _)) =
+            (&current_value, &updated_value)
+            && Shared::ptr_eq(current, updated)
+        {
+            return updated_value;
+        }
+        updated_value.set_position(current_value.position());
+
+        if let RuntimeValue::Markdown(node, _) = &current_value {
+            match &updated_value {
+                RuntimeValue::None | RuntimeValue::NativeFunction(_) | RuntimeValue::CoroutineBuiltin(_) => {
+                    current_value.clone()
+                }
+                RuntimeValue::Closure(_) => current_value.clone(),
+                RuntimeValue::Coroutine(_) | RuntimeValue::WeakCoroutine(_) => current_value.clone(),
+                #[cfg(any(feature = "file-io", feature = "http"))]
+                RuntimeValue::ReaderHandle(_) => current_value.clone(),
+                RuntimeValue::Markdown(node, _) if node.is_empty() => current_value.clone(),
+                RuntimeValue::Markdown(node, _) => {
+                    if node.is_fragment() {
+                        if let RuntimeValue::Markdown(mut current_node, selector) = current_value {
+                            markdown_mut(&mut current_node).apply_fragment((**node).clone());
+                            RuntimeValue::Markdown(current_node, selector)
+                        } else {
+                            updated_value
+                        }
+                    } else {
+                        updated_value
+                    }
+                }
+                RuntimeValue::String(s) => RuntimeValue::new_markdown(node.with_value(s)),
+                RuntimeValue::Symbol(i) => RuntimeValue::new_markdown(node.with_value(&i.to_string())),
+                RuntimeValue::Boolean(b) => RuntimeValue::new_markdown(node.with_value(b.to_string().as_str())),
+                RuntimeValue::Number(n) => RuntimeValue::new_markdown(node.with_value(n.to_string().as_str())),
+                RuntimeValue::Array(array) => RuntimeValue::Array(Shared::new(
+                    array
+                        .iter()
+                        .filter_map(|o| {
+                            if o.is_none() {
+                                None
+                            } else {
+                                Some(RuntimeValue::Markdown(
+                                    Shared::new(node.with_value(o.to_string().as_str())),
+                                    None,
+                                ))
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                )),
+                RuntimeValue::Bytes(b) => RuntimeValue::new_markdown(node.with_value(bytes_to_hex(b).as_str())),
+                RuntimeValue::Dict(map) => {
+                    let mut new_dict = DictMap::default();
+                    for (k, v) in map.iter() {
+                        if !v.is_none() && !v.is_empty() {
+                            new_dict.insert(
+                                k.clone(),
+                                RuntimeValue::new_markdown(node.with_value(v.to_string().as_str())),
+                            );
+                        }
+                    }
+                    RuntimeValue::Dict(Shared::new(new_dict))
+                }
+            }
+        } else {
+            updated_value
+        }
+    }
+
     /// Sets the position information for a markdown node.
     ///
     /// Only affects markdown values; other value types are unaffected.
@@ -1035,73 +1107,11 @@ impl RuntimeValues {
     ///
     /// Pairs corresponding elements from both collections and applies special
     /// update logic for markdown nodes.
-    pub fn update_with(&self, other: Self) -> Self {
+    pub fn update_with(self, other: Self) -> Self {
         self.0
-            .clone()
             .into_iter()
             .zip(other)
-            .map(|(current_value, mut updated_value)| {
-                updated_value.set_position(current_value.position());
-
-                if let RuntimeValue::Markdown(node, _) = &current_value {
-                    match &updated_value {
-                        RuntimeValue::None | RuntimeValue::NativeFunction(_) | RuntimeValue::CoroutineBuiltin(_) => {
-                            current_value.clone()
-                        }
-                        RuntimeValue::Closure(_) => current_value.clone(),
-                        RuntimeValue::Coroutine(_) | RuntimeValue::WeakCoroutine(_) => current_value.clone(),
-                        #[cfg(any(feature = "file-io", feature = "http"))]
-                        RuntimeValue::ReaderHandle(_) => current_value.clone(),
-                        RuntimeValue::Markdown(node, _) if node.is_empty() => current_value.clone(),
-                        RuntimeValue::Markdown(node, _) => {
-                            if node.is_fragment() {
-                                if let RuntimeValue::Markdown(mut current_node, selector) = current_value {
-                                    markdown_mut(&mut current_node).apply_fragment((**node).clone());
-                                    RuntimeValue::Markdown(current_node, selector)
-                                } else {
-                                    updated_value
-                                }
-                            } else {
-                                updated_value
-                            }
-                        }
-                        RuntimeValue::String(s) => RuntimeValue::new_markdown(node.with_value(s)),
-                        RuntimeValue::Symbol(i) => RuntimeValue::new_markdown(node.with_value(&i.to_string())),
-                        RuntimeValue::Boolean(b) => RuntimeValue::new_markdown(node.with_value(b.to_string().as_str())),
-                        RuntimeValue::Number(n) => RuntimeValue::new_markdown(node.with_value(n.to_string().as_str())),
-                        RuntimeValue::Array(array) => RuntimeValue::Array(Shared::new(
-                            array
-                                .iter()
-                                .filter_map(|o| {
-                                    if o.is_none() {
-                                        None
-                                    } else {
-                                        Some(RuntimeValue::Markdown(
-                                            Shared::new(node.with_value(o.to_string().as_str())),
-                                            None,
-                                        ))
-                                    }
-                                })
-                                .collect::<Vec<_>>(),
-                        )),
-                        RuntimeValue::Bytes(b) => RuntimeValue::new_markdown(node.with_value(bytes_to_hex(b).as_str())),
-                        RuntimeValue::Dict(map) => {
-                            let mut new_dict = DictMap::default();
-                            for (k, v) in map.iter() {
-                                if !v.is_none() && !v.is_empty() {
-                                    new_dict.insert(
-                                        k.clone(),
-                                        RuntimeValue::new_markdown(node.with_value(v.to_string().as_str())),
-                                    );
-                                }
-                            }
-                            RuntimeValue::Dict(Shared::new(new_dict))
-                        }
-                    }
-                } else {
-                    updated_value
-                }
-            })
+            .map(|(current_value, updated_value)| current_value.update_with(updated_value))
             .collect::<Vec<_>>()
             .into()
     }

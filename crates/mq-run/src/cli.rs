@@ -2977,18 +2977,6 @@ impl Cli {
             .unwrap_or(error)
     }
 
-    fn apply_update(
-        &self,
-        input: Vec<mq_lang::RuntimeValue>,
-        results: mq_lang::RuntimeValues,
-    ) -> miette::Result<mq_lang::RuntimeValues> {
-        let current_values: mq_lang::RuntimeValues = input.into();
-        if current_values.len() != results.len() {
-            return Err(miette!("The number of input and output values do not match"));
-        }
-        Ok(current_values.update_with(results))
-    }
-
     fn emit_results(
         &self,
         runtime_values: mq_lang::RuntimeValues,
@@ -3350,8 +3338,8 @@ impl Cli {
             gap,
         } = run;
         let mask = self.section_mask(section, &input, file)?;
-        // `-U` writes back over the whole input, so only then is it kept beside the section.
-        let (input, scoped) = if self.output.update {
+        // `-U` writes a section back over the whole input, so only then is it kept beside the section.
+        let (input, scoped) = if self.output.update && mask.is_some() {
             let scoped = section::apply_mask(input.clone(), mask.as_deref());
             (input, scoped)
         } else {
@@ -3371,12 +3359,16 @@ impl Cli {
             _ => None,
         };
         let runtime_values = if self.output.update {
-            let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
-            let results = match &mask {
-                Some(mask) => section::spread_results(results, mask)?,
-                None => results,
-            };
-            self.apply_update(input, results)?
+            match &mask {
+                Some(mask) => {
+                    let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
+                    mq_lang::RuntimeValues::from(input).update_with(section::spread_results(results, mask)?)
+                }
+                None => engine
+                    .eval_compiled_update(program, scoped)
+                    .map_err(|e| *e)?
+                    .ok_or_else(|| miette!("The number of input and output values do not match"))?,
+            }
         } else {
             engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?
         };

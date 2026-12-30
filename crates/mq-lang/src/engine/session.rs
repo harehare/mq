@@ -4,7 +4,7 @@ use crate::ast::node::{Expr, Literal, Node};
 use crate::io::{Io, NativeIo, SandboxedIo};
 use crate::module::ModuleId;
 use crate::runtime::builtin::io_context;
-use crate::tarn::SessionBindings;
+use crate::tarn::{RunMode, SessionBindings};
 use crate::{
     ModuleResolver, MqResult, RuntimeValue, Shared, SharedCell, error, module::resolver::DefaultModuleResolver,
     parse_in_module,
@@ -103,7 +103,7 @@ impl<T: ModuleResolver, IO: Io> Session<T, IO> {
         let compiled = CompiledProgram::cached(code.to_string(), program);
         let result = self
             .engine
-            .run_compiled(&compiled, input, token_arena, Some(&self.bindings))
+            .run_compiled(&compiled, input, token_arena, RunMode::Session(&self.bindings))
             .map_err(|cause| Box::new(self.error(cause)))?;
         if let Some(program) = compiled.program() {
             self.keep_modules(program);
