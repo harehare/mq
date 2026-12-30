@@ -27,10 +27,9 @@ glob = {workspace = true}
 miette = {workspace = true, features = ["fancy-no-backtrace"]}
 mq-lang = {workspace = true}
 mq-syntax = {workspace = true}
-mq-markdown = {workspace = true}
+mq-markdown = {workspace = true, features = ["html-to-markdown"]}
 quick-xml = {workspace = true}
 reqwest = {workspace = true, features = ["json"]}
-scraper = {workspace = true}
 serde = {workspace = true, features = ["derive"]}
 serde_json = {workspace = true}
 sha2 = {workspace = true}
