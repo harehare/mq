@@ -294,9 +294,10 @@ impl InputFormat {
     }
 }
 
-/// Rejects an invalid JSONL record, reporting its position in the input rather than in the module.
-fn check_jsonl_line(file: Option<&Path>, line_no: usize, line: &str) -> miette::Result<()> {
-    serde_json::from_str::<serde_json::Value>(line)
+/// Rejects invalid JSON that starts at `first_line` of the input, reporting its position in the
+/// input rather than in the module.
+fn check_json(file: Option<&Path>, first_line: usize, text: &str) -> miette::Result<()> {
+    serde_json::from_str::<serde_json::Value>(text)
         .map(|_| ())
         .map_err(|e| {
             let message = e.to_string();
@@ -304,6 +305,7 @@ fn check_jsonl_line(file: Option<&Path>, line_no: usize, line: &str) -> miette::
                 .rsplit_once(" at line ")
                 .map_or(message.as_str(), |(reason, _)| reason);
             let name = file.map_or_else(|| "<stdin>".to_string(), |f| f.display().to_string());
+            let line_no = first_line + e.line().saturating_sub(1);
             miette!("{name}:{line_no}:{}: invalid JSON: {reason}", e.column())
         })
 }
@@ -2929,7 +2931,7 @@ impl Cli {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    check_jsonl_line(file.as_deref(), index + 1, line)?;
+                    check_json(file.as_deref(), index + 1, line)?;
                     records.push(line.to_string().into());
                 }
                 records
@@ -2950,6 +2952,23 @@ impl Cli {
             | InputFormat::Xml
             | InputFormat::Yaml => mq_lang::raw_input(text),
         })
+    }
+
+    /// Replaces an evaluation error caused by invalid JSON input, which points into the json module,
+    /// with one that names the input. `content` starts at `first_line` of `file`.
+    fn locate_json_error(
+        &self,
+        error: miette::Report,
+        file: &Option<PathBuf>,
+        first_line: usize,
+        content: &ContentData,
+    ) -> miette::Report {
+        if self.resolved_input_format(file, false) != InputFormat::Json {
+            return error;
+        }
+        check_json(file.as_deref(), first_line, content.as_str().unwrap_or_default())
+            .err()
+            .unwrap_or(error)
     }
 
     fn apply_update(
@@ -3035,6 +3054,7 @@ impl Cli {
             gap: None,
         };
         self.run_program(engine, run, input)
+            .map_err(|error| self.locate_json_error(error, file, 1, content))
     }
 
     /// Code run before the user's query: the input-format parser, then `nodes` for `--aggregate`.
@@ -3285,9 +3305,20 @@ impl Cli {
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
         let index = self.program_index(&mut engine, &mut cache, query, first_file)?;
+        let mut read = 0usize;
         let runtime_values = engine
-            .eval_compiled(&cache.programs[index].1, combined_input.into_iter())
-            .map_err(|error| *error)?;
+            .eval_compiled(
+                &cache.programs[index].1,
+                combined_input.into_iter().inspect(|_| read += 1),
+            )
+            .map_err(|error| {
+                let error = (*error).into();
+                // Each JSON file is one value, evaluated before the next is read.
+                match read.checked_sub(1).and_then(|last| files.get(last)) {
+                    Some((file, content)) => self.locate_json_error(error, file, 1, content),
+                    None => error,
+                }
+            })?;
 
         #[cfg(feature = "vm-profile")]
         self.emit_vm_profile(vm_profile, &None);
@@ -3407,7 +3438,7 @@ impl Cli {
         let input = self.scoped_input(&mut cache.section, file, content)?;
         let runtime_values = engine
             .eval_compiled(&cache.programs[index].1, input.into_iter())
-            .map_err(|error| *error)?;
+            .map_err(|error| self.locate_json_error((*error).into(), file, 1, content))?;
         #[cfg(feature = "vm-profile")]
         self.emit_vm_profile(vm_profile, file);
         let matches = self.output.paginate(runtime_values.compact());
@@ -3509,7 +3540,7 @@ impl Cli {
             let mut gap = BlockGap::default();
             // Taken from the first line, as a later block may have no newline to tell by.
             let mut eol = None;
-            let mut run = |content: String, input: Option<Vec<mq_lang::RuntimeValue>>, eol| {
+            let mut run = |first_line, content: String, input: Option<Vec<mq_lang::RuntimeValue>>, eol| {
                 let index = match program_index {
                     Some(index) => index,
                     None => {
@@ -3538,6 +3569,7 @@ impl Cli {
                     gap: blocks_gap.then_some(&mut gap),
                 };
                 self.run_program(&mut engine, run, input)
+                    .map_err(|error| self.locate_json_error(error, &file, first_line, &content))
             };
 
             Self::read_lines(reader_file.as_ref(), |line_no, line| {
@@ -3545,7 +3577,7 @@ impl Cli {
                 if let Some(blocks) = &mut blocks {
                     for chunk in blocks.push(&line) {
                         let (input, content) = blocks.parse(chunk)?;
-                        run(content, Some(input), eol)?;
+                        run(line_no, content, Some(input), eol)?;
                     }
                     return Ok(());
                 }
@@ -3564,9 +3596,9 @@ impl Cli {
                     if line.trim().is_empty() {
                         return Ok(());
                     }
-                    check_jsonl_line(file.as_deref(), line_no, &line)?;
+                    check_json(file.as_deref(), line_no, &line)?;
                 }
-                run(line, None, eol)
+                run(line_no, line, None, eol)
             })?;
 
             let eol = eol.unwrap_or_default();
@@ -3575,10 +3607,10 @@ impl Cli {
                 && let Some(chunk) = blocks.finish()
             {
                 let (input, content) = blocks.parse(chunk)?;
-                run(content, Some(input), eol)?;
+                run(1, content, Some(input), eol)?;
             }
             if let Some(document) = document.filter(|document| !document.is_empty()) {
-                run(document, None, eol)?;
+                run(1, document, None, eol)?;
             }
         }
         Ok(())
