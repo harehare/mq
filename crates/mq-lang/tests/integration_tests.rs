@@ -2841,6 +2841,8 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::pow_float_base("pow(1.5, 3)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.375f64.into())].into()),)]
 #[case::pow_negative_float_base("pow(-1.5, 2)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.25f64.into())].into()),)]
 #[case::pow_overflow_falls_back_to_float("pow(2, 100)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.0f64.powf(100.0).into())].into()),)]
+#[case::pow_base_above_i64_max("pow(10000000000000000000, 1)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(1e19.into())].into()),)]
+#[case::pow_exp_above_u32_max("pow(-1, 5000000000)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(1.into())].into()),)]
 #[case::sqrt_perfect_square("sqrt(4)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.0f64.into())].into()),)]
 #[case::sqrt_nine("sqrt(9)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.0f64.into())].into()),)]
 #[case::sqrt_one("sqrt(1)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(1.0f64.into())].into()),)]
