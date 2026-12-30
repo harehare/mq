@@ -6,6 +6,7 @@ use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
 use html_escape::decode_html_entities;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode, utf8_percent_encode};
 use sha2::Digest;
+use std::str::FromStr;
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -520,10 +521,10 @@ pub(super) enum MarkdownEscapeContext {
     Code,
 }
 
-impl TryFrom<&str> for MarkdownEscapeContext {
-    type Error = Error;
+impl FromStr for MarkdownEscapeContext {
+    type Err = Error;
 
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "text" => Ok(Self::Text),
             "heading" => Ok(Self::Heading),
