@@ -448,38 +448,53 @@ impl ExecutionLimits {
 
     /// Pops the top frame, recycling its locals, and returns its `Continuation`.
     #[inline(never)]
-    pub(super) fn pop_frame_cold(
-        &mut self,
-        frames: &mut Vec<Frame>,
-        windows: &mut Vec<StackValue>,
-        #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
-    ) -> Option<Continuation> {
-        self.pop_frame(
-            frames,
-            windows,
-            #[cfg(feature = "debugger")]
-            debug,
-        )
-    }
-
-    #[inline(always)]
     pub(super) fn pop_frame(
         &mut self,
         frames: &mut Vec<Frame>,
         windows: &mut Vec<StackValue>,
         #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
     ) -> Option<Continuation> {
-        let frame = frames.pop()?;
+        let on_complete = std::mem::replace(&mut frames.last_mut()?.on_complete, Continuation::Push);
+        self.discard_frame(
+            frames,
+            windows,
+            #[cfg(feature = "debugger")]
+            debug,
+        );
+        Some(on_complete)
+    }
+
+    /// Drops the top frame in place, without moving it out of `frames`.
+    #[inline(always)]
+    pub(super) fn discard_frame(
+        &mut self,
+        frames: &mut Vec<Frame>,
+        windows: &mut Vec<StackValue>,
+        #[cfg(feature = "debugger")] debug: &mut DebugRuntime<'_>,
+    ) {
+        let Some(frame) = frames.last_mut() else {
+            return;
+        };
         self.call_depth = self.call_depth.saturating_sub(frame.call_depth_cost);
-        self.release_locals(frame.locals, frame.reusable_locals, windows);
+        match &mut frame.locals {
+            FrameLocals::Window { base } => release_window(windows, *base),
+            FrameLocals::Owned(_) if frame.reusable_locals => {
+                if let FrameLocals::Owned(locals) =
+                    std::mem::replace(&mut frame.locals, FrameLocals::Window { base: 0 })
+                {
+                    self.recycle_locals(locals);
+                }
+            }
+            FrameLocals::Owned(_) => {}
+        }
         #[cfg(feature = "debugger")]
         {
             if frame.pushed_call_stack_entry {
                 debug.call_stack.pop();
             }
-            debug.current_node = frame.caller_node;
+            debug.current_node = frame.caller_node.take();
         }
-        Some(frame.on_complete)
+        frames.truncate(frames.len() - 1);
     }
 
     /// Replaces the active frame with its tail-call callee while retaining its allocation.
@@ -520,13 +535,7 @@ impl ExecutionLimits {
     #[inline(always)]
     fn release_locals(&mut self, locals: FrameLocals, reusable: bool, windows: &mut Vec<StackValue>) {
         match locals {
-            FrameLocals::Window { base } => {
-                while windows.len() > base as usize {
-                    if let Some(value) = windows.pop() {
-                        value.release();
-                    }
-                }
-            }
+            FrameLocals::Window { base } => release_window(windows, base),
             FrameLocals::Owned(locals) if reusable => self.recycle_locals(locals),
             FrameLocals::Owned(_) => {}
         }
@@ -620,6 +629,15 @@ impl ExecutionPools {
     /// Returns the number of reusable local frames retained by this pool.
     pub(crate) fn pooled_local_frame_count(&self) -> usize {
         self.local_pool.iter().map(Vec::len).sum()
+    }
+}
+
+#[inline(always)]
+fn release_window(windows: &mut Vec<StackValue>, base: u32) {
+    while windows.len() > base as usize {
+        if let Some(value) = windows.pop() {
+            value.release();
+        }
     }
 }
 
