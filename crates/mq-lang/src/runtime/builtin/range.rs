@@ -57,12 +57,14 @@ pub(super) fn generate_float_range(start: f64, end: f64, step: f64) -> Result<Ve
         return Ok(Vec::new());
     }
 
-    let steps = (end - start) / step;
+    let span = end - start;
+    let steps = span / step;
     let nearest = steps.round();
     // Allow rounding at endpoint scale, but cap it at sqrt(epsilon) of a step
     // so large offsets don't make a substantial overshoot look aligned.
     let tolerance = (2.0 * f64::EPSILON * start.abs().max(end.abs())).min(f64::EPSILON.sqrt() * step.abs());
-    let aligned = nearest >= 1.0 && (step.mul_add(nearest, start) - end).abs() <= tolerance;
+    // Compare distances so rounding at a large start cannot hide an overshoot.
+    let aligned = nearest >= 1.0 && step.mul_add(nearest, -span).abs() <= tolerance;
     let last = if aligned { nearest } else { steps.floor() };
     let size = last + 1.0;
     let range_size = Number::from(size)
