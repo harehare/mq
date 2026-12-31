@@ -88,20 +88,44 @@ fn check_replaced_size(len: usize, matches: usize, from: usize, to: usize, limit
     Ok(())
 }
 
+/// Collects formatted output, failing as soon as it would pass `limit` bytes.
+struct BoundedString {
+    buf: String,
+    limit: usize,
+}
+
+impl std::fmt::Write for BoundedString {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        if s.len() > self.limit - self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf.push_str(s);
+        Ok(())
+    }
+}
+
 fn join_within(values: &[RuntimeValue], separator: &str, limit: usize) -> Result<String, Error> {
     use std::fmt::Write;
 
-    let mut result = String::new();
+    let mut result = BoundedString {
+        buf: String::new(),
+        limit,
+    };
     for (i, value) in values.iter().enumerate() {
         if i > 0 {
-            result.push_str(separator);
+            result.write_str(separator).map_err(|_| result_too_large(limit))?;
         }
-        let _ = write!(result, "{value}");
-        if result.len() > limit {
-            return Err(result_too_large(limit));
-        }
+        write!(result, "{value}").map_err(|_| result_too_large(limit))?;
     }
-    Ok(result)
+    Ok(result.buf)
+}
+
+fn extend_within(out: &mut Vec<u8>, bytes: &[u8], limit: usize) -> Result<(), Error> {
+    if bytes.len() > limit.saturating_sub(out.len()) {
+        return Err(result_too_large(limit));
+    }
+    out.extend_from_slice(bytes);
+    Ok(())
 }
 
 fn bounded_size(value: &number::Number, maximum: usize, parameter: &str) -> Result<usize, Error> {
@@ -2870,13 +2894,10 @@ fn join_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
             let mut out = Vec::new();
             for (i, v) in array.iter().enumerate() {
                 if i > 0 {
-                    out.extend_from_slice(sep);
+                    extend_within(&mut out, sep, MAX_RESULT_SIZE)?;
                 }
                 if let RuntimeValue::Bytes(b) = v {
-                    out.extend_from_slice(b);
-                }
-                if out.len() > MAX_RESULT_SIZE {
-                    return Err(result_too_large(MAX_RESULT_SIZE));
+                    extend_within(&mut out, b, MAX_RESULT_SIZE)?;
                 }
             }
             Ok(RuntimeValue::Bytes(Shared::new(out)))

@@ -101,6 +101,47 @@ fn expansion_bound(replacement: &str, matched: usize) -> usize {
     references.saturating_mul(matched).saturating_add(replacement.len())
 }
 
+/// Length of the `$$`, `$name`, `${name}` or literal `$` token at the start of `s`, following
+/// the syntax of `Captures::expand`.
+fn reference_len(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    match bytes.get(1) {
+        Some(b'$') => 2,
+        Some(b'{') => s.find('}').map_or(1, |end| end + 1),
+        _ => {
+            1 + bytes[1..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count()
+        }
+    }
+}
+
+/// `Captures::expand` onto `dst`, returning `false` if `dst` grows past `limit` bytes.
+fn expand_within(caps: &regex::Captures<'_>, replacement: &str, dst: &mut String, limit: usize) -> bool {
+    let matched = caps.get(0).map_or(0, |m| m.len());
+    if dst.len().saturating_add(expansion_bound(replacement, matched)) <= limit {
+        caps.expand(replacement, dst);
+        return true;
+    }
+
+    // The bound is too coarse to reject on, so expand one reference at a time.
+    let mut rest = replacement;
+    while !rest.is_empty() {
+        let len = match rest.find('$') {
+            Some(0) => reference_len(rest),
+            next => next.unwrap_or(rest.len()),
+        };
+        let (token, tail) = rest.split_at(len);
+        caps.expand(token, dst);
+        if dst.len() > limit {
+            return false;
+        }
+        rest = tail;
+    }
+    true
+}
+
 /// The replacements [`replace_re`] would make, one per match.
 pub(super) fn replace_edits(
     re: &Regex,
@@ -114,11 +155,10 @@ pub(super) fn replace_edits(
 
     for caps in re.captures_iter(input) {
         let Some(m) = caps.get(0) else { continue };
-        if expansion_bound(replacement, m.len()) > limit - total {
+        let mut expanded = String::new();
+        if !expand_within(&caps, replacement, &mut expanded, limit - total) {
             return Err(result_too_large(limit));
         }
-        let mut expanded = String::new();
-        caps.expand(replacement, &mut expanded);
         total += expanded.len();
         edits.push((m.range(), expanded));
     }
@@ -135,10 +175,9 @@ pub(super) fn replace_re(input: &str, pattern: &str, replacement: &str, limit: u
     for caps in re.captures_iter(input) {
         let Some(m) = caps.get(0) else { continue };
         result.push_str(&input[last..m.start()]);
-        if result.len().saturating_add(expansion_bound(replacement, m.len())) > limit {
+        if !expand_within(&caps, replacement, &mut result, limit) {
             return Err(result_too_large(limit));
         }
-        caps.expand(replacement, &mut result);
         last = m.end();
     }
 
@@ -583,6 +622,8 @@ mod tests {
     #[case::over_limit("aa", "a", "xx", 3, false)]
     #[case::group_references("aaaa", "a+", "$0$0", 7, false)]
     #[case::shrinking_long_input("aaaa", "a", "", 1, true)]
+    #[case::short_captures_of_long_match("abcdefgh", "^(.)(.).*$", "${1}${2}", 8, true)]
+    #[case::missing_captures_of_long_match("abcdefgh", "^.*$", "$1${none}$2", 8, true)]
     fn test_replace_re_limit(
         #[case] input: &str,
         #[case] pattern: &str,
@@ -591,6 +632,36 @@ mod tests {
         #[case] ok: bool,
     ) {
         assert_eq!(replace_re(input, pattern, replacement, limit).is_ok(), ok);
+    }
+
+    #[rstest]
+    #[case::numbered("$2-$1")]
+    #[case::braced("${1}a${second}")]
+    #[case::greedy_name("$1a.$second_")]
+    #[case::whole_match("$0$0")]
+    #[case::escaped("$$1 $$$1 $$")]
+    #[case::literal_dollar("$ $- ${ ${1 $")]
+    #[case::braced_dollar("${a$1}$1")]
+    #[case::non_ascii("é$1é${é}$é")]
+    fn test_expand_within_matches_expand(#[case] replacement: &str) {
+        let re = Regex::new(r"(?<first>x+)(?<second>y+)z*").unwrap();
+        let input = format!("xxyy{}", "z".repeat(64));
+        let caps = re.captures(&input).unwrap();
+        let mut expected = String::new();
+        caps.expand(replacement, &mut expected);
+
+        // A limit of the exact length is below the bound, which forces the token by token path.
+        let mut actual = String::new();
+        assert!(expand_within(&caps, replacement, &mut actual, expected.len()));
+        assert_eq!(actual, expected);
+        if !expected.is_empty() {
+            assert!(!expand_within(
+                &caps,
+                replacement,
+                &mut String::new(),
+                expected.len() - 1
+            ));
+        }
     }
 
     #[rstest]

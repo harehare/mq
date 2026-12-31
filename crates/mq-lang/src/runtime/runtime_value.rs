@@ -420,24 +420,10 @@ impl RuntimeValue {
 
 impl std::fmt::Display for RuntimeValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        let value: Cow<'_, str> = match self {
-            Self::Number(n) => Cow::Owned(n.to_string()),
-            Self::Boolean(b) => Cow::Owned(b.to_string()),
-            Self::String(s) => Cow::Borrowed(s),
-            Self::Symbol(i) => Cow::Owned(format!(":{}", i)),
-            Self::Array(_) => self.string(),
-            Self::Markdown(m, ..) => Cow::Owned(m.to_string()),
-            Self::None => Cow::Borrowed(""),
-            Self::NativeFunction(_) => Cow::Borrowed("native_function"),
-            Self::CoroutineBuiltin(_) => Cow::Borrowed("native_function"),
-            Self::Closure(_) => Cow::Borrowed("function"),
-            Self::Dict(_) => self.string(),
-            Self::Bytes(b) => Cow::Owned(bytes_to_hex(b)),
-            Self::Coroutine(_) | Self::WeakCoroutine(_) => Cow::Borrowed("coroutine"),
-            #[cfg(any(feature = "file-io", feature = "http"))]
-            Self::ReaderHandle(handle) => Cow::Borrowed(handle.kind().as_str()),
-        };
-        write!(f, "{}", value)
+        match self {
+            Self::String(s) => f.write_str(s),
+            value => value.write_repr(f),
+        }
     }
 }
 
@@ -448,18 +434,21 @@ impl std::fmt::Debug for RuntimeValue {
             Self::String(s) => Cow::Owned(format!("{:?}", s)),
             Self::Array(arr) => Cow::Owned(format!("{:?}", arr)),
             Self::Bytes(b) => Cow::Owned(format!("bytes({})", bytes_to_hex(b))),
-            a => a.string(),
+            value => return value.write_repr(f),
         };
         write!(f, "{}", v)
     }
 }
 
+fn write_hex(bytes: &[u8], out: &mut impl std::fmt::Write) -> std::fmt::Result {
+    bytes.iter().try_for_each(|b| write!(out, "{b:02x}"))
+}
+
 fn bytes_to_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-        write!(s, "{b:02x}").unwrap();
-        s
-    })
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    // Writing to a `String` cannot fail.
+    let _ = write_hex(bytes, &mut hex);
+    hex
 }
 
 /// Clone-on-write access to an array's elements.
@@ -800,33 +789,46 @@ impl RuntimeValue {
         }
     }
 
-    #[inline(always)]
-    fn string(&self) -> Cow<'_, str> {
+    /// Writes the value as it appears inside an array or dict, without building intermediate
+    /// strings, so a writer that fails stops the rendering.
+    fn write_repr(&self, out: &mut impl std::fmt::Write) -> std::fmt::Result {
         match self {
-            Self::Number(n) => Cow::Owned(n.to_string()),
-            Self::Boolean(b) => Cow::Owned(b.to_string()),
-            Self::String(s) => Cow::Owned(format!(r#""{}""#, s)),
-            Self::Symbol(i) => Cow::Owned(format!(":{}", i)),
-            Self::Array(a) => Cow::Owned(format!(
-                "[{}]",
-                a.iter().map(|v| v.string()).collect::<Vec<Cow<str>>>().join(", ")
-            )),
-            Self::Markdown(m, ..) => Cow::Owned(m.to_string()),
-            Self::None => Cow::Borrowed(""),
-            Self::NativeFunction(_) => Cow::Borrowed("native_function"),
-            Self::CoroutineBuiltin(_) => Cow::Borrowed("native_function"),
-            Self::Closure(_) => Cow::Borrowed("function"),
-            Self::Bytes(b) => Cow::Owned(bytes_to_hex(b)),
-            Self::Coroutine(_) | Self::WeakCoroutine(_) => Cow::Borrowed("coroutine"),
+            Self::Number(n) => write!(out, "{n}"),
+            Self::Boolean(b) => write!(out, "{b}"),
+            Self::String(s) => {
+                out.write_char('"')?;
+                out.write_str(s)?;
+                out.write_char('"')
+            }
+            Self::Symbol(i) => write!(out, ":{i}"),
+            Self::Array(a) => {
+                out.write_char('[')?;
+                for (i, v) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.write_str(", ")?;
+                    }
+                    v.write_repr(out)?;
+                }
+                out.write_char(']')
+            }
+            Self::Markdown(m, ..) => write!(out, "{m}"),
+            Self::None => Ok(()),
+            Self::NativeFunction(_) | Self::CoroutineBuiltin(_) => out.write_str("native_function"),
+            Self::Closure(_) => out.write_str("function"),
+            Self::Bytes(b) => write_hex(b, out),
+            Self::Coroutine(_) | Self::WeakCoroutine(_) => out.write_str("coroutine"),
             #[cfg(any(feature = "file-io", feature = "http"))]
-            Self::ReaderHandle(handle) => Cow::Borrowed(handle.kind().as_str()),
+            Self::ReaderHandle(handle) => out.write_str(handle.kind().as_str()),
             Self::Dict(map) => {
-                let items = map
-                    .iter()
-                    .map(|(k, v)| format!("\"{}\": {}", k, v.string()))
-                    .collect::<Vec<String>>()
-                    .join(", ");
-                Cow::Owned(format!("{{{}}}", items))
+                out.write_char('{')?;
+                for (i, (k, v)) in map.iter().enumerate() {
+                    if i > 0 {
+                        out.write_str(", ")?;
+                    }
+                    write!(out, "\"{k}\": ")?;
+                    v.write_repr(out)?;
+                }
+                out.write_char('}')
             }
         }
     }
