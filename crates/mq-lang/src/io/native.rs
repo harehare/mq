@@ -3,7 +3,22 @@ use super::HttpRequestSpec;
 use super::{ExecOptions, ExecOutput, FileKind, FileMetadata, Io, IoError, IoReader, StdStream};
 use crate::io::{process_stderr, process_stdout};
 use std::borrow::Cow;
+use std::io::Read;
+#[cfg(feature = "process-io")]
+use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "process-io")]
+use std::process::Stdio;
+#[cfg(feature = "process-io")]
+use std::sync::Arc;
+#[cfg(feature = "process-io")]
+use std::sync::atomic::AtomicBool;
+#[cfg(feature = "http")]
+use std::sync::atomic::AtomicUsize;
+#[cfg(any(feature = "http", feature = "process-io"))]
+use std::sync::atomic::Ordering;
+#[cfg(feature = "process-io")]
+use std::time::Instant;
 
 /// Real filesystem/environment/network-backed [`Io`] implementation. This is
 /// what an embedding uses when it wants full host capability; wrap it in
@@ -65,8 +80,6 @@ impl NativeIo {
 
     // Counts while reading: devices such as `/dev/zero` report a size of 0.
     fn read_limited(&self, path: &Path) -> Result<Vec<u8>, IoError> {
-        use std::io::Read;
-
         let file = std::fs::File::open(path).map_err(|e| io_err(e, path))?;
         let size_hint = file.metadata().map_or(0, |m| m.len()).min(self.max_read_size);
         let mut buf = Vec::with_capacity(size_hint as usize);
@@ -84,6 +97,30 @@ impl NativeIo {
         Ok(buf)
     }
 }
+
+/// Reads `pipe` on its own thread, setting `exceeded` if it holds more than `limit` bytes.
+#[cfg(feature = "process-io")]
+fn read_pipe<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    limit: u64,
+    exceeded: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = pipe {
+            let _ = pipe.take(limit.saturating_add(1)).read_to_end(&mut buf);
+        }
+        if buf.len() as u64 > limit {
+            exceeded.store(true, Ordering::Release);
+            return String::new();
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    })
+}
+
+/// Requests `http_request_all` keeps in flight at once.
+#[cfg(feature = "http")]
+const MAX_CONCURRENT_REQUESTS: usize = 16;
 
 /// Matches the module-import fetcher's existing limit.
 #[cfg(feature = "http-import-ureq")]
@@ -183,8 +220,6 @@ fn response_has_no_body(method: &str, status: ureq::http::StatusCode) -> bool {
 /// `None` marks items lost to a panicking worker.
 #[cfg(feature = "http")]
 fn map_concurrent<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) -> R + Sync) -> Vec<Option<R>> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();
@@ -405,9 +440,6 @@ impl Io for NativeIo {
 
     #[cfg(feature = "http")]
     fn http_request_all(&self, requests: &[HttpRequestSpec]) -> Result<Vec<String>, IoError> {
-        /// Requests in flight at once.
-        const MAX_CONCURRENT_REQUESTS: usize = 16;
-
         map_concurrent(requests, MAX_CONCURRENT_REQUESTS, |spec| {
             self.http_request(&spec.method, &spec.url, spec.body.as_deref(), &spec.headers)?
                 .into_success_body()
@@ -420,12 +452,6 @@ impl Io for NativeIo {
 
     #[cfg(feature = "process-io")]
     fn execute(&self, command: &str, args: &[String], options: &ExecOptions) -> Result<ExecOutput, IoError> {
-        use std::io::{Read, Write};
-        use std::process::Stdio;
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::time::Instant;
-
         let failed = |e: std::io::Error| IoError::Other(Cow::Owned(format!("failed to execute `{command}`: {e}")));
 
         let mut cmd = std::process::Command::new(command);
@@ -454,23 +480,6 @@ impl Io for NativeIo {
                 let _ = pipe.write_all(text.as_bytes());
             })
         });
-        fn read_pipe<R: Read + Send + 'static>(
-            pipe: Option<R>,
-            limit: u64,
-            exceeded: Arc<AtomicBool>,
-        ) -> std::thread::JoinHandle<String> {
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                if let Some(pipe) = pipe {
-                    let _ = pipe.take(limit.saturating_add(1)).read_to_end(&mut buf);
-                }
-                if buf.len() as u64 > limit {
-                    exceeded.store(true, Ordering::Release);
-                    return String::new();
-                }
-                String::from_utf8_lossy(&buf).into_owned()
-            })
-        }
         let exceeded = Arc::new(AtomicBool::new(false));
         let stdout_thread = read_pipe(child.stdout.take(), self.max_read_size, Arc::clone(&exceeded));
         let stderr_thread = read_pipe(child.stderr.take(), self.max_read_size, Arc::clone(&exceeded));
@@ -618,8 +627,6 @@ mod tests {
     #[case::below_limit(2)]
     #[case::above_limit(20)]
     fn test_map_concurrent_keeps_order_and_limit(#[case] count: usize) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
         const LIMIT: usize = 4;
         let (running, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let items: Vec<usize> = (0..count).collect();

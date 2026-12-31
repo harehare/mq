@@ -44,6 +44,7 @@ use csv::ReaderBuilder;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::borrow::Cow;
+use std::fmt::Write;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -94,7 +95,7 @@ struct BoundedString {
     limit: usize,
 }
 
-impl std::fmt::Write for BoundedString {
+impl Write for BoundedString {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         if s.len() > self.limit - self.buf.len() {
             return Err(std::fmt::Error);
@@ -105,8 +106,6 @@ impl std::fmt::Write for BoundedString {
 }
 
 fn join_within(values: &[RuntimeValue], separator: &str, limit: usize) -> Result<String, Error> {
-    use std::fmt::Write;
-
     let mut result = BoundedString {
         buf: String::new(),
         limit,
