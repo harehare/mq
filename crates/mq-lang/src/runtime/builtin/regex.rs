@@ -117,7 +117,26 @@ fn reference_len(s: &str) -> usize {
     }
 }
 
-/// `Captures::expand` onto `dst`, returning `false` if `dst` grows past `limit` bytes.
+/// The text a single token from [`reference_len`] or a literal run expands to.
+fn resolve_token<'a>(caps: &regex::Captures<'a>, token: &'a str) -> &'a str {
+    let Some(reference) = token.strip_prefix('$') else {
+        return token;
+    };
+    if reference.is_empty() || reference == "$" {
+        return "$";
+    }
+    let name = reference
+        .strip_prefix('{')
+        .and_then(|r| r.strip_suffix('}'))
+        .unwrap_or(reference);
+    let group = match name.parse::<usize>() {
+        Ok(index) => caps.get(index),
+        Err(_) => caps.name(name),
+    };
+    group.map_or("", |m| m.as_str())
+}
+
+/// `Captures::expand` onto `dst`, returning `false` instead of growing `dst` past `limit` bytes.
 fn expand_within(caps: &regex::Captures<'_>, replacement: &str, dst: &mut String, limit: usize) -> bool {
     let matched = caps.get(0).map_or(0, |m| m.len());
     if dst.len().saturating_add(expansion_bound(replacement, matched)) <= limit {
@@ -133,10 +152,11 @@ fn expand_within(caps: &regex::Captures<'_>, replacement: &str, dst: &mut String
             next => next.unwrap_or(rest.len()),
         };
         let (token, tail) = rest.split_at(len);
-        caps.expand(token, dst);
-        if dst.len() > limit {
+        let text = resolve_token(caps, token);
+        if dst.len().saturating_add(text.len()) > limit {
             return false;
         }
+        dst.push_str(text);
         rest = tail;
     }
     true
@@ -174,7 +194,11 @@ pub(super) fn replace_re(input: &str, pattern: &str, replacement: &str, limit: u
 
     for caps in re.captures_iter(input) {
         let Some(m) = caps.get(0) else { continue };
-        result.push_str(&input[last..m.start()]);
+        let unmatched = &input[last..m.start()];
+        if result.len() + unmatched.len() > limit {
+            return Err(result_too_large(limit));
+        }
+        result.push_str(unmatched);
         if !expand_within(&caps, replacement, &mut result, limit) {
             return Err(result_too_large(limit));
         }
@@ -643,6 +667,8 @@ mod tests {
     #[case::literal_dollar("$ $- ${ ${1 $")]
     #[case::braced_dollar("${a$1}$1")]
     #[case::non_ascii("é$1é${é}$é")]
+    #[case::empty_braces("a${}b")]
+    #[case::out_of_range("$9${99999999999999999999}x")]
     fn test_expand_within_matches_expand(#[case] replacement: &str) {
         let re = Regex::new(r"(?<first>x+)(?<second>y+)z*").unwrap();
         let input = format!("xxyy{}", "z".repeat(64));
@@ -662,6 +688,19 @@ mod tests {
                 expected.len() - 1
             ));
         }
+    }
+
+    #[rstest]
+    #[case::whole_match("$0$0$0", 2)]
+    #[case::literal_run("${0}abcdefgh", 1)]
+    fn test_expand_within_rejects_before_appending(#[case] replacement: &str, #[case] copies: usize) {
+        let input = "abcdefgh";
+        let re = Regex::new(".+").unwrap();
+        let caps = re.captures(input).unwrap();
+        let mut dst = String::new();
+
+        assert!(!expand_within(&caps, replacement, &mut dst, input.len() * copies + 1));
+        assert_eq!(dst, input.repeat(copies));
     }
 
     #[rstest]
