@@ -3403,16 +3403,31 @@ fn test_host_function_markdown_argument(#[case] query: &str, #[case] expected: &
 #[case::replaced("upcase()")]
 #[case::string("\"x\"")]
 #[case::nodes_with_as_many_results("nodes | map(upcase)")]
-fn test_eval_compiled_update_matches_merging_afterwards(#[case] query: &str) {
+fn test_eval_compiled_update_matches_merging_afterwards(
+    #[case] query: &str,
+    #[values(None, Some(std::time::Duration::from_secs(3600)))] timeout: Option<std::time::Duration>,
+) {
     let input = crate::parse_markdown_input("# a *b*\n\n- c [d](e)\n\ntext `f`\n").unwrap();
     let mut engine = DefaultEngine::default();
     engine.load_builtin_module();
+    engine.set_timeout(timeout);
     let compiled = engine.compile(query).unwrap();
 
     let results = engine.eval_compiled(&compiled, input.clone().into_iter()).unwrap();
     let expected = RuntimeValues::from(input.clone()).update_with(results);
 
     assert_eq!(engine.eval_compiled_update(&compiled, input).unwrap(), Some(expected));
+}
+
+#[test]
+fn test_eval_compiled_update_times_out() {
+    let input = crate::parse_markdown_input("# a\n\nb\n").unwrap();
+    let mut engine = DefaultEngine::default();
+    engine.load_builtin_module();
+    engine.set_timeout(std::time::Duration::ZERO);
+    let compiled = engine.compile(".h").unwrap();
+
+    assert!(engine.eval_compiled_update(&compiled, input).unwrap_err().is_timeout());
 }
 
 #[test]

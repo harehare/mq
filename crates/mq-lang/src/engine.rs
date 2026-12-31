@@ -463,8 +463,9 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
         #[cfg(feature = "debugger")]
         self.vm.module_loader.set_source_code(compiled.source.clone());
 
-        // Merging as it goes keeps one input and its result at a time, not all of both.
-        if compiled.runs_per_input() {
+        // Merging as it goes keeps one input and its result at a time, not all of both. With a
+        // timeout, the merges would spend it between inputs, so they wait until the end.
+        if compiled.runs_per_input() && self.vm.options.timeout.is_none() {
             return self
                 .run_compiled(
                     compiled,
