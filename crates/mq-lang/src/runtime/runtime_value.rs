@@ -772,28 +772,26 @@ impl RuntimeValue {
     /// Returns `updated_value`, the result of a query over this value, as a replacement for it: a
     /// Markdown node keeps its kind and position, and stays as it is without a result.
     pub(crate) fn update_with(self, mut updated_value: Self) -> Self {
-        let current_value = self;
-        if let (RuntimeValue::Markdown(current, _), RuntimeValue::Markdown(updated, _)) =
-            (&current_value, &updated_value)
+        if let (RuntimeValue::Markdown(current, _), RuntimeValue::Markdown(updated, _)) = (&self, &updated_value)
             && Shared::ptr_eq(current, updated)
         {
             return updated_value;
         }
-        updated_value.set_position(current_value.position());
+        updated_value.set_position(self.position());
 
-        if let RuntimeValue::Markdown(node, _) = &current_value {
+        if let RuntimeValue::Markdown(node, _) = &self {
             match &updated_value {
                 RuntimeValue::None | RuntimeValue::NativeFunction(_) | RuntimeValue::CoroutineBuiltin(_) => {
-                    current_value.clone()
+                    self.clone()
                 }
-                RuntimeValue::Closure(_) => current_value.clone(),
-                RuntimeValue::Coroutine(_) | RuntimeValue::WeakCoroutine(_) => current_value.clone(),
+                RuntimeValue::Closure(_) => self.clone(),
+                RuntimeValue::Coroutine(_) | RuntimeValue::WeakCoroutine(_) => self.clone(),
                 #[cfg(any(feature = "file-io", feature = "http"))]
-                RuntimeValue::ReaderHandle(_) => current_value.clone(),
-                RuntimeValue::Markdown(node, _) if node.is_empty() => current_value.clone(),
+                RuntimeValue::ReaderHandle(_) => self.clone(),
+                RuntimeValue::Markdown(node, _) if node.is_empty() => self.clone(),
                 RuntimeValue::Markdown(node, _) => {
                     if node.is_fragment() {
-                        if let RuntimeValue::Markdown(mut current_node, selector) = current_value {
+                        if let RuntimeValue::Markdown(mut current_node, selector) = self {
                             markdown_mut(&mut current_node).apply_fragment((**node).clone());
                             RuntimeValue::Markdown(current_node, selector)
                         } else {

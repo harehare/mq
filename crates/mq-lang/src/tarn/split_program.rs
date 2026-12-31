@@ -196,7 +196,7 @@ impl SplitProgram {
     {
         let update = matches!(context.mode, RunMode::Update);
         debug_assert!(
-            !update || self.after.is_none(),
+            !update || (self.after.is_none() && self.let_names.is_empty()),
             "results of a `nodes` part have no input"
         );
         let mut values = Vec::new();
