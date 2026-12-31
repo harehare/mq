@@ -15,6 +15,9 @@ const _: () = {
 
 fn main() -> std::process::ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(code) = mq_run::Cli::run_completion_request(&args) {
+        return code;
+    }
     if let Some(code) = mq_run::Cli::run_external_subcommand(&args) {
         return code;
     }
