@@ -41,10 +41,10 @@ use crate::{DictKey, DictMap};
 use crate::{Ident, Shared, SharedCell, Token, get_token, parse_markdown_input, parse_mdx_input};
 use base64::Engine;
 use csv::ReaderBuilder;
-use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::borrow::Cow;
+use std::fmt::Write;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -72,6 +72,61 @@ pub(super) const MAX_READ_BYTES: usize = 64 * 1024 * 1024;
 /// Keeping this check at the builtin boundary ensures a query cannot turn a
 /// floating-point value into an unbounded `usize` and trigger an allocator
 /// abort before the VM has an opportunity to enforce its deadline.
+/// Largest string or bytes that `join`, `replace` and `gsub` build. Their output grows with the
+/// product of their inputs, so one call can exhaust memory.
+const MAX_RESULT_SIZE: usize = 256 * 1024 * 1024;
+
+fn result_too_large(limit: usize) -> Error {
+    Error::Runtime(format!("result exceeds maximum allowed size of {limit} bytes"))
+}
+
+/// Fails if replacing `matches` occurrences of `from` bytes with `to` bytes grows `len` past `limit`.
+fn check_replaced_size(len: usize, matches: usize, from: usize, to: usize, limit: usize) -> Result<(), Error> {
+    let size = len.saturating_add(matches.saturating_mul(to.saturating_sub(from)));
+    if to > from && size > limit {
+        return Err(result_too_large(limit));
+    }
+    Ok(())
+}
+
+/// Collects formatted output, failing as soon as it would pass `limit` bytes.
+struct BoundedString {
+    buf: String,
+    limit: usize,
+}
+
+impl Write for BoundedString {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        if s.len() > self.limit - self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf.push_str(s);
+        Ok(())
+    }
+}
+
+fn join_within(values: &[RuntimeValue], separator: &str, limit: usize) -> Result<String, Error> {
+    let mut result = BoundedString {
+        buf: String::new(),
+        limit,
+    };
+    for (i, value) in values.iter().enumerate() {
+        if i > 0 {
+            result.write_str(separator).map_err(|_| result_too_large(limit))?;
+        }
+        write!(result, "{value}").map_err(|_| result_too_large(limit))?;
+    }
+    Ok(result.buf)
+}
+
+fn extend_within(out: &mut Vec<u8>, bytes: &[u8], limit: usize) -> Result<(), Error> {
+    if bytes.len() > limit.saturating_sub(out.len()) {
+        return Err(result_too_large(limit));
+    }
+    out.extend_from_slice(bytes);
+    Ok(())
+}
+
 fn bounded_size(value: &number::Number, maximum: usize, parameter: &str) -> Result<usize, Error> {
     let raw = value.value();
     if !raw.is_finite() || !value.is_int() || raw < 0.0 || raw > maximum as f64 {
@@ -1705,7 +1760,7 @@ fn gsub_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
             RuntimeValue::String(s1),
             RuntimeValue::String(s2),
             RuntimeValue::String(s3),
-        ] => Ok(replace_re(s1, s2, s3)?),
+        ] => Ok(replace_re(s1, s2, s3, MAX_RESULT_SIZE)?),
         [
             node @ RuntimeValue::Markdown(_, _),
             RuntimeValue::String(s1),
@@ -1714,7 +1769,14 @@ fn gsub_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
             .markdown_node()
             .map(|md| {
                 let re = regex::get_regex(s1)?;
-                Ok(node.map_markdown_node(|_| md.edit_text(|text| regex::replace_edits(&re, text, s2))))
+                let mut error = None;
+                let md = md.edit_text(|text| {
+                    regex::replace_edits(&re, text, s2, MAX_RESULT_SIZE).unwrap_or_else(|e| {
+                        error = Some(e);
+                        Vec::new()
+                    })
+                });
+                error.map_or_else(|| Ok(node.map_markdown_node(|_| md)), Err)
             })
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [RuntimeValue::None, _, _] => Ok(RuntimeValue::NONE),
@@ -1733,7 +1795,14 @@ fn replace_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
             RuntimeValue::String(s1),
             RuntimeValue::String(s2),
             RuntimeValue::String(s3),
-        ] => Ok(s1.replace(&**s2, &*s3).into()),
+        ] => {
+            // Counting matches costs a second scan, so only when the worst case is too large.
+            if check_replaced_size(s1.len(), s1.len() + 1, s2.len(), s3.len(), MAX_RESULT_SIZE).is_err() {
+                let matches = s1.matches(s2.as_str()).count();
+                check_replaced_size(s1.len(), matches, s2.len(), s3.len(), MAX_RESULT_SIZE)?;
+            }
+            Ok(s1.replace(&**s2, &*s3).into())
+        }
         [
             node @ RuntimeValue::Markdown(_, _),
             RuntimeValue::String(s1),
@@ -1741,13 +1810,18 @@ fn replace_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
         ] => node
             .markdown_node()
             .map(|md| {
-                Ok(node.map_markdown_node(|_| {
-                    md.edit_text(|text| {
-                        text.match_indices(s1.as_str())
-                            .map(|(i, m)| (i..i + m.len(), s2.to_string()))
-                            .collect()
-                    })
-                }))
+                let mut error = None;
+                let md = md.edit_text(|text| {
+                    let matches = text.match_indices(s1.as_str()).count();
+                    if let Err(e) = check_replaced_size(text.len(), matches, s1.len(), s2.len(), MAX_RESULT_SIZE) {
+                        error = Some(e);
+                        return Vec::new();
+                    }
+                    text.match_indices(s1.as_str())
+                        .map(|(i, m)| (i..i + m.len(), s2.to_string()))
+                        .collect()
+                });
+                error.map_or_else(|| Ok(node.map_markdown_node(|_| md)), Err)
             })
             .unwrap_or_else(|| Ok(RuntimeValue::NONE)),
         [
@@ -1768,6 +1842,9 @@ fn replace_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) 
                 if s1[i..i + nlen] == s2.as_slice()[..] {
                     out.extend_from_slice(s3);
                     i += nlen;
+                    if s3.len() > nlen && out.len() > MAX_RESULT_SIZE {
+                        return Err(result_too_large(MAX_RESULT_SIZE));
+                    }
                 } else {
                     out.push(s1[i]);
                     i += 1;
@@ -2816,15 +2893,15 @@ fn join_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
             let mut out = Vec::new();
             for (i, v) in array.iter().enumerate() {
                 if i > 0 {
-                    out.extend_from_slice(sep);
+                    extend_within(&mut out, sep, MAX_RESULT_SIZE)?;
                 }
                 if let RuntimeValue::Bytes(b) = v {
-                    out.extend_from_slice(b);
+                    extend_within(&mut out, b, MAX_RESULT_SIZE)?;
                 }
             }
             Ok(RuntimeValue::Bytes(Shared::new(out)))
         }
-        [RuntimeValue::Array(array), RuntimeValue::String(s)] => Ok(array.iter().join(s).into()),
+        [RuntimeValue::Array(array), RuntimeValue::String(s)] => Ok(join_within(array, s, MAX_RESULT_SIZE)?.into()),
         [a, b] => Err(Error::InvalidTypes(
             ident.to_string(),
             vec![std::mem::take(a), std::mem::take(b)],
