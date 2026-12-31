@@ -5,7 +5,9 @@ use super::compiler::CompileSeeds;
 use super::nodes_split::{
     immutable_let_names_before_nodes, is_declaration, let_names_before_nodes, program_after_nodes, split_at_nodes,
 };
-use super::{EngineRunContext, Error, VmEnv, compiler, interpreter, map_input_values, nodes_input, remaining_timeout};
+use super::{
+    EngineRunContext, Error, RunMode, VmEnv, compiler, interpreter, map_input_values, nodes_input, remaining_timeout,
+};
 use crate::ast::node::Node;
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::{Ident, ModuleResolver, Shared, SharedCell};
@@ -174,6 +176,12 @@ impl SplitProgram {
         Ok(Self::new(program, after, let_names))
     }
 
+    /// Whether a `nodes` part runs over all results.
+    #[cfg(feature = "mqc")]
+    pub(crate) fn has_nodes(&self) -> bool {
+        self.after.is_some()
+    }
+
     /// Runs every input, then the `nodes` part over all results.
     fn run<I>(
         &self,
@@ -186,14 +194,26 @@ impl SplitProgram {
     where
         I: Iterator<Item = RuntimeValue>,
     {
+        let update = matches!(context.mode, RunMode::Update);
+        debug_assert!(
+            !update || (self.after.is_none() && self.let_names.is_empty()),
+            "results of a `nodes` part have no input"
+        );
         let mut values = Vec::new();
         let mut let_bindings: Vec<(Ident, RuntimeValue)> = Vec::new();
         if self.let_names.is_empty() {
             let options = context.run_options(remaining_timeout(deadline));
             let mut runner = interpreter::InputRunner::new(&self.program, options, env, std::mem::take(pools));
             let result = inputs
-                .map(|input| map_input_values(input, |value| runner.run(value)))
-                .try_for_each(|result| result.map(|value| values.push(value)));
+                .map(|input| {
+                    let original = update.then(|| input.clone());
+                    let value = map_input_values(input, |value| runner.run(value))?;
+                    Ok(match original {
+                        Some(original) => original.update_with(value),
+                        None => value,
+                    })
+                })
+                .try_for_each(|result: Result<_, interpreter::VmError>| result.map(|value| values.push(value)));
             *pools = runner.into_pools();
             result.map_err(Error::from)?;
         } else {

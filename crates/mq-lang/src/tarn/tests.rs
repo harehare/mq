@@ -3445,7 +3445,7 @@ fn nodes_capture_uses_the_latest_slot_for_a_name_rebound_by_repeated_destructuri
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3533,7 +3533,7 @@ fn nodes_aggregates_per_input_results_into_one_run() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3568,7 +3568,7 @@ fn nodes_split_also_works_through_the_debugger_hooked_entry_point() {
                 token_arena,
                 module_loader: ModuleLoader::new(StdModuleResolver),
                 global_bindings: &[],
-                session: None,
+                mode: RunMode::Eval,
                 preresolved_module_vars: compiler::ResolvedModuleVars::default(),
             },
             debugger,
@@ -3601,7 +3601,7 @@ fn nodes_runs_the_pre_nodes_portion_once_per_input_first() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3629,7 +3629,7 @@ fn markdown_fragment_input_that_matches_at_the_top_runs_only_once() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3665,7 +3665,7 @@ fn markdown_selector_recurses_into_a_non_matching_container_to_find_matches_belo
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3689,7 +3689,7 @@ fn non_fragment_markdown_input_still_runs_the_query_once() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
