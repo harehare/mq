@@ -59,9 +59,9 @@ pub(super) fn generate_float_range(start: f64, end: f64, step: f64) -> Result<Ve
 
     let steps = (end - start) / step;
     let nearest = steps.round();
-    // Compare at endpoint scale to account for cancellation in end - start,
-    // but keep the tolerance below half a step to distinguish adjacent terms.
-    let tolerance = (2.0 * f64::EPSILON * start.abs().max(end.abs())).min(step.abs() * 0.25);
+    // Allow rounding at endpoint scale, but cap it at sqrt(epsilon) of a step
+    // so large offsets don't make a substantial overshoot look aligned.
+    let tolerance = (2.0 * f64::EPSILON * start.abs().max(end.abs())).min(f64::EPSILON.sqrt() * step.abs());
     let aligned = nearest >= 1.0 && (step.mul_add(nearest, start) - end).abs() <= tolerance;
     let last = if aligned { nearest } else { steps.floor() };
     let size = last + 1.0;

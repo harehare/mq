@@ -1686,6 +1686,14 @@ fn range_numbers(values: &[f64]) -> Vec<RuntimeValue> {
 #[case::descending_with_positive_step(&[0.75, 0.25, 1.5], &[])]
 #[case::aligned_decimal_stop(&[0.0, 0.3, 0.1], &[0.0, 0.1, 0.2, 0.3])]
 #[case::aligned_decimal_stop_with_offset(&[1.1, 1.2, 0.1], &[1.1, 1.2])]
+#[case::quarter_step_past_stop_with_large_offset(
+    &[1_000_000_000_000_000.0, 1_000_000_000_000_000.0 + 0.75, 1.0],
+    &[1_000_000_000_000_000.0]
+)]
+#[case::eighth_step_past_stop_with_large_offset(
+    &[1_000_000_000_000_000.0, 1_000_000_000_000_000.0 + 0.875, 1.0],
+    &[1_000_000_000_000_000.0]
+)]
 #[case::tiny_step_past_stop(&[0.0, 1e-20, 1.5e-20], &[0.0])]
 #[case::half_steps(&[1.0, 3.0, 0.5], &[1.0, 1.5, 2.0, 2.5, 3.0])]
 #[case::one_and_a_half_steps(&[1.0, 10.0, 1.5], &[1.0, 2.5, 4.0, 5.5, 7.0, 8.5, 10.0])]
