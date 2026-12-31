@@ -222,13 +222,46 @@ fn test_help_search_conflicts_with_name() {
     cmd.arg("help").arg("map").arg("--search").arg("x").assert().failure();
 }
 
+/// Candidates for the last of `words`, as the zsh script requests them.
+fn complete_zsh(words: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    let assert = cargo::cargo_bin_cmd!("mq")
+        .env("MQ_COMPLETE", "zsh")
+        .env("_CLAP_COMPLETE_INDEX", (words.len() - 1).to_string())
+        .arg("--")
+        .args(words)
+        .assert()
+        .success();
+    Ok(String::from_utf8(assert.get_output().stdout.clone())?)
+}
+
+#[rstest]
+#[case::shell_names(&["mq", "completion", ""], "nushell", "repl")]
+#[case::subcommand(&["mq", "he"], "help", "head")]
+#[case::option_value(&["mq", "-F", "js"], "jsonl", "markdown")]
+#[case::repl_files(&["mq", "repl", "Carg"], "Cargo.toml", "compile")]
+#[case::query_then_file(&["mq", ".h", "Carg"], "Cargo.toml", "compile")]
+#[case::rawfile(&["mq", "--rawfile", "x", "Carg"], "Cargo.toml", "compile")]
+fn test_dynamic_completion(
+    #[case] words: &[&str],
+    #[case] expected: &str,
+    #[case] unexpected: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let output = complete_zsh(words)?;
+    let values: Vec<&str> = output
+        .lines()
+        .map(|line| line.split(':').next().unwrap_or_default())
+        .collect();
+
+    assert!(values.contains(&expected), "{values:?}");
+    assert!(!values.contains(&unexpected), "{values:?}");
+
+    Ok(())
+}
+
 #[test]
 fn test_completion_offers_help_names() -> Result<(), Box<dyn std::error::Error>> {
-    let mut cmd = cargo::cargo_bin_cmd!("mq");
-
-    let assert = cmd.arg("completion").arg("bash").assert().success();
-    let output = String::from_utf8(assert.get_output().stdout.clone())?;
-    assert!(output.contains("token_count"));
+    let output = complete_zsh(&["mq", "help", "token_c"])?;
+    assert!(output.contains("token_count"), "{output}");
 
     Ok(())
 }
@@ -2870,9 +2903,9 @@ fn test_diff_color_output_adds_ansi_codes() -> Result<(), Box<dyn std::error::Er
 }
 
 #[rstest]
-#[case::bash("bash", "_mq()")]
+#[case::bash("bash", "_clap_complete_mq()")]
 #[case::elvish("elvish", "edit:completion:arg-completer[mq]")]
-#[case::fish("fish", "complete -c mq")]
+#[case::fish("fish", "complete --keep-order --exclusive --command mq")]
 #[case::nushell("nushell", "export extern mq")]
 #[case::powershell("powershell", "Register-ArgumentCompleter")]
 #[case::zsh("zsh", "#compdef mq")]

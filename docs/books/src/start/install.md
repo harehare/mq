@@ -167,6 +167,8 @@ Invoke-WebRequest -Uri https://github.com/harehare/mq/releases/download/v0.12.0/
 
 mq can generate shell completion scripts via the `completion` subcommand. Supported shells: `bash`, `elvish`, `fish`, `nushell`, `powershell`, `zsh`.
 
+Except for Nushell, the script asks `mq` for candidates on each Tab, so `mq` must be on your `PATH`. Generate it again if you saved a script from an older release.
+
 ```sh
 # Bash (add to ~/.bashrc)
 echo 'source <(mq completion bash)' >> ~/.bashrc

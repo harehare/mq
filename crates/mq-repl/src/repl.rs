@@ -437,20 +437,21 @@ impl Completer for MqLineHelper {
     type Candidate = Pair;
 
     fn complete(&self, line: &str, pos: usize, _ctx: &Context<'_>) -> Result<(usize, Vec<Pair>), ReadlineError> {
+        // A path has its own word boundaries, so its start position must be kept.
+        let load = format!("{} ", Command::LoadFile(vec![]));
+        if line[..pos].starts_with(&load) {
+            return self.file_completer.complete_path(line, pos);
+        }
+
         let (start, matches) = self.command_context.borrow().completions(line, pos);
 
-        let mut completions = matches
+        let completions = matches
             .iter()
             .map(|item| Pair {
                 display: item.display.clone(),
-                replacement: format!("{}{}", item.name, &line[pos..]),
+                replacement: item.name.clone(),
             })
             .collect::<Vec<_>>();
-
-        if line.starts_with(Command::LoadFile(vec![]).to_string().as_str()) {
-            let (_, file_completions) = self.file_completer.complete_path(line, pos)?;
-            completions.extend(file_completions);
-        }
 
         Ok((start, completions))
     }
@@ -649,6 +650,22 @@ impl Repl {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::hyphenated_path("/load Cargo.to", 14, "/load Cargo.toml")]
+    #[case::mid_line("ad + 1", 2, "add + 1")]
+    fn test_complete_replaces_only_the_word(#[case] line: &str, #[case] pos: usize, #[case] expected: &str) {
+        let mut engine = mq_lang::DefaultEngine::default();
+        engine.load_builtin_module();
+        let helper = MqLineHelper::new(Rc::new(RefCell::new(CommandContext::new(engine, Vec::new()))));
+        let history = rustyline::history::DefaultHistory::new();
+
+        let (start, pairs) = helper.complete(line, pos, &Context::new(&history)).unwrap();
+
+        let mut completed = line.to_string();
+        completed.replace_range(start..pos, &pairs[0].replacement);
+        assert_eq!(completed, expected);
+    }
 
     #[test]
     fn test_config_dir() {

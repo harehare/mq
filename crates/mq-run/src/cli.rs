@@ -1,4 +1,5 @@
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueHint};
+use clap_complete::env::EnvCompleter;
 use colored::{Color, Colorize};
 use miette::IntoDiagnostic;
 use miette::WrapErr;
@@ -137,7 +138,7 @@ pub struct Cli {
     #[arg(short = 'P', long, default_value_t = 10)]
     parallel_threshold: usize,
 
-    #[arg(value_name = "QUERY OR FILE")]
+    #[arg(value_name = "QUERY OR FILE", value_hint = ValueHint::AnyPath)]
     query: Option<String>,
     files: Option<Vec<PathBuf>>,
 
@@ -772,14 +773,14 @@ struct InputArgs {
     argjson: Option<Vec<String>>,
 
     /// Set a named argument to the contents of a file
-    #[arg(long="rawfile", num_args = 2, value_names = ["NAME", "FILE"])]
+    #[arg(long="rawfile", num_args = 2, value_names = ["NAME", "FILE"], value_hint = ValueHint::AnyPath)]
     raw_file: Option<Vec<String>>,
 
     /// Set a named argument from a JSON file
     ///
     /// NAME is bound to an array of every JSON value found in FILE (jq --slurpfile compatible), so
     /// a file containing a single JSON value becomes a one-element array.
-    #[arg(long = "slurpfile", num_args = 2, value_names = ["NAME", "FILE"])]
+    #[arg(long = "slurpfile", num_args = 2, value_names = ["NAME", "FILE"], value_hint = ValueHint::AnyPath)]
     slurp_file: Option<Vec<String>>,
 
     /// Process large inputs piece by piece
@@ -1340,7 +1341,7 @@ impl clap::builder::TypedValueParser for HelpNameParser {
         names.push(Cli::EXAMPLES_TOPIC.to_string());
         names.sort_unstable();
         names.dedup();
-        // clap needs `'static` names; this only runs while generating completions, once per process.
+        // clap needs `'static` names; this only runs while completing, once per process.
         Some(Box::new(names.into_iter().map(|name| {
             clap::builder::PossibleValue::new(clap::builder::Str::from(&*Box::leak(name.into_boxed_str())))
         })))
@@ -1619,7 +1620,6 @@ impl Cli {
         Ok(())
     }
 
-    /// Generate a shell completion script for the given shell and print it to stdout.
     fn new_repl(engine: mq_lang::DefaultEngine, input: Vec<mq_lang::RuntimeValue>) -> mq_repl::Repl {
         let repl = mq_repl::Repl::with_engine(engine, input);
         if cfg!(feature = "debugger") {
@@ -1629,32 +1629,56 @@ impl Cli {
         }
     }
 
-    fn generate_completion(shell: &CompletionShell) -> miette::Result<()> {
-        let mut command = Cli::command();
-        let name = command.get_name().to_string();
+    /// Environment variable through which the registered shell scripts ask for candidates.
+    const COMPLETE_VAR: &'static str = "MQ_COMPLETE";
 
-        match shell {
-            CompletionShell::Bash => {
-                clap_complete::generate(clap_complete::Shell::Bash, &mut command, name, &mut io::stdout())
-            }
-            CompletionShell::Elvish => {
-                clap_complete::generate(clap_complete::Shell::Elvish, &mut command, name, &mut io::stdout())
-            }
-            CompletionShell::Fish => {
-                clap_complete::generate(clap_complete::Shell::Fish, &mut command, name, &mut io::stdout())
-            }
-            CompletionShell::Nushell => {
-                clap_complete::generate(clap_complete_nushell::Nushell, &mut command, name, &mut io::stdout())
-            }
-            CompletionShell::PowerShell => {
-                clap_complete::generate(clap_complete::Shell::PowerShell, &mut command, name, &mut io::stdout())
-            }
-            CompletionShell::Zsh => {
-                clap_complete::generate(clap_complete::Shell::Zsh, &mut command, name, &mut io::stdout())
+    /// Answers a completion request from a shell. `None` for a normal invocation.
+    pub fn run_completion_request(args: &[OsString]) -> Option<std::process::ExitCode> {
+        let current_dir = std::env::current_dir().ok();
+        match clap_complete::CompleteEnv::with_factory(Cli::command)
+            .var(Self::COMPLETE_VAR)
+            .try_complete(args.iter().cloned(), current_dir.as_deref())
+        {
+            Ok(true) => Some(std::process::ExitCode::SUCCESS),
+            Ok(false) => None,
+            Err(err) => {
+                let _ = err.print();
+                Some(std::process::ExitCode::FAILURE)
             }
         }
+    }
 
-        Ok(())
+    /// Generate a shell completion script for the given shell and print it to stdout.
+    fn generate_completion(shell: &CompletionShell) -> miette::Result<()> {
+        use clap_complete::env::{Bash, Elvish, Fish, Powershell, Zsh};
+
+        let completer: &dyn EnvCompleter = match shell {
+            CompletionShell::Bash => &Bash,
+            CompletionShell::Elvish => &Elvish,
+            CompletionShell::Fish => &Fish,
+            CompletionShell::PowerShell => &Powershell,
+            CompletionShell::Zsh => &Zsh,
+            CompletionShell::Nushell => {
+                // No dynamic completer exists for Nushell.
+                clap_complete::generate(
+                    clap_complete_nushell::Nushell,
+                    &mut Cli::command(),
+                    "mq",
+                    &mut io::stdout(),
+                );
+                return Ok(());
+            }
+        };
+
+        let mut script = Vec::new();
+        completer
+            .write_registration(Self::COMPLETE_VAR, "mq", "mq", "mq", &mut script)
+            .into_diagnostic()?;
+        if matches!(shell, CompletionShell::Zsh) {
+            // Completes on the first Tab when the script is autoloaded from `fpath`.
+            script.extend_from_slice(b"[[ $funcstack[1] != _mq ]] || _clap_dynamic_completer_mq \"$@\"\n");
+        }
+        io::stdout().write_all(&script).into_diagnostic()
     }
 
     /// Shows documentation for a single function/selector/module, or lists everything known
