@@ -1662,6 +1662,62 @@ fn test_eval_builtin_values_dict() {
     );
 }
 
+fn eval_range(args: Vec<RuntimeValue>) -> Result<RuntimeValue, Error> {
+    eval_builtin(
+        &RuntimeValue::None,
+        &Ident::new("range"),
+        args.into(),
+        &VmEnv::default(),
+    )
+}
+
+fn range_numbers(values: &[f64]) -> Vec<RuntimeValue> {
+    values.iter().map(|&n| RuntimeValue::Number(n.into())).collect()
+}
+
+#[rstest]
+#[case::ascending(&[0.25, 1.25, 0.5], &[0.25, 0.75, 1.25])]
+#[case::descending(&[1.25, 0.25, -0.5], &[1.25, 0.75, 0.25])]
+#[case::default_step(&[0.5, 2.5], &[0.5, 1.5, 2.5])]
+#[case::default_negative_step(&[2.5, 0.5], &[2.5, 1.5, 0.5])]
+#[case::only_end(&[2.5], &[0.0, 1.0, 2.0])]
+#[case::non_aligned_stop(&[0.25, 1.0, 0.5], &[0.25, 0.75])]
+#[case::ascending_with_negative_step(&[0.25, 0.75, -1.5], &[])]
+#[case::descending_with_positive_step(&[0.75, 0.25, 1.5], &[])]
+#[case::aligned_decimal_stop(&[0.0, 0.3, 0.1], &[0.0, 0.1, 0.2, 0.3])]
+#[case::aligned_decimal_stop_with_offset(&[1.1, 1.2, 0.1], &[1.1, 1.2])]
+#[case::tiny_step_past_stop(&[0.0, 1e-20, 1.5e-20], &[0.0])]
+#[case::half_steps(&[1.0, 3.0, 0.5], &[1.0, 1.5, 2.0, 2.5, 3.0])]
+#[case::one_and_a_half_steps(&[1.0, 10.0, 1.5], &[1.0, 2.5, 4.0, 5.5, 7.0, 8.5, 10.0])]
+fn test_eval_builtin_fractional_range(#[case] args: &[f64], #[case] expected: &[f64]) {
+    let expected = RuntimeValue::Array(Shared::new(range_numbers(expected)));
+    assert_eq!(eval_range(range_numbers(args)), Ok(expected));
+}
+
+#[rstest]
+#[case::nan_start(&[f64::NAN, 1.0], "range arguments must be finite")]
+#[case::infinite_end(&[f64::NEG_INFINITY], "range arguments must be finite")]
+#[case::infinite_step(&[0.0, 1.0, f64::INFINITY], "range arguments must be finite")]
+#[case::size_limit(&[0.0, 1.0, 1e-8], "exceeds maximum allowed size")]
+fn test_eval_builtin_range_rejects_invalid_numbers(#[case] args: &[f64], #[case] reason: &str) {
+    let error = eval_range(range_numbers(args)).unwrap_err();
+    assert!(
+        matches!(&error, Error::Runtime(msg) if msg.contains(reason)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn test_eval_builtin_char_range_rejects_fractional_step() {
+    let args = vec!["a".into(), "d".into(), RuntimeValue::Number(1.5.into())];
+    assert_eq!(
+        eval_range(args),
+        Err(Error::Runtime(
+            "step for character range must be a finite integer".to_string()
+        ))
+    );
+}
+
 #[rstest]
 #[case::excessively_large_range(0, 20_000_000, 1)]
 #[case::negative_step_large_range(100_000_000, 0, -1)]
