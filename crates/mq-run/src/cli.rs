@@ -110,7 +110,9 @@ fn parse_timeout(value: &str) -> Result<Duration, String> {
 )]
 /// The `mq` command-line interface.
 pub struct Cli {
-    /// Suppress normal query output while preserving diagnostics, exit status, and query side effects.
+    /// Suppress query output
+    ///
+    /// Diagnostics, exit status, and query side effects are preserved.
     #[arg(short = 'q', long, global = true, default_value_t = false)]
     quiet: bool,
 
@@ -120,9 +122,11 @@ pub struct Cli {
     #[clap(flatten)]
     output: OutputArgs,
 
-    /// Set both input and output format at once (shorthand for `-I FORMAT -F FORMAT`).
-    /// An explicit `-I`/`-F` overrides this for that side. Only accepts formats valid
-    /// on both sides; e.g. `-I mdx` or `-F table` still require the dedicated flag.
+    /// Set both input and output format
+    ///
+    /// Shorthand for `-I FORMAT -F FORMAT`. An explicit `-I`/`-F` overrides this for that side.
+    /// Only accepts formats valid on both sides; e.g. `-I mdx` or `-F table` still require the
+    /// dedicated flag.
     #[arg(short = 'T', long = "format", value_enum)]
     format: Option<IoFormat>,
 
@@ -141,8 +145,9 @@ pub struct Cli {
     #[arg(long = "args", num_args = 0..)]
     args: Option<Vec<String>>,
 
-    /// Maximum time in seconds allowed for query evaluation before aborting (e.g. 0.5, 5).
-    /// Must be a finite positive number. No timeout by default.
+    /// Abort query evaluation after SECONDS
+    ///
+    /// Must be a finite positive number, e.g. 0.5 or 5. No timeout by default.
     #[arg(long, value_name = "SECONDS", value_parser = parse_timeout, allow_negative_numbers = true)]
     timeout: Option<Duration>,
 
@@ -538,8 +543,10 @@ pub enum LinkUrlStyle {
 /// Flags that shape the compiled program or its permissions, shared by queries and `mq compile`.
 #[derive(Clone, Debug, clap::Args, Default, PartialEq)]
 struct ProgramArgs {
-    /// Collect each input's nodes into a single array before the query runs.
-    /// Combine with `--eval-all` to get one array across all files
+    /// Collect each input's nodes into one array
+    ///
+    /// The array is built before the query runs. Combine with `--eval-all` to get one array across
+    /// all files.
     #[arg(short = 'A', long, default_value_t = false)]
     aggregate: bool,
 
@@ -547,21 +554,25 @@ struct ProgramArgs {
     #[arg(short = 'I', long, value_enum)]
     input_format: Option<InputFormat>,
 
-    /// Custom delimiter for `-I csv` input (a single ASCII character). Has no effect on
-    /// `-I tsv`/`-I psv`, which use a fixed tab/pipe delimiter by design; pass `-I csv`
-    /// with this flag instead if you need a different delimiter (e.g. `;`)
+    /// Delimiter for `-I csv` input
+    ///
+    /// A single ASCII character. Has no effect on `-I tsv`/`-I psv`, which use a fixed tab/pipe
+    /// delimiter by design; pass `-I csv` with this flag instead if you need a different delimiter
+    /// (e.g. `;`).
     #[arg(long = "csv-delimiter", value_name = "CHAR")]
     csv_delimiter: Option<char>,
 
-    /// Treat csv/tsv/psv input as headerless: each row becomes an array of values
-    /// instead of a dict keyed by header names. Applies to `-I csv`, `-I tsv`, and
-    /// `-I psv`
+    /// Treat csv/tsv/psv input as headerless
+    ///
+    /// Each row becomes an array of values instead of a dict keyed by header names. Applies to `-I
+    /// csv`, `-I tsv`, and `-I psv`.
     #[arg(long = "no-header", default_value_t = false)]
     no_header: bool,
 
-    /// Do not read frontmatter at the start of Markdown or MDX input: the lines between `---` or
-    /// `+++` are then text, a heading or a rule. Applies to `-I markdown` and `-I mdx`, and to
-    /// `.md` and `.mdx` files
+    /// Do not read frontmatter in Markdown/MDX
+    ///
+    /// The lines between `---` or `+++` at the start of the input are then text, a heading or a
+    /// rule. Applies to `-I markdown` and `-I mdx`, and to `.md` and `.mdx` files.
     #[arg(long = "no-frontmatter", default_value_t = false)]
     no_frontmatter: bool,
 
@@ -577,11 +588,12 @@ struct ProgramArgs {
     #[arg(short = 'm', long)]
     import_module_names: Option<Vec<String>>,
 
-    /// Allow `import`/`include` to fetch modules over HTTP(S). Disabled by default.
-    /// `--allow-http-import=DOMAIN` (repeat the flag, or comma-separate) also allows those
-    /// domains beyond the default. Use `github.com/{user}/{repo}` for one repository
-    /// (expanded automatically), or a plain domain like `example.com` for any path under
-    /// that host. The `=` is required so a bare domain isn't taken as a query/file positional.
+    /// Allow `import`/`include` over HTTP(S)
+    ///
+    /// Disabled by default. `--allow-http-import=DOMAIN` (repeat the flag, or comma-separate) also
+    /// allows those domains beyond the default. Use `github.com/{user}/{repo}` for one repository
+    /// (expanded automatically), or a plain domain like `example.com` for any path under that host.
+    /// The `=` is required so a bare domain isn't taken as a query/file positional.
     #[cfg(feature = "http-import")]
     #[arg(long = "allow-http-import", num_args = 0.., require_equals = true, value_delimiter = ',', value_name = "DOMAIN")]
     allow_http_import: Option<Vec<String>>,
@@ -591,87 +603,103 @@ struct ProgramArgs {
     #[arg(long = "allowed-domain", hide = true)]
     allowed_domains: Option<Vec<String>>,
 
-    /// Force re-fetch of mutable-ref (HEAD/branch) HTTP-imported modules, ignoring the local cache.
-    /// Versioned (tagged) modules are never re-fetched regardless of this flag.
+    /// Re-fetch HTTP modules on mutable refs
+    ///
+    /// Ignores the local cache for HEAD/branch refs. Versioned (tagged) modules are never
+    /// re-fetched regardless of this flag.
     #[cfg(feature = "http-import")]
     #[arg(long = "refresh-modules", default_value_t = false)]
     refresh_modules: bool,
 
-    /// Remove all HTTP module cache including versioned (tagged) modules and lock files.
-    /// Use this to fully reset the cache when something goes wrong.
+    /// Remove the HTTP module cache and lock files
+    ///
+    /// Includes versioned (tagged) modules. Use this to fully reset the cache when something goes
+    /// wrong.
     #[cfg(feature = "http-import")]
     #[arg(long = "clear-cache", default_value_t = false)]
     clear_cache: bool,
 
-    /// Disable the mq.lock integrity check for HTTP imports.
-    /// By default a fetched URL's content is checked against mq.lock, and a mismatch is
-    /// rejected unless --refresh-modules is also passed.
+    /// Disable the mq.lock integrity check
+    ///
+    /// By default a fetched URL's content is checked against mq.lock, and a mismatch is rejected
+    /// unless --refresh-modules is also passed.
     #[cfg(feature = "http-import")]
     #[arg(long = "no-lockfile", default_value_t = false, conflicts_with_all = ["lockfile_path", "frozen"])]
     no_lockfile: bool,
 
-    /// Fail instead of recording a new mq.lock entry.
-    /// Use in CI so a new module's content is only trusted during a reviewable local run whose mq.lock diff gets committed.
+    /// Fail instead of adding a mq.lock entry
+    ///
+    /// Use in CI so a new module's content is only trusted during a reviewable local run whose
+    /// mq.lock diff gets committed.
     #[cfg(feature = "http-import")]
     #[arg(long = "frozen", default_value_t = false)]
     frozen: bool,
 
-    /// Path to the mq.lock file used for HTTP import integrity checks.
-    /// Defaults to ./mq.lock (relative to the current directory).
+    /// Path to the mq.lock file [default: ./mq.lock]
+    ///
+    /// Used for HTTP import integrity checks.
     #[cfg(feature = "http-import")]
     #[arg(long = "lockfile", value_name = "PATH")]
     lockfile_path: Option<PathBuf>,
 
-    /// Allow the `http` function to make outbound HTTPS requests. Disabled by default;
-    /// requests are HTTPS-only and blocked from reaching loopback/private/link-local
-    /// addresses regardless of this flag. Pass with no value to allow any domain, or
-    /// `--allow-net=DOMAIN` (repeat the flag, or comma-separate, to add more) to restrict
-    /// requests to just those domains (and any path under them). The `=` is required so a
+    /// Allow `http` to make HTTPS requests
+    ///
+    /// Disabled by default; requests are HTTPS-only and blocked from reaching
+    /// loopback/private/link-local addresses regardless of this flag. Pass with no value to allow
+    /// any domain, or `--allow-net=DOMAIN` (repeat the flag, or comma-separate, to add more) to
+    /// restrict requests to just those domains (and any path under them). The `=` is required so a
     /// bare domain after the flag isn't swallowed as a query/file positional instead.
     #[cfg(feature = "http-import")]
     #[arg(short = 'N', long = "allow-net", num_args = 0.., require_equals = true, value_delimiter = ',', value_name = "DOMAIN")]
     allow_net: Option<Vec<String>>,
 
-    /// Allow the `read_file`/`read_file_bytes`/`open_file`/`collection`/`walk_files`/`file_exists`/`file_info`/`embed_images`
-    /// functions to read from the filesystem. Disabled by default. Pass with no value to
-    /// allow reading anywhere, or `--allow-read=PATH` (files or directories; repeat the
-    /// flag, or comma-separate, to add more) to restrict reads to just those paths and
-    /// their descendants. The `=` is required so a bare path after the flag isn't
-    /// swallowed as a query/file positional instead.
+    /// Allow queries to read files
+    ///
+    /// Covers `read_file`, `read_file_bytes`, `open_file`, `collection`, `walk_files`,
+    /// `file_exists`, `file_info` and `embed_images`. Disabled by default. Pass with no value to
+    /// allow reading anywhere, or `--allow-read=PATH` (files or directories; repeat the flag, or
+    /// comma-separate, to add more) to restrict reads to just those paths and their descendants.
+    /// The `=` is required so a bare path after the flag isn't swallowed as a query/file positional
+    /// instead.
     #[arg(short = 'R', long = "allow-read", num_args = 0.., require_equals = true, value_delimiter = ',', value_name = "PATH")]
     allow_read: Option<Vec<PathBuf>>,
 
-    /// Allow the `write_file`/`mkdir`/`extract_images` functions to write to the filesystem.
-    /// Under `--sandbox`, this also gates `-o`/`--output` (and `--append`, `--no-clobber`,
-    /// `--atomic-output`), which are rejected unless the target is allowed. Without
-    /// `--sandbox`, `-o` is not restricted. Disabled by default. Pass with no value to allow writing anywhere, or
-    /// `--allow-write=PATH` (files or directories; repeat the flag, or comma-separate, to
-    /// add more) to restrict writes to just those paths and their descendants. The `=` is
-    /// required so a bare path after the flag isn't swallowed as a query/file positional
-    /// instead.
+    /// Allow queries to write files
+    ///
+    /// Covers `write_file`, `mkdir` and `extract_images`. Under `--sandbox`, this also gates
+    /// `-o`/`--output` (and `--append`, `--no-clobber`, `--atomic-output`), which are rejected
+    /// unless the target is allowed. Without `--sandbox`, `-o` is not restricted. Disabled by
+    /// default. Pass with no value to allow writing anywhere, or `--allow-write=PATH` (files or
+    /// directories; repeat the flag, or comma-separate, to add more) to restrict writes to just
+    /// those paths and their descendants. The `=` is required so a bare path after the flag isn't
+    /// swallowed as a query/file positional instead.
     #[arg(short = 'W', long = "allow-write", num_args = 0.., require_equals = true, value_delimiter = ',', value_name = "PATH")]
     allow_write: Option<Vec<PathBuf>>,
 
-    /// Allow the `system` function to execute external commands. Disabled by default.
-    /// Commands run directly (never through a shell), so shell metacharacters in arguments
-    /// are never interpreted. Pass with no value to allow any command, or
+    /// Allow `system` to run external commands
+    ///
+    /// Disabled by default. Commands run directly (never through a shell), so shell metacharacters
+    /// in arguments are never interpreted. Pass with no value to allow any command, or
     /// `--allow-run=COMMAND` (repeat the flag, or comma-separate, to add more) to restrict
-    /// execution to just those commands. The `=` is required so a bare command after the
-    /// flag isn't swallowed as a query/file positional instead.
+    /// execution to just those commands. The `=` is required so a bare command after the flag isn't
+    /// swallowed as a query/file positional instead.
     #[arg(long = "allow-run", num_args = 0.., require_equals = true, value_delimiter = ',', value_name = "COMMAND")]
     allow_run: Option<Vec<String>>,
 
-    /// Allow `$VAR`/`${$VAR}` interpolation and debugger logpoints to read environment
-    /// variables. Disabled by default. Pass with no value to allow reading any variable, or
-    /// `--allow-env=NAME` (repeat the flag, or comma-separate, to add more) to restrict
-    /// access to just those names. The `=` is required so a bare name after the flag isn't
-    /// swallowed as a query/file positional instead.
+    /// Allow reading environment variables
+    ///
+    /// Applies to `$VAR`/`${$VAR}` interpolation and debugger logpoints. Disabled by default. Pass
+    /// with no value to allow reading any variable, or `--allow-env=NAME` (repeat the flag, or
+    /// comma-separate, to add more) to restrict access to just those names. The `=` is required so
+    /// a bare name after the flag isn't swallowed as a query/file positional instead.
     #[arg(short = 'E', long = "allow-env", num_args = 0.., require_equals = true, value_delimiter = ',', value_name = "NAME")]
     allow_env: Option<Vec<String>>,
 
-    /// Grant every sandboxed permission at once (read/write/net/run/env), and also enable
-    /// HTTP module imports as if --allow-http-import were passed. Disabled by default.
-    /// Cannot be combined with the individual --allow-* flags above.
+    /// Grant every sandboxed permission
+    ///
+    /// Covers read, write, net, run and env, and also enables HTTP module imports as if
+    /// --allow-http-import were passed. Disabled by default. Cannot be combined with the individual
+    /// --allow-* flags.
     #[arg(
         short = 'a',
         long = "allow-all",
@@ -684,9 +712,11 @@ struct ProgramArgs {
     #[arg(long, value_name = "BYTES")]
     max_read_size: Option<u64>,
 
-    /// Named preset of sandboxed capabilities. Cannot be combined with --allow-* flags,
-    /// except --allow-write, which adds write access (including `-o`/`--output`) on top of
-    /// the preset. Under a preset, `-o`/`--output` is denied unless write access is granted.
+    /// Use a named preset of sandbox permissions
+    ///
+    /// Cannot be combined with --allow-* flags, except --allow-write, which adds write access
+    /// (including `-o`/`--output`) on top of the preset. Under a preset, `-o`/`--output` is denied
+    /// unless write access is granted.
     #[arg(
         long = "sandbox",
         value_enum,
@@ -724,43 +754,53 @@ struct InputArgs {
     #[clap(flatten)]
     program: ProgramArgs,
 
-    /// load filter from the file
+    /// Load the query from a file
     #[arg(short, long, default_value_t = false)]
     from_file: bool,
 
-    /// Sets a named string argument. NAME is accessible directly in queries, and also
-    /// via ARGS."named" when --arg or --args is given.
+    /// Set a named string argument
+    ///
+    /// NAME is accessible directly in queries, and also via ARGS."named" when --arg or --args is
+    /// given.
     #[arg(long, num_args = 2, value_names = ["NAME", "VALUE"], alias = "define")]
     arg: Option<Vec<String>>,
 
-    /// Sets a named JSON argument. NAME is accessible directly in queries
+    /// Set a named JSON argument
+    ///
+    /// NAME is accessible directly in queries.
     #[arg(long, num_args = 2, value_names = ["NAME", "JSON_VALUE"])]
     argjson: Option<Vec<String>>,
 
-    /// Sets file contents that can be referenced at runtime
+    /// Set a named argument to the contents of a file
     #[arg(long="rawfile", num_args = 2, value_names = ["NAME", "FILE"])]
     raw_file: Option<Vec<String>>,
 
-    /// Sets a named argument from a JSON file. NAME is bound to an array of every JSON
-    /// value found in FILE (jq --slurpfile compatible), so a file containing a single
-    /// JSON value becomes a one-element array.
+    /// Set a named argument from a JSON file
+    ///
+    /// NAME is bound to an array of every JSON value found in FILE (jq --slurpfile compatible), so
+    /// a file containing a single JSON value becomes a one-element array.
     #[arg(long = "slurpfile", num_args = 2, value_names = ["NAME", "FILE"])]
     slurp_file: Option<Vec<String>>,
 
-    /// Process large inputs piece by piece: Markdown block by block, MDX as a whole, others line by
-    /// line. Markdown read from a pipe resolves references only to earlier definitions
+    /// Process large inputs piece by piece
+    ///
+    /// Markdown block by block, MDX as a whole, others line by line. Markdown read from a pipe
+    /// resolves references only to earlier definitions.
     #[arg(long, default_value_t = false)]
     stream: bool,
 
-    /// Runs the query only on the sections whose heading contains TITLE, subsections included,
-    /// like `section::section(self, TITLE, true)`. Prefix `#`s (e.g. "## Install") to match one
-    /// level. With -U it must match exactly one section, and the rest of the document is
-    /// written unchanged
+    /// Query only sections matching a heading
+    ///
+    /// Matches sections whose heading contains TITLE, subsections included, like
+    /// `section::section(self, TITLE, true)`. Prefix `#`s (e.g. "## Install") to match one level.
+    /// With -U it must match exactly one section, and the rest of the document is written
+    /// unchanged.
     #[arg(long, value_name = "TITLE", conflicts_with = "stream")]
     section: Option<String>,
 
-    /// Merge all input files into one input and run the query once (like yq's `eval-all`),
-    /// instead of once per file
+    /// Run the query once over all input files
+    ///
+    /// Merges the files into one input (like yq's `eval-all`) instead of querying each file.
     #[arg(
         long = "eval-all",
         default_value_t = false,
@@ -887,13 +927,16 @@ impl ProgramArgs {
 
 #[derive(Clone, Debug, clap::Args, Default)]
 struct OutputArgs {
-    /// Set output format. When omitted, inferred from the `-o`/`--output` file
-    /// extension if given (e.g. `.json` -> json, `.csv` -> csv), else defaults to
-    /// markdown.
+    /// Set output format
+    ///
+    /// When omitted, inferred from the `-o`/`--output` file extension if given (e.g. `.json` ->
+    /// json, `.csv` -> csv), else defaults to markdown.
     #[arg(short = 'F', long, value_enum, conflicts_with = "quiet")]
     output_format: Option<OutputFormat>,
 
-    /// Prefix for variable names in `-F shell` output (must be non-empty) [default: MQ_]
+    /// Variable name prefix for `-F shell` [default: MQ_]
+    ///
+    /// Must be non-empty.
     #[arg(long, value_name = "PREFIX", conflicts_with = "quiet")]
     shell_prefix: Option<String>,
 
@@ -901,12 +944,12 @@ struct OutputArgs {
     #[arg(short = 'U', long = "update", default_value_t = false)]
     update: bool,
 
-    /// With --update, print a diff instead of the transformed content; nothing is
-    /// written. `--diff` is a unified (line) diff; `--diff=structural` lists the
-    /// inserted, deleted, updated and moved headings, paragraphs, list items and
-    /// table rows, with the heading path.
-    /// Multiple files are diffed one at a time with their path in the headers; stdin
-    /// is labeled `<stdin>`. Exits 1 if anything would change.
+    /// With --update, print a diff without writing
+    ///
+    /// `--diff` is a unified (line) diff; `--diff=structural` lists the inserted, deleted, updated
+    /// and moved headings, paragraphs, list items and table rows, with the heading path. Multiple
+    /// files are diffed one at a time with their path in the headers; stdin is labeled `<stdin>`.
+    /// Exits 1 if anything would change.
     #[arg(
         long = "diff",
         value_enum,
@@ -918,9 +961,10 @@ struct OutputArgs {
     )]
     diff: Option<DiffFormat>,
 
-    /// With --update, rewrite each input file with the result instead of printing it.
-    /// Writes atomically and keeps the file mode; symlinks are followed and files whose
-    /// content would not change are left untouched. Combined with --diff, only previews.
+    /// With --update, rewrite the input files
+    ///
+    /// Writes atomically and keeps the file mode; symlinks are followed and files whose content
+    /// would not change are left untouched. Combined with --diff, only previews.
     #[arg(
         short = 'i',
         long = "in-place",
@@ -930,7 +974,9 @@ struct OutputArgs {
     )]
     in_place: bool,
 
-    /// With --in-place, copy each changed file to `<file>SUFFIX` before rewriting it
+    /// With --in-place, back up changed files
+    ///
+    /// Each changed file is copied to `<file>SUFFIX` before it is rewritten.
     #[arg(long, value_name = "SUFFIX", requires = "in_place")]
     backup: Option<String>,
 
@@ -958,21 +1004,29 @@ struct OutputArgs {
     #[clap(short = 'S', long, value_name = "QUERY", conflicts_with = "quiet")]
     separator: Option<String>,
 
-    /// Output to the specified file. With several inputs, results are written one after another
+    /// Write output to FILE
+    ///
+    /// With several inputs, results are written one after another.
     #[clap(short = 'o', long = "output", value_name = "FILE", conflicts_with = "quiet")]
     output_file: Option<PathBuf>,
 
-    /// Write `-o`/`--output` atomically via a same-directory temp file + fsync
-    /// + rename, so a crash or full disk mid-write can't truncate the target.
+    /// Control atomic writes of `-o`/`--output`
+    ///
+    /// An atomic write uses a same-directory temp file + fsync + rename, so a crash or full disk
+    /// mid-write can't truncate the target.
     #[clap(long, value_enum, default_value_t = AtomicOutput::Auto, requires = "output_file", conflicts_with = "quiet")]
     atomic_output: AtomicOutput,
 
-    /// Fail instead of overwriting `-o`/`--output` if the target already exists.
+    /// Do not overwrite an existing output file
+    ///
+    /// Fails if the `-o`/`--output` target already exists.
     #[clap(long, default_value_t = false, requires = "output_file", conflicts_with_all = ["append", "quiet"])]
     no_clobber: bool,
 
-    /// Add to `-o`/`--output` instead of replacing it, creating it if missing.
-    /// Use `--atomic-output never` for concurrent-safe appends across processes.
+    /// Append to the output file
+    ///
+    /// Adds to `-o`/`--output` instead of replacing it, creating it if missing. Use
+    /// `--atomic-output never` for concurrent-safe appends across processes.
     #[clap(
         long,
         default_value_t = false,
@@ -1000,8 +1054,10 @@ struct OutputArgs {
     )]
     color: ColorChoice,
 
-    /// Write control characters to a terminal as is. By default, all but newlines, tabs
-    /// and colors are shown as visible symbols. Pipes and files are never changed
+    /// Write control characters to a terminal as is
+    ///
+    /// By default, all but newlines, tabs and colors are shown as visible symbols. Pipes and files
+    /// are never changed.
     #[arg(long, default_value_t = false)]
     raw_control_chars: bool,
 
@@ -1017,12 +1073,16 @@ struct OutputArgs {
     #[clap(long, value_name = "NUM", conflicts_with = "quiet")]
     context: Option<usize>,
 
-    /// Exit with 4 if every result is empty (None, "", [] or an unmatched select), otherwise 0.
+    /// Exit with 4 if every result is empty
+    ///
+    /// Empty means None, "", [] or an unmatched select. Otherwise exits with 0.
     #[arg(short = 'e', long = "exit-status", default_value_t = false)]
     exit_status: bool,
 
-    /// Output only the count of matching (non-None) results.
-    /// With multiple files, prints "filename: N" per file and "total: N" at the end.
+    /// Print only the number of matching results
+    ///
+    /// Counts non-None results. With multiple files, prints "filename: N" per file and "total: N"
+    /// at the end.
     #[arg(long = "count", default_value_t = false, conflicts_with_all = ["update", "stream", "quiet"])]
     count: bool,
 
@@ -1034,18 +1094,22 @@ struct OutputArgs {
     #[arg(long, value_name = "N", conflicts_with_all = ["update", "quiet"])]
     limit: Option<usize>,
 
-    /// Omit Markdown node position information from structured output
-    /// (json, table, gron, csv, tsv, toml, toon, xml, yaml). Reduces output size
-    /// when source line/column spans aren't needed.
+    /// Omit node positions from structured output
+    ///
+    /// Applies to json, table, gron, csv, tsv, toml, toon, xml and yaml. Reduces output size when
+    /// source line/column spans aren't needed.
     #[arg(long, default_value_t = false, conflicts_with = "quiet")]
     no_position: bool,
 
-    /// Print JSON on a single line, without pretty-printing. Only valid with -F json.
+    /// Print JSON on a single line
+    ///
+    /// Only valid with -F json.
     #[arg(short = 'c', long, default_value_t = false, conflicts_with = "quiet")]
     compact: bool,
 
-    /// Number of spaces per indent level in pretty-printed output (0-7), jq's
-    /// `--indent`. Only valid with -F json or -F xml; default is 2.
+    /// Spaces per indent level (0-7) [default: 2]
+    ///
+    /// Like jq's `--indent`. Only valid with -F json or -F xml.
     #[arg(
         long,
         value_name = "N",
@@ -1054,8 +1118,9 @@ struct OutputArgs {
     )]
     indent: Option<u8>,
 
-    /// Indent pretty-printed output with tabs instead of spaces, jq's `--tab`.
-    /// Only valid with -F json or -F xml.
+    /// Indent with tabs instead of spaces
+    ///
+    /// Like jq's `--tab`. Only valid with -F json or -F xml.
     #[arg(long, default_value_t = false, conflicts_with_all = ["indent", "compact", "quiet"])]
     tab: bool,
 }
@@ -1104,8 +1169,10 @@ impl OutputArgs {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Start a REPL session for interactive query execution. Optional FILES are
-    /// combined as the initial input (same file/format handling as `mq QUERY FILES...`).
+    /// Start an interactive REPL session
+    ///
+    /// Optional FILES are combined as the initial input (same file/format handling as `mq QUERY
+    /// FILES...`).
     Repl {
         /// Markdown (or other supported format) files to load as the REPL's initial input
         files: Option<Vec<PathBuf>>,
@@ -1126,8 +1193,10 @@ enum Commands {
         #[arg(value_enum)]
         shell: CompletionShell,
     },
-    /// Show documentation for a builtin function, selector, standard module, standard-module
-    /// function, or the `examples` topic.
+    /// Show docs for functions, selectors and modules
+    ///
+    /// Covers builtin functions, selectors, standard modules, standard-module functions, and the
+    /// `examples` topic.
     Help {
         /// Name of a function, selector, module, or `examples`, e.g. `map`, `.h1`, `csv_parse`,
         /// `section`, `examples`
