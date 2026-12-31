@@ -141,6 +141,7 @@ config.complexity.max_interpolation_exprs = 4;
 | `bare_pipe_in_branch`   | warn     |         | `if`/`elif`/`else` branch starting with `let`/`var` without `do ... end`, so a following `\|` applies to the whole `if` |
 | `deprecated_function_call` | warn   |         | Call to a function marked deprecated                                           |
 | `duplicate_import`      | error    |         | Same module imported more than once                                            |
+| `uncalled_function`     | warn     |         | Zero-argument function used as a value without `()`, such as `x < infinite` |
 
 "Fixable" rules can be auto-corrected with `mq-lint --fix` or their language server quick fix.
 
