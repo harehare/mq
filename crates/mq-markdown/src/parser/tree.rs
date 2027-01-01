@@ -8,6 +8,7 @@ use super::line::{extra_bytes, to_u32};
 use super::mdx::TagKind;
 use super::scan::eol_len;
 use crate::node::{HeadingDepth, ListMarker, MdxAttributeContent, Node, Point, Position, TableAlignKind};
+use smallvec::SmallVec;
 
 /// Where a line of an [`InlineSource`] starts: its offset in the text and its position in the document.
 #[derive(Clone)]
@@ -21,7 +22,7 @@ pub(super) struct LineStart {
 pub(super) struct InlineSource {
     pub(super) text: String,
     /// Where each line starts, in `text` and in the document.
-    pub(super) lines: Vec<LineStart>,
+    pub(super) lines: SmallVec<[LineStart; 1]>,
     /// Whether this is the content of a table cell, where `\|` in code stands for `|`.
     pub(super) table: bool,
     /// Set unless `text` is ASCII, where bytes and code units are the same.
@@ -42,7 +43,7 @@ impl InlineSource {
     pub(super) fn new<'a>(lines: impl ExactSizeIterator<Item = (&'a str, &'a str, Point)>) -> Self {
         let count = lines.len();
         let mut text = String::new();
-        let mut starts = Vec::with_capacity(count);
+        let mut starts = SmallVec::with_capacity(count);
         for (index, (line, eol, start)) in lines.enumerate() {
             starts.push(LineStart {
                 offset: text.len(),
@@ -286,12 +287,36 @@ pub(super) struct Item {
     pub(super) content_end: Point,
 }
 
+/// The content of a table cell. A table has many, so its [`InlineSource`] is only built when parsed.
+#[derive(Clone)]
+pub(super) struct CellText {
+    pub(super) text: Box<str>,
+    /// Where the content starts in the document.
+    pub(super) start: Point,
+}
+
+impl CellText {
+    pub(super) fn into_source(self) -> InlineSource {
+        let mut source = InlineSource {
+            text: self.text.into_string(),
+            lines: SmallVec::from_iter([LineStart {
+                offset: 0,
+                point: self.start,
+            }]),
+            table: true,
+            non_ascii: None,
+        };
+        source.index_lines();
+        source
+    }
+}
+
 pub(super) enum TableItem {
     Cell {
-        row: usize,
-        column: usize,
+        row: u32,
+        column: u32,
         position: Position,
-        source: Option<InlineSource>,
+        text: Option<CellText>,
     },
     Align {
         align: Vec<TableAlignKind>,

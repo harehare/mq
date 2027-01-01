@@ -2,13 +2,13 @@ use itertools::Itertools;
 use miette::miette;
 use rustc_hash::FxHashMap;
 
+use super::document::parse_html_document_for_markdown;
 use super::iframe::detect_embed;
 use super::node::HtmlElement;
 use super::node::HtmlNode;
+use super::noise;
 use super::options::ConversionOptions;
 use super::parser::map_nodes_to_html_nodes;
-use scraper::Html;
-use scraper::Selector;
 
 type MarkdownInline = bool;
 type MarkdownBlock = (String, MarkdownInline);
@@ -111,12 +111,21 @@ fn wrap_with_delimiter(content: &str, delimiter: &str) -> String {
     format!("{leading_ws}{delimiter}{trimmed}{delimiter}{trailing_ws}")
 }
 
+/// Whether `text` starts with what Markdown reads as a character reference (`&lt;`, `&#60;`).
+fn starts_with_reference(text: &str) -> bool {
+    text[1..].split_once(';').is_some_and(|(name, _)| {
+        let name = name.strip_prefix('#').unwrap_or(name);
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 /// Backslash-escapes markdown inline-syntax characters so literal HTML text isn't
 /// reinterpreted as markdown when re-parsed.
 fn escape_markdown_inline(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~') {
+    for (i, c) in text.char_indices() {
+        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~') || c == '&' && starts_with_reference(&text[i..])
+        {
             result.push('\\');
         }
         result.push(c);
@@ -152,7 +161,7 @@ fn escape_line_leading_marker(line: &str) -> String {
     let mut chars = trimmed_start.chars();
     if let Some(first) = chars.next()
         && matches!(first, '-' | '*' | '+')
-        && chars.next() == Some(' ')
+        && matches!(chars.next(), None | Some(' '))
     {
         return format!("{}\\{}", indent, trimmed_start);
     }
@@ -177,6 +186,18 @@ fn escape_line_leading_marker(line: &str) -> String {
 
     if trimmed_start.starts_with('>') {
         return format!("{}\\{}", indent, trimmed_start);
+    }
+
+    // Under another line these are a heading underline (`===`, `--`) or a table's second row (`-|-`).
+    let underline = trimmed_start.trim_end();
+    if underline.starts_with('=') && underline.chars().all(|c| c == '=') {
+        return format!("{}\\{}", indent, trimmed_start);
+    }
+    // The dash is escaped, not a leading `|`, which a table cell would escape a second time.
+    if let Some(dash) = underline.find('-')
+        && underline.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '))
+    {
+        return format!("{}{}\\{}", indent, &trimmed_start[..dash], &trimmed_start[dash..]);
     }
 
     for marker in ['-', '_', '*'] {
@@ -291,14 +312,6 @@ fn fenced_blocks_to_code_spans(md: &str) -> String {
     out.join("\n")
 }
 
-/// The children of `element` that are `tag_name` elements.
-fn child_elements<'a>(element: &'a HtmlElement, tag_name: &'a str) -> impl Iterator<Item = &'a HtmlElement> {
-    element.children.iter().filter_map(move |node| match node {
-        HtmlNode::Element(child) if child.tag_name == tag_name => Some(child),
-        _ => None,
-    })
-}
-
 /// Extracts a header row's cells, padding `colspan` with empty cells (alignment repeated) so
 /// header and body column counts match, and carrying `rowspan` content into `rowspan_carry`.
 fn expand_header_row_cells(
@@ -309,7 +322,7 @@ fn expand_header_row_cells(
     let mut alignments = Vec::new();
     for cell_node in &tr_element.children {
         if let HtmlNode::Element(cell_element) = cell_node
-            && (cell_element.tag_name == "th" || cell_element.tag_name == "td")
+            && is_cell(cell_element)
         {
             let cell_content = convert_table_cell_content(&cell_element.children)?;
             let content = escape_table_cell_content(cell_content.trim());
@@ -331,17 +344,19 @@ fn expand_header_row_cells(
 }
 
 /// Extracts one `<tr>`'s cells, repeating content across `colspan` and carrying `rowspan`
-/// content into `rowspan_carry` for subsequent rows.
+/// content into `rowspan_carry` for subsequent rows. Also returns the number of columns up to the
+/// row's last `td`/`th`, not counting `colspan` padding.
 fn expand_data_row_cells(
     tr_element: &HtmlElement,
     rowspan_carry: &mut FxHashMap<usize, (String, usize)>,
-) -> miette::Result<Vec<String>> {
+) -> miette::Result<(Vec<String>, usize)> {
     let mut current_row_cells: Vec<String> = Vec::new();
     let mut real_cells = tr_element.children.iter().filter_map(|n| match n {
-        HtmlNode::Element(el) if el.tag_name == "td" || el.tag_name == "th" => Some(el),
+        HtmlNode::Element(el) if is_cell(el) => Some(el),
         _ => None,
     });
     let mut col = 0usize;
+    let mut width = 0usize;
     loop {
         if let Some((content, rows_left)) = rowspan_carry.get_mut(&col) {
             current_row_cells.push(content.clone());
@@ -366,9 +381,38 @@ fn expand_data_row_cells(
                 rowspan_carry.insert(col + i, (cell, rowspan - 1));
             }
         }
+        width = col + 1;
         col += colspan;
     }
-    Ok(current_row_cells)
+    Ok((current_row_cells, width))
+}
+
+/// Returns the rows of every `section` (`thead`, `tbody` or `tfoot`) of a table.
+fn section_rows<'a>(table_element: &'a HtmlElement, section: &'static str) -> impl Iterator<Item = &'a HtmlElement> {
+    child_elements(table_element)
+        .filter(move |el| el.tag_name == section)
+        .flat_map(child_elements)
+        .filter(|el| el.tag_name == "tr")
+}
+
+fn child_elements(element: &HtmlElement) -> impl Iterator<Item = &HtmlElement> {
+    element.children.iter().filter_map(|node| match node {
+        HtmlNode::Element(el) => Some(el),
+        _ => None,
+    })
+}
+
+fn has_cells(row: &HtmlElement) -> bool {
+    child_elements(row).any(is_cell)
+}
+
+fn is_cell(element: &HtmlElement) -> bool {
+    matches!(element.tag_name.as_str(), "td" | "th")
+}
+
+fn is_ui_toggle(element: &HtmlElement) -> bool {
+    let attr = |name: &str| element.attributes.get(name).and_then(|v| v.as_deref());
+    attr("role") == Some("button") || attr("aria-haspopup") == Some("true")
 }
 
 fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result<String> {
@@ -386,27 +430,33 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
         }
     }
 
-    // The first row with cells is the header, whichever section it is in. A tfoot is shown last.
-    let mut header: Option<(Vec<String>, Vec<Alignment>)> = None;
-    let mut body_rows: Vec<Vec<String>> = Vec::new();
-    // Cells carried down from a `rowspan` in an earlier row: column index -> (content, rows left).
-    let mut rowspan_carry: FxHashMap<usize, (String, usize)> = FxHashMap::default();
-    for section in ["thead", "tbody", "tfoot"] {
-        for tr_element in child_elements(table_element, section).flat_map(|section| child_elements(section, "tr")) {
-            if header.is_some() {
-                body_rows.push(expand_data_row_cells(tr_element, &mut rowspan_carry)?);
-            } else {
-                let (cells, alignments) = expand_header_row_cells(tr_element, &mut rowspan_carry)?;
-                if !cells.is_empty() {
-                    header = Some((cells, alignments));
-                }
-            }
-        }
-    }
-    let Some((header_cells, header_alignments)) = header else {
+    // A markdown table has one header row and no footer: further thead rows and tfoot rows are body rows.
+    let mut rows = ["thead", "tbody", "tfoot"]
+        .into_iter()
+        .flat_map(|section| section_rows(table_element, section));
+    // The first row with cells is the header, whichever section it is in, and is consumed here.
+    let Some(header_row) = rows.find(|row| has_cells(row)) else {
         return Ok("".to_string());
     };
-    let column_count = header_cells.len();
+    // Cells carried down from a `rowspan` in an earlier row: column index -> (content, rows left).
+    let mut rowspan_carry: FxHashMap<usize, (String, usize)> = FxHashMap::default();
+    let (mut header_cells, header_alignments) = expand_header_row_cells(header_row, &mut rowspan_carry)?;
+
+    let mut body_rows = rows
+        .map(|row| expand_data_row_cells(row, &mut rowspan_carry))
+        .collect::<miette::Result<Vec<_>>>()?;
+    // GFM allows short rows. Padding them would grow the output with rows times columns.
+    for (row, _) in &mut body_rows {
+        let len = row.iter().rposition(|cell| !cell.is_empty()).map_or(0, |last| last + 1);
+        row.truncate(len);
+    }
+
+    // `colspan` padding doesn't widen the table, since a `colspan` can exceed the real columns.
+    let column_count = body_rows
+        .iter()
+        .map(|(_, width)| *width)
+        .fold(header_cells.len(), usize::max);
+    header_cells.resize(column_count, String::new());
 
     let mut markdown_table = String::new();
     markdown_table.push_str("| ");
@@ -427,17 +477,9 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
     }
     markdown_table.push('\n');
 
-    for row_cells in &body_rows {
+    for (row_cells, _) in &body_rows {
         markdown_table.push_str("| ");
-        for cell_idx in 0..column_count {
-            if let Some(cell_content) = row_cells.get(cell_idx) {
-                markdown_table.push_str(cell_content);
-            }
-            markdown_table.push_str(" | ");
-        }
-        if column_count > 0 {
-            markdown_table.truncate(markdown_table.len() - 3);
-        }
+        markdown_table.push_str(&row_cells.join(" | "));
         markdown_table.push_str(" |\n");
     }
     let table_md = markdown_table.trim_end_matches('\n').to_string();
@@ -457,6 +499,49 @@ fn process_url_for_markdown(url: &str) -> String {
     } else {
         processed_url
     }
+}
+
+/// Whether `node` is a block of text, which a browser starts on a new line.
+fn is_text_block(node: &HtmlNode) -> bool {
+    const TAGS: &[&str] = &[
+        "p",
+        "div",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "figure",
+        "figcaption",
+        "ul",
+        "ol",
+        "li",
+        "blockquote",
+        "hgroup",
+        "main",
+        "nav",
+        "aside",
+        "details",
+        "summary",
+        "form",
+        "fieldset",
+        "legend",
+        "address",
+        "dl",
+        "dt",
+        "dd",
+        "pre",
+        "table",
+        "tr",
+        "th",
+        "td",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+    ];
+    matches!(node, HtmlNode::Element(el) if TAGS.contains(&el.tag_name.as_str()))
 }
 
 /// Collapses whitespace runs in text nodes and turns `<br>` into a space, leaving `<code>`
@@ -498,6 +583,12 @@ fn handle_heading_element(element: &HtmlElement) -> miette::Result<String> {
         .trim()
         .to_string();
     let marker_level = element.tag_name[1..].parse().unwrap_or(1);
+    // A `#` run at the end, after a space or alone, would be read as the heading's closing sequence.
+    let words = children_content_str.trim_end_matches('#');
+    if words.len() < children_content_str.len() && (words.is_empty() || words.ends_with(' ')) {
+        let hashes = &children_content_str[words.len()..];
+        return Ok(format!("{} {}\\{}", "#".repeat(marker_level), words, hashes));
+    }
     Ok(format!("{} {}", "#".repeat(marker_level), children_content_str))
 }
 
@@ -789,7 +880,19 @@ fn handle_script_element(element: &HtmlElement, options: &ConversionOptions) -> 
     }
 }
 
+/// Removes `srcdoc` from every iframe in `nodes`.
+fn remove_srcdoc(nodes: &mut [HtmlNode]) {
+    for node in nodes {
+        if let HtmlNode::Element(element) = node {
+            element.attributes.remove("srcdoc");
+            remove_srcdoc(&mut element.children);
+        }
+    }
+}
+
 /// Converts an iframe's `srcdoc` HTML to Markdown. Browsers prefer `srcdoc` over `src`.
+///
+/// A `srcdoc` inside a `srcdoc` is ignored, since each one would restart the nesting limit.
 fn handle_iframe_srcdoc(element: &HtmlElement, options: &ConversionOptions) -> miette::Result<Option<String>> {
     if element.tag_name != "iframe" {
         return Ok(None);
@@ -803,14 +906,15 @@ fn handle_iframe_srcdoc(element: &HtmlElement, options: &ConversionOptions) -> m
         return Ok(None);
     }
 
-    let doc = Html::parse_document(srcdoc);
+    let doc = parse_html_document_for_markdown(srcdoc, options.extract_scripts_as_code_blocks);
 
-    let root = match Selector::parse("body").ok().and_then(|sel| doc.select(&sel).next()) {
-        Some(body) => body,
-        None => doc.root_element(),
-    };
+    let root = doc
+        .elements()
+        .find(|el| el.name() == "body")
+        .unwrap_or_else(|| doc.root_element());
 
-    let nodes = map_nodes_to_html_nodes(root.children().collect())?;
+    let mut nodes = map_nodes_to_html_nodes(root.node().children(), noise::is_noise);
+    remove_srcdoc(&mut nodes);
     let md = convert_nodes_to_markdown(&nodes, options)?;
 
     Ok(if md.trim().is_empty() { None } else { Some(md) })
@@ -1009,7 +1113,14 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
     let mut parts: Vec<String> = Vec::new();
     // Delimiter of the emphasis pushed by the previous node, to merge adjacent siblings.
     let mut prev_emphasis: Option<&str> = None;
-    for node in nodes {
+    for (i, node) in nodes.iter().enumerate() {
+        // Blocks that share one line, as in `<a><h3>Title</h3><p>Text</p></a>`, keep their words apart.
+        if i > 0
+            && (is_text_block(node) || is_text_block(&nodes[i - 1]))
+            && parts.last().is_some_and(|part| !part.ends_with(char::is_whitespace))
+        {
+            parts.push(" ".to_string());
+        }
         let last_emphasis = prev_emphasis.take();
         match node {
             HtmlNode::Text(text) => {
@@ -1054,10 +1165,16 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
             }
             HtmlNode::Element(element) if element.tag_name == "code" => {
                 let raw_text = convert_children_to_string_impl(&element.children, false)?;
-                parts.push(wrap_code_span(&raw_text));
+                // A line of its own would get a block-marker backslash, which code keeps as content.
+                parts.push(wrap_code_span(&raw_text.replace("  \n", " ")));
             }
             HtmlNode::Element(element) => {
-                let link_text = convert_children_to_string_impl(&element.children, escape_text)?;
+                // Ruby converts its children itself; doing it twice is exponential in the nesting.
+                let link_text = if element.tag_name == "ruby" {
+                    String::new()
+                } else {
+                    convert_children_to_string_impl(&element.children, escape_text)?
+                };
                 match element.tag_name.as_str() {
                     "strong" | "b" => {
                         let wrapped = wrap_with_delimiter(&link_text, "**");
@@ -1121,9 +1238,7 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                     }
                     "input" => {
                         // Skip inputs used as CSS toggle triggers (not actual form inputs)
-                        let is_ui_toggle = element.attributes.get("role").and_then(|v| v.as_deref()) == Some("button")
-                            || element.attributes.get("aria-haspopup").and_then(|v| v.as_deref()) == Some("true");
-                        if !is_ui_toggle {
+                        if !is_ui_toggle(element) {
                             // No `type` attribute defaults to "text" per the HTML spec.
                             let type_attr = element
                                 .attributes
@@ -1242,7 +1357,8 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                         }
                     }
                     "span" => parts.push(link_text),
-                    "nav" | "aside" | "noscript" | "style" | "script" => {} // skip
+                    "style" | "script" => {} // skip
+                    name if noise::is_skipped_tag(name) => {}
                     _ => parts.push(link_text),
                 }
             }
@@ -1335,12 +1451,10 @@ fn collapse_redundant_spaces(text: &str) -> String {
 ///    (e.g., tab bars built with radio inputs and labels).
 fn is_css_dropdown_widget(element: &HtmlElement) -> bool {
     // Pattern 1: checkbox/radio used as dropdown toggle trigger
-    let has_toggle_input = element.children.iter().any(|child| {
-        matches!(child, HtmlNode::Element(el)
-            if el.tag_name == "input"
-            && (el.attributes.get("role").and_then(|v| v.as_deref()) == Some("button")
-                || el.attributes.get("aria-haspopup").and_then(|v| v.as_deref()) == Some("true")))
-    });
+    let has_toggle_input = element
+        .children
+        .iter()
+        .any(|child| matches!(child, HtmlNode::Element(el) if el.tag_name == "input" && is_ui_toggle(el)));
     if has_toggle_input {
         return true;
     }
@@ -1402,9 +1516,7 @@ pub fn convert_nodes_to_markdown(nodes: &[HtmlNode], options: &ConversionOptions
             }
             HtmlNode::Element(element) => {
                 match element.tag_name.as_str() {
-                    "nav" | "aside" | "noscript" => {
-                        // Skip navigational/sidebar/noscript noise entirely
-                    }
+                    name if noise::is_skipped_tag(name) => {}
                     "html" | "head" | "header" | "footer" | "body" | "div" | "main" | "article" | "section"
                     | "hgroup" | "details" | "figure" | "form" | "fieldset" => {
                         if is_css_dropdown_widget(element) {

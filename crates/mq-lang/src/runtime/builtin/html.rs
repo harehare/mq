@@ -4,15 +4,13 @@
 
 use crate::DictMap;
 
-use ego_tree::NodeRef;
-use scraper::{Html, Node};
+use mq_markdown::{HtmlChild, HtmlElementRef};
 
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::{Ident, Shared};
 
 // Same `{tag, attributes, children, text}` shape as `_xml_parse`; whitespace-only text is dropped.
-fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
-    let element = node.value().as_element().expect("node is an element");
+fn build_element(element: HtmlElementRef<'_>) -> RuntimeValue {
     let mut attributes = DictMap::default();
 
     for (name, value) in element.attrs() {
@@ -22,10 +20,10 @@ fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
     let mut children = Vec::new();
     let mut text: Option<String> = None;
 
-    for child in node.children() {
-        match child.value() {
-            Node::Element(_) => children.push(build_element(child)),
-            Node::Text(t) => {
+    for child in element.children() {
+        match child {
+            HtmlChild::Element(child) => children.push(build_element(child)),
+            HtmlChild::Text(t) => {
                 let trimmed = t.trim();
                 if !trimmed.is_empty() {
                     match &mut text {
@@ -37,7 +35,6 @@ fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
                     }
                 }
             }
-            _ => {}
         }
     }
 
@@ -57,8 +54,19 @@ fn build_element(node: NodeRef<'_, Node>) -> RuntimeValue {
 }
 
 /// Parses `html` into the `{tag, attributes, children, text}` tree rooted at `<html>`;
-/// comments, doctypes, and processing instructions are dropped.
+/// comments, doctypes, and processing instructions are dropped, and very deep elements are flattened.
 pub(super) fn parse_html(html: &str) -> RuntimeValue {
-    let document = Html::parse_document(html);
-    build_element(*document.root_element())
+    let document = mq_markdown::parse_html_document(html);
+    build_element(document.root_element())
+}
+
+#[cfg(all(test, feature = "owned-dict-keys"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_html_does_not_intern_attribute_names() {
+        let _result = parse_html("<p data-unique-attribute-of-this-test='x'></p>");
+        assert!(Ident::lookup("data-unique-attribute-of-this-test").is_none());
+    }
 }

@@ -1,31 +1,60 @@
 #![cfg(feature = "html-to-markdown")]
 pub mod converter;
+mod document;
+mod dom;
+mod flatten;
 mod iframe;
 pub mod node;
 mod noise;
 pub mod options;
 pub mod parser;
 mod scoring;
+mod visibility;
 
+pub use document::parse_html_document;
+pub use dom::{HtmlChild, HtmlDocument, HtmlElementRef};
 use miette::miette;
 pub use options::ConversionOptions;
-use scraper::ElementRef;
-use scraper::Html;
-use scraper::Selector;
 use std::collections::BTreeMap;
 use yaml_rust2::Yaml;
 use yaml_rust2::yaml::Hash;
 
-fn find_element<'a>(html: &'a Html, selector_str: &str) -> Option<ElementRef<'a>> {
-    Selector::parse(selector_str)
-        .ok()
-        .and_then(|sel| html.select(&sel).next())
+fn find_element<'a>(html: &'a HtmlDocument, tag: &str) -> Option<HtmlElementRef<'a>> {
+    html.active_elements().find(|el| el.name() == tag)
+}
+
+/// The containers that usually hold the main content of a page.
+#[derive(Clone, Copy)]
+enum EntryPoint {
+    Tag(&'static str),
+    Role(&'static str),
+    Id(&'static str),
+    Class(&'static str),
+}
+
+impl EntryPoint {
+    fn matches(self, element: HtmlElementRef<'_>) -> bool {
+        match self {
+            EntryPoint::Tag(tag) => element.name() == tag,
+            EntryPoint::Role(role) => element.attr("role") == Some(role),
+            EntryPoint::Id(id) => element.attr("id") == Some(id),
+            EntryPoint::Class(class) => element.value().has_class(class),
+        }
+    }
+}
+
+fn find_visible_element(html: &HtmlDocument, entry_point: EntryPoint) -> Option<HtmlElementRef<'_>> {
+    html.elements()
+        .find(|el| entry_point.matches(*el) && !noise::is_in_hidden_element(*el))
 }
 
 /// `options.base_url` takes priority over the first `<base href>`; a relative href is joined onto it.
-fn resolve_base_url(html: &Html, options_base: Option<&str>) -> Option<url::Url> {
+fn resolve_base_url(html: &HtmlDocument, options_base: Option<&str>) -> Option<url::Url> {
     let explicit = options_base.and_then(|b| url::Url::parse(b).ok());
-    let base_href = find_element(html, "base[href]").and_then(|el| el.value().attr("href"));
+    let base_href = html
+        .active_elements()
+        .filter(|el| el.name() == "base")
+        .find_map(|el| el.attr("href"));
     match (explicit, base_href) {
         (Some(e), Some(h)) if url::Url::parse(h).is_err() => e.join(h).ok().or(Some(e)),
         (Some(e), _) => Some(e),
@@ -55,25 +84,13 @@ fn resolve_relative_urls(nodes: &mut [node::HtmlNode], base: &url::Url) {
     }
 }
 
-/// Recursively drops unrendered and boilerplate (ads/share/comments/cookie banners/...) nodes.
-fn strip_noise_nodes(nodes: &mut Vec<node::HtmlNode>) {
-    nodes.retain(|n| match n {
-        node::HtmlNode::Element(el) => {
-            !(noise::is_hidden_element(el) || noise::is_noise_by_class_id(el) || noise::is_ui_control(el))
-        }
-        _ => true,
-    });
-    for n in nodes.iter_mut() {
-        if let node::HtmlNode::Element(el) = n {
-            strip_noise_nodes(&mut el.children);
-        }
-    }
-}
-
-fn extract_title_text(html: &Html) -> Option<String> {
+fn extract_title_text(html: &HtmlDocument) -> Option<String> {
     let head = find_element(html, "head")?;
-    let title_sel = Selector::parse("title").ok()?;
-    let title_text = head.select(&title_sel).next()?.text().collect::<String>();
+    let title_text = head
+        .active_descendants()
+        .find(|el| el.name() == "title")?
+        .text()
+        .collect::<String>();
     let trimmed = title_text.trim().to_string();
     if trimmed.is_empty() { None } else { Some(trimmed) }
 }
@@ -81,22 +98,14 @@ fn extract_title_text(html: &Html) -> Option<String> {
 /// Collects `<meta name=... content=...>` and `<meta property=... content=...>` pairs
 /// within `head`, keyed by the lowercased `name`/`property` value (OGP and Twitter Card
 /// tags use `property`/`name` inconsistently across sites, so both are checked).
-fn collect_meta_content(head: &scraper::ElementRef) -> BTreeMap<String, String> {
+fn collect_meta_content(head: HtmlElementRef<'_>) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let Ok(selector) = Selector::parse("meta") else {
-        return map;
-    };
-    for meta_node in head.select(&selector) {
-        let Some(content) = meta_node
-            .value()
-            .attr("content")
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
+    for meta_node in head.active_descendants().filter(|el| el.name() == "meta") {
+        let Some(content) = meta_node.attr("content").map(str::trim).filter(|s| !s.is_empty()) else {
             continue;
         };
         for attr in ["name", "property"] {
-            if let Some(key) = meta_node.value().attr(attr) {
+            if let Some(key) = meta_node.attr(attr) {
                 map.entry(key.to_lowercase()).or_insert_with(|| content.to_string());
             }
         }
@@ -124,10 +133,12 @@ const SCHEMA_ARTICLE_TYPES: &[&str] = &["Article", "NewsArticle", "BlogPosting",
 /// Finds the first `<script type="application/ld+json">` node whose `@type` is an
 /// article-like schema.org type (anywhere in the document, not just `<head>`, since
 /// sites commonly emit JSON-LD just before `</body>`).
-fn find_article_schema(html: &Html) -> Option<serde_json::Value> {
-    let selector = Selector::parse(r#"script[type="application/ld+json"]"#).ok()?;
+fn find_article_schema(html: &HtmlDocument) -> Option<serde_json::Value> {
     let mut docs = Vec::new();
-    for script in html.select(&selector) {
+    let scripts = html
+        .active_elements()
+        .filter(|el| el.name() == "script" && el.value().is_json_ld());
+    for script in scripts {
         let text: String = script.text().collect();
         if let Ok(value) = serde_json::from_str(text.trim()) {
             flatten_json_ld(value, &mut docs);
@@ -207,20 +218,18 @@ const FIELDS: [(&str, &[Source]); 5] = [
     ("site", &[Source::Meta("og:site_name"), Source::Schema("publisher")]),
 ];
 
-fn extract_front_matter_from_head_ref(html: &Html) -> Option<BTreeMap<String, Yaml>> {
+fn extract_front_matter_from_head_ref(html: &HtmlDocument) -> Option<BTreeMap<String, Yaml>> {
     let head_element = find_element(html, "head")?;
     let mut fm_map = BTreeMap::new();
 
-    if let Ok(title_selector) = Selector::parse("title")
-        && let Some(title_node) = head_element.select(&title_selector).next()
-    {
+    if let Some(title_node) = head_element.active_descendants().find(|el| el.name() == "title") {
         let title_str = title_node.text().collect::<String>().trim().to_string();
         if !title_str.is_empty() {
             fm_map.insert("title".to_string(), Yaml::String(title_str));
         }
     }
 
-    let meta = collect_meta_content(&head_element);
+    let meta = collect_meta_content(head_element);
     let schema = find_article_schema(html);
     let schema_field = |key: &str| schema.as_ref().and_then(|s| s.get(key)).and_then(schema_text);
 
@@ -258,7 +267,7 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
         return Ok("".to_string());
     }
 
-    let html = Html::parse_document(html_input);
+    let mut html = HtmlDocument::parse(html_input);
 
     let mut front_matter_str = String::new();
 
@@ -283,44 +292,8 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
         front_matter_str = format!("---\n{}\n---\n\n", content.trim());
     }
 
-    // Smart extraction: prefer semantic/entry-point containers, then content-scoring
-    // (for non-semantic markup), then fall back to the full document.
-    const ENTRY_POINT_SELECTORS: &[&str] = &[
-        "main",
-        "[role=\"main\"]",
-        "article",
-        "[role=\"article\"]",
-        "#content",
-        ".post-content",
-        ".entry-content",
-        ".article-content",
-        ".article-body",
-        ".markdown-body",
-    ];
-    // An entry point is skipped if it would drop headings/prose elsewhere in the body
-    // (e.g. a feed of several `<article>`s, or a small `<article>` beside the real content).
-    let body = find_element(&html, "body");
-    let doc_children = ENTRY_POINT_SELECTORS
-        .iter()
-        .find_map(|sel| {
-            let el = find_element(&html, sel)?;
-            if body.is_some_and(|b| scoring::has_heading_or_prose_outside(b, el.id())) {
-                return None;
-            }
-            Some(el.children().collect::<Vec<_>>())
-        })
-        .or_else(|| scoring::find_best_candidate(&html).map(|el| el.children().collect::<Vec<_>>()))
-        .unwrap_or_else(|| html.root_element().children().collect());
-
-    let mut nodes_for_markdown_conversion = parser::map_nodes_to_html_nodes(doc_children)?;
-    strip_noise_nodes(&mut nodes_for_markdown_conversion);
-    if let Some(base) = resolve_base_url(&html, options.base_url.as_deref()) {
-        resolve_relative_urls(&mut nodes_for_markdown_conversion, &base);
-    }
-    let body_markdown = converter::convert_nodes_to_markdown(&nodes_for_markdown_conversion, &options)?;
-
-    // Extract <title> from <head> separately so it is available even when smart extraction
-    // selected only the children of <main>/<article> (which do not include <head>).
+    // Read <title> and <base> from <head> here too: smart extraction selects only the children of
+    // <main>/<article>, and CSS visibility does not apply to metadata.
     let title_prefix = if options.use_title_as_h1 {
         extract_title_text(&html)
             .map(|t| format!("# {}\n\n", t))
@@ -328,6 +301,49 @@ pub fn convert_html_to_markdown(html_input: &str, options: ConversionOptions) ->
     } else {
         String::new()
     };
+    let base_url = resolve_base_url(&html, options.base_url.as_deref());
+
+    document::prepare_for_markdown(&mut html, options.extract_scripts_as_code_blocks);
+
+    // Smart extraction: prefer semantic/entry-point containers, then content-scoring
+    // (for non-semantic markup), then fall back to the full document.
+    const ENTRY_POINTS: &[EntryPoint] = &[
+        EntryPoint::Tag("main"),
+        EntryPoint::Role("main"),
+        EntryPoint::Tag("article"),
+        EntryPoint::Role("article"),
+        EntryPoint::Id("content"),
+        EntryPoint::Class("post-content"),
+        EntryPoint::Class("entry-content"),
+        EntryPoint::Class("article-content"),
+        EntryPoint::Class("article-body"),
+        EntryPoint::Class("markdown-body"),
+    ];
+    // An entry point is skipped if it would drop headings/prose elsewhere in the body
+    // (e.g. a feed of several `<article>`s, or a small `<article>` beside the real content).
+    let body = find_element(&html, "body");
+    let doc_children = ENTRY_POINTS
+        .iter()
+        .find_map(|entry_point| {
+            let el = find_visible_element(&html, *entry_point)?;
+            if body.is_some_and(|b| scoring::has_heading_or_prose_outside(b, el.id())) {
+                return None;
+            }
+            Some(el.node().children().collect::<Vec<_>>())
+        })
+        .or_else(|| {
+            scoring::find_best_candidate(&html).map(|el| match el.name() {
+                "table" => vec![el.node()],
+                _ => el.node().children().collect(),
+            })
+        })
+        .unwrap_or_else(|| html.root_element().node().children().collect());
+
+    let mut nodes_for_markdown_conversion = parser::map_nodes_to_html_nodes(doc_children, noise::is_noise);
+    if let Some(base) = base_url {
+        resolve_relative_urls(&mut nodes_for_markdown_conversion, &base);
+    }
+    let body_markdown = converter::convert_nodes_to_markdown(&nodes_for_markdown_conversion, &options)?;
 
     Ok(format!("{}{}{}", front_matter_str, title_prefix, body_markdown))
 }

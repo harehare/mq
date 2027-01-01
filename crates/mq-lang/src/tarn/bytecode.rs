@@ -8,6 +8,7 @@ use crate::ast::TokenId;
 #[cfg(feature = "debugger")]
 use crate::ast::node::Node;
 use crate::runtime::builtin::BuiltinFunction;
+use crate::runtime::dict::DictKey;
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::selector::Selector;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -386,6 +387,8 @@ pub(crate) enum OpCode {
     DictNew,
     /// Inserts a key/value pair into a dictionary literal.
     DictInsert,
+    /// Pops a value and inserts it into a dictionary literal under a constant key.
+    DictInsertKey(Box<LiteralDictKey>),
     DictSpread,
     ToForeachIterable,
     ArrayLen,
@@ -667,6 +670,7 @@ impl OpCode {
             | Self::ArraySpread
             | Self::DictNew
             | Self::DictInsert
+            | Self::DictInsertKey(_)
             | Self::DictSpread
             | Self::ToForeachIterable
             | Self::ArrayLen
@@ -776,6 +780,7 @@ impl OpCode {
             Self::ArraySpread => "ArraySpread",
             Self::DictNew => "DictNew",
             Self::DictInsert => "DictInsert",
+            Self::DictInsertKey(_) => "DictInsertKey",
             Self::DictSpread => "DictSpread",
             Self::ToForeachIterable => "ToForeachIterable",
             Self::ArrayLen => "ArrayLen",
@@ -910,6 +915,33 @@ impl SelfCell {
 impl fmt::Debug for SelfCell {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SelfCell")
+    }
+}
+
+/// A string key of a dictionary literal.
+///
+/// It is resolved on the first insertion rather than at compile time, because interning it is
+/// observable through `all_symbols`.
+#[derive(Debug, Clone)]
+pub(crate) struct LiteralDictKey {
+    name: Box<str>,
+    resolved: std::sync::OnceLock<DictKey>,
+}
+
+impl LiteralDictKey {
+    pub(crate) fn new(name: impl Into<Box<str>>) -> Self {
+        Self {
+            name: name.into(),
+            resolved: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn resolve(&self) -> &DictKey {
+        self.resolved.get_or_init(|| DictKey::from(self.name()))
     }
 }
 
@@ -2045,6 +2077,7 @@ pub(crate) fn stack_effect(op: &OpCode) -> (usize, usize) {
         | OpCode::Ge
         | OpCode::ArrayPush
         | OpCode::ArraySpread
+        | OpCode::DictInsertKey(_)
         | OpCode::DictSpread
         | OpCode::ArrayGetAt
         | OpCode::Index

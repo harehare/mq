@@ -361,7 +361,7 @@ fn list_node(list: ListBlock, context: &Context<'_>) -> Result<mdast::Node, MdxE
 /// Groups the flat cells of a table into rows.
 fn table(items: Vec<TableItem>, context: &Context<'_>) -> Result<mdast::Node, MdxError> {
     let mut align = Vec::new();
-    let mut rows: Vec<(usize, Position, Vec<mdast::Node>)> = Vec::new();
+    let mut rows: Vec<(u32, Position, Vec<mdast::Node>)> = Vec::new();
     let mut end = None;
 
     for item in items {
@@ -370,7 +370,7 @@ fn table(items: Vec<TableItem>, context: &Context<'_>) -> Result<mdast::Node, Md
                 row,
                 column,
                 position,
-                source,
+                text,
             } => {
                 // Only the first cell of a row can be indented.
                 let position = match column {
@@ -378,8 +378,8 @@ fn table(items: Vec<TableItem>, context: &Context<'_>) -> Result<mdast::Node, Md
                     _ => position,
                 };
                 end = Some(position.end.clone());
-                let children = match source {
-                    Some(source) => inlines(&source, context.doc)?,
+                let children = match text {
+                    Some(text) => inlines(&text.into_source(), context.doc)?,
                     None => Vec::new(),
                 };
                 let cell = mdast::Node::TableCell {

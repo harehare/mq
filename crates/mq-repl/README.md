@@ -12,9 +12,9 @@ mq repl README.md       # query a document
 ```
 
 ```text
-  |\  /|   mq v0.9.3
-  | \/ |   Query. Filter. Transform Markdown.
-  |    |   Type /help to see available commands.
+  █▄    ▄█   mq v0.9.3
+  █ ▀▄▄▀ █   Query. Filter. Transform Markdown.
+  █      █   Type /help to see available commands.
 ```
 
 Type a query and press Enter. The query runs against the loaded document, just like `mq '<query>' README.md`:

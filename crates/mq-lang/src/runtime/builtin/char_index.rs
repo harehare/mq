@@ -24,6 +24,8 @@ struct CharIndex {
 
 thread_local! {
     static CACHE: RefCell<Option<CharIndex>> = const { RefCell::new(None) };
+    /// Separate from `CACHE` so that `len` of one string does not evict the index of another.
+    static LEN_CACHE: RefCell<Option<(Weak<String>, usize)>> = const { RefCell::new(None) };
 }
 
 impl CharIndex {
@@ -75,6 +77,21 @@ fn with_index<R>(s: &Shared<String>, f: impl FnOnce(&CharIndex) -> R) -> R {
 /// times faster than counting, and a string with other chars fails the check at the first of them.
 pub(super) fn count_chars(s: &str) -> usize {
     if s.is_ascii() { s.len() } else { s.chars().count() }
+}
+
+/// Like [`char_len`], for callers that need no offsets: a miss only counts, without building an index.
+pub(super) fn cached_count(s: &Shared<String>) -> usize {
+    if s.len() < MIN_INDEXED_LEN {
+        return count_chars(s);
+    }
+    LEN_CACHE.with(|cache| match &mut *cache.borrow_mut() {
+        Some((owner, len)) if std::ptr::eq(owner.as_ptr(), Shared::as_ptr(s)) => *len,
+        entry => {
+            let len = count_chars(s);
+            *entry = Some((Shared::downgrade(s), len));
+            len
+        }
+    })
 }
 
 /// Number of chars in `s`.

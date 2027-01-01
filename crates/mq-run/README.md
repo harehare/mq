@@ -17,6 +17,7 @@ A query is a pipeline over Markdown nodes. It runs once for each node of the inp
 ```sh
 mq '.h2 | to_text()' README.md                  # text of every level-2 heading
 mq '.code("rust")' README.md                    # Rust code blocks
+mq --skip 1 --limit 1 '.code("rust").value' README.md  # body of the second Rust block
 mq '.code | select(.lang == "sh") | .value' README.md
 mq '.link.url' README.md                        # URL of every link
 cat README.md | mq '.h1 | to_text()'            # from stdin
@@ -104,6 +105,16 @@ Files ending in `.gz` are decompressed before parsing. Decompressed output large
 ```sh
 mq -I csv '.[] | .name' data.csv.gz
 mq --max-decompressed-size 4294967296 '.h1' big.md.gz   # allow up to 4 GiB
+```
+
+### Size limits
+
+A query fails when a file read with `read_file` or `read_file_bytes`, or the stdout or stderr of `system()`, is larger than 256 MiB. Change the limit with `--max-read-size <BYTES>`. Input files passed on the command line are not affected.
+
+`read_line` rejects lines over 64 MiB, and `join`, `replace` and `gsub` reject results over 256 MiB. These limits do not cap total memory, so run untrusted queries under a process level limit such as a container or cgroup.
+
+```sh
+mq --allow-read --max-read-size 1073741824 -I null 'read_file("big.log") | len'
 ```
 
 ### Exit status

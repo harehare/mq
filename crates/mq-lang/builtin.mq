@@ -497,16 +497,13 @@ def filter(v, f):
     _filter_coroutine(v, f)
   elif (is_dict(v)):
     do
-      let filter_dict = fn(v, f): let fileted = foreach (x, entries(v)): select(x, f(x)); | dict(compact(fileted));
+      let filter_dict = fn(v, f): let filtered = foreach (x, entries(v)): if (f(x)): x else: continue; | dict(filtered);
       | filter_dict(v, f)
     end
   elif (is_none(v)):
     None
   else:
-    do
-      let _filter = fn(v, f): foreach (x, v): select(x, f(x)); | compact();
-      | _filter(v, f)
-    end
+    foreach (x, v): if (f(x) && !is_none(x)): x else: continue;
 end
 
 # Executes a provided function once for each element in an array, each key-value
@@ -1212,10 +1209,8 @@ def group_by(arr, f):
             let v = get(arr, i)
             | i += 1
             | let key = to_string(f(v))
-            | if (is_none(get(groups, key))):
-                groups[key] = [v]
-              else:
-                groups[key] += [v];
+            | groups[key] += [v]
+          end
         | groups
       end
 end
@@ -1234,12 +1229,16 @@ def frequencies_by(arr, f):
   if (not(is_array(arr))):
     error("first argument must be an array")
   else:
-    fold(arr, dict(), fn(acc, x):
-      let key = to_string(f(x))
-      | let existing = get(acc, key)
-      | let count = if (is_none(existing)): 1 else: existing + 1
-      | set(acc, key, count);
-    )
+    do
+      var counts = {}
+      | var i = 0
+      | while (i < len(arr)):
+          let key = to_string(f(get(arr, i)))
+          | counts[key] += 1
+          | i += 1
+        end
+      | counts
+    end
 end
 
 # Returns true if any element in the array or coroutine satisfies the provided function.

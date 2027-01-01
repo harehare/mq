@@ -5,6 +5,7 @@ use crate::DefaultEngine;
 use crate::Engine;
 use crate::NativeIo;
 use crate::RuntimeValue;
+use crate::RuntimeValues;
 use crate::SandboxedIo;
 use crate::Shared;
 use crate::error;
@@ -3394,4 +3395,47 @@ fn test_host_function_markdown_argument(#[case] query: &str, #[case] expected: &
     let input = crate::parse_markdown_input("## **Title** rest").unwrap();
     let result = engine.eval(query, input.into_iter()).unwrap();
     assert_eq!(result.values()[0].to_string(), expected);
+}
+
+#[rstest]
+#[case::no_match(".h")]
+#[case::same_node("self")]
+#[case::replaced("upcase()")]
+#[case::string("\"x\"")]
+#[case::nodes_with_as_many_results("nodes | map(upcase)")]
+fn test_eval_compiled_update_matches_merging_afterwards(
+    #[case] query: &str,
+    #[values(None, Some(std::time::Duration::from_secs(3600)))] timeout: Option<std::time::Duration>,
+) {
+    let input = crate::parse_markdown_input("# a *b*\n\n- c [d](e)\n\ntext `f`\n").unwrap();
+    let mut engine = DefaultEngine::default();
+    engine.load_builtin_module();
+    engine.set_timeout(timeout);
+    let compiled = engine.compile(query).unwrap();
+
+    let results = engine.eval_compiled(&compiled, input.clone().into_iter()).unwrap();
+    let expected = RuntimeValues::from(input.clone()).update_with(results);
+
+    assert_eq!(engine.eval_compiled_update(&compiled, input).unwrap(), Some(expected));
+}
+
+#[test]
+fn test_eval_compiled_update_times_out() {
+    let input = crate::parse_markdown_input("# a\n\nb\n").unwrap();
+    let mut engine = DefaultEngine::default();
+    engine.load_builtin_module();
+    engine.set_timeout(std::time::Duration::ZERO);
+    let compiled = engine.compile(".h").unwrap();
+
+    assert!(engine.eval_compiled_update(&compiled, input).unwrap_err().is_timeout());
+}
+
+#[test]
+fn test_eval_compiled_update_without_a_result_per_input() {
+    let input = crate::parse_markdown_input("# a\n\nb\n").unwrap();
+    let mut engine = DefaultEngine::default();
+    engine.load_builtin_module();
+    let compiled = engine.compile("nodes | len()").unwrap();
+
+    assert_eq!(engine.eval_compiled_update(&compiled, input).unwrap(), None);
 }

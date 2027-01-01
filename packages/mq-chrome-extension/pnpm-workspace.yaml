@@ -3,3 +3,7 @@ packages:
 
 onlyBuiltDependencies:
   - esbuild
+
+overrides:
+  # linkedom pins htmlparser2 10, whose domutils 3 is vulnerable
+  'linkedom>htmlparser2': ^12.0.0

@@ -785,6 +785,11 @@ export const year = 2023
     "# h1\n\n## h2\n\n### h3\n",
     Some("## h2\n")
 )]
+#[case::skip_counts_only_matching_code_blocks(
+    vec!["--unbuffered", "--skip", "1", "--limit", "1", r#".code("vars").value"#],
+    "# Title\n\n```vars\none\n```\n\nText\n\n```sh\nother\n```\n\n```vars\ntwo\n```\n",
+    Some("two\n")
+)]
 #[case::skip_beyond_results(
     vec!["--unbuffered", "--skip", "99", ".h"],
     "# h1\n\n## h2\n",
@@ -3459,6 +3464,57 @@ fn test_gzip_invalid_content_fails_cleanly() {
 
     let mut cmd = cargo::cargo_bin_cmd!("mq");
     cmd.arg("self").arg(&file_path).assert().failure();
+}
+
+/// Runs mq beside a few JSON files, with `{"a": }` on stdin, and returns stderr of the failed run.
+fn json_input_error(args: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, content) in [
+        ("good.json", "{\"a\": 1}"),
+        ("bad.json", "{\"a\": }"),
+        ("bad_lines.json", "{\n  \"a\": ]\n}\n"),
+        ("values.txt", "{\"a\": 1}\n{\"a\": }\n"),
+    ] {
+        std::fs::write(dir.path().join(name), content).unwrap();
+    }
+    let assert = cargo::cargo_bin_cmd!("mq")
+        .current_dir(dir.path())
+        .args(args)
+        .write_stdin("{\"a\": }")
+        .assert()
+        .code(5);
+    String::from_utf8(assert.get_output().stderr.clone()).unwrap()
+}
+
+#[rstest]
+#[case::file(&["-I", "json", ".", "bad.json"], "bad.json:1:7: invalid JSON: expected value")]
+#[case::extension(&[".", "good.json", "bad_lines.json"], "bad_lines.json:2:8: invalid JSON: expected value")]
+#[case::stdin(&["-I", "json", "."], "<stdin>:1:7: invalid JSON: expected value")]
+#[case::count(&["--count", ".", "bad.json"], "bad.json:1:7: invalid JSON: expected value")]
+#[case::eval_all(&["--eval-all", ".", "good.json", "bad.json"], "bad.json:1:7: invalid JSON: expected value")]
+#[case::eval_all_first(&["--eval-all", ".", "bad.json", "good.json"], "bad.json:1:7: invalid JSON: expected value")]
+#[case::stream(&["--stream", "-I", "json", ".", "values.txt"], "values.txt:2:7: invalid JSON: expected value")]
+fn test_invalid_json_input_names_the_input(#[case] args: &[&str], #[case] expected: &str) {
+    let stderr = json_input_error(args);
+
+    assert!(stderr.contains(expected), "{stderr}");
+    assert!(!stderr.contains("json.mq"), "{stderr}");
+}
+
+#[rstest]
+#[case::query(&["error(\"boom\")", "good.json"], "boom")]
+#[case::query_before_invalid_input(&["--eval-all", "error(\"boom\")", "good.json", "bad.json"], "boom")]
+#[case::parse_in_query(&["import \"json\" | json::json_parse(\"{\")", "good.json"], "Failed to parse JSON")]
+#[case::parse_in_query_before_invalid_input(
+    &["--eval-all", "import \"json\" | json::json_parse(\"{\")", "good.json", "bad.json"],
+    "Failed to parse JSON"
+)]
+#[case::parse_of_raw_input(&["-I", "raw", "import \"json\" | json::json_parse()", "bad.json"], "Failed to parse JSON")]
+fn test_query_error_with_json_input_is_kept(#[case] args: &[&str], #[case] expected: &str) {
+    let stderr = json_input_error(args);
+
+    assert!(stderr.contains(expected), "{stderr}");
+    assert!(!stderr.contains("invalid JSON"), "{stderr}");
 }
 
 #[rstest]

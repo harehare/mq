@@ -45,7 +45,7 @@ pub const MAX_FILE_SIZE: u64 = 256 * 1024 * 1024;
 const REQUIRED_FLAG: u16 = 1;
 
 /// Bumped whenever saved bytecode stops being valid for the VM.
-pub const MQC_VM_ABI: u32 = 4;
+pub const MQC_VM_ABI: u32 = 5;
 
 const META: [u8; 4] = *b"META";
 const CODE: [u8; 4] = *b"CODE";
@@ -319,7 +319,7 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
             module_loader: self.vm.module_loader.with_same_resolver(),
             // Globals are read at run time, never baked into module values.
             global_bindings: &[],
-            session: None,
+            mode: tarn::RunMode::Eval,
             preresolved_module_vars: Default::default(),
         };
         let split = SplitProgram::compile_standalone(program, &mut context).map_err(|error| {

@@ -8,15 +8,15 @@ use crate::runtime::builtin::{self, Args};
 use crate::runtime::host::{HostFunctionError, HostFunctions, panic_message};
 use crate::runtime::runtime_value::{ResumeBuiltin, RuntimeValue};
 use crate::tarn::VmEnv;
-use crate::tarn::bytecode::{Chunk, ParamBinding, ParamShape, UpvalueSource};
+use crate::tarn::bytecode::{Chunk, ParamBinding, ParamShape, StaticExactCallTarget, UpvalueSource};
 use crate::tarn::index::{ArgCount, ChunkIdx, Slot};
 use crate::tarn::value::new_cell;
-use crate::tarn::value::{Cell, Closure, Locals, StackValue};
+use crate::tarn::value::{Cell, Closure, Locals, LocalsMut, StackValue};
 use crate::{Ident, Shared, TokenArena};
 use std::collections::VecDeque;
 
 pub(super) struct CallSite<'a> {
-    pub(super) locals: &'a Locals,
+    pub(super) locals: &'a LocalsMut<'a>,
     pub(super) chunk: &'a Chunk,
     pub(super) ip: usize,
     /// `None` represents the root chunk pool held by the active trampoline.
@@ -47,11 +47,50 @@ pub(super) struct KnownFixedChunkCall {
     pub(super) remove_callee: bool,
 }
 
-/// Metadata already available to a direct exact-call opcode or its active self frame.
-pub(super) struct ExactCallTarget<'a> {
+pub(super) struct DirectCall {
     pub(super) chunk_index: ChunkIdx,
     pub(super) local_count: u16,
-    pub(super) captured_local_slots: &'a [Slot],
+    pub(super) argc: ArgCount,
+    pub(super) remove_callee: bool,
+    pub(super) upvalues: Option<Shared<Vec<Cell>>>,
+}
+
+impl DirectCall {
+    #[inline(always)]
+    pub(super) fn new(
+        chunk_index: ChunkIdx,
+        upvalues: &Option<Shared<Vec<Cell>>>,
+        argc: ArgCount,
+        remove_callee: bool,
+        chunks: &[Chunk],
+    ) -> Option<Self> {
+        let chunk = &chunks[chunk_index.index()];
+        Self::accepts(chunk, argc).then(|| Self {
+            chunk_index,
+            local_count: chunk.local_count,
+            argc,
+            remove_callee,
+            upvalues: upvalues.clone(),
+        })
+    }
+
+    #[inline(always)]
+    pub(super) fn accepts(chunk: &Chunk, argc: ArgCount) -> bool {
+        chunk.param_shape.fixed_required_arity() == Some(argc.index())
+            && !chunk.captures_local_slots()
+            && !chunk.is_generator
+    }
+
+    #[inline(always)]
+    pub(super) fn from_static_target(target: StaticExactCallTarget, argc: u16) -> Self {
+        Self {
+            chunk_index: target.chunk_index,
+            local_count: target.local_count,
+            argc: ArgCount::new(argc),
+            remove_callee: false,
+            upvalues: None,
+        }
+    }
 }
 
 /// Chunk/pool access shared by parameter binding and default-value evaluation.
@@ -68,7 +107,11 @@ pub(super) struct SelfClosure<'a> {
     pub(super) upvalues: &'a Option<Shared<Vec<Cell>>>,
 }
 
-pub(super) fn capture_upvalues(sources: &[UpvalueSource], locals: &Locals, current: SelfClosure<'_>) -> Vec<Cell> {
+pub(super) fn capture_upvalues(
+    sources: &[UpvalueSource],
+    locals: &LocalsMut<'_>,
+    current: SelfClosure<'_>,
+) -> Vec<Cell> {
     let upvalues = current.upvalues.as_deref().map_or_else(|| &[][..], Vec::as_slice);
     sources
         .iter()
@@ -118,8 +161,7 @@ pub(super) fn generator_coroutine(
     StackValue::Value(RuntimeValue::Coroutine(handle))
 }
 
-#[inline(always)]
-pub(super) fn call_with_stack_args_inline<const CHECK_TIMEOUT: bool>(
+pub(super) fn call_with_stack_args<const CHECK_TIMEOUT: bool>(
     callee: Option<StackValue>,
     argc: ArgCount,
     stack: &mut Vec<StackValue>,
@@ -162,29 +204,6 @@ pub(super) fn call_with_stack_args_inline<const CHECK_TIMEOUT: bool>(
         }
         CallStep::Enter(frame) => Ok(Some(frame)),
     }
-}
-
-/// Out-of-line form of [`call_with_stack_args_inline`] for call sites that are not hot.
-#[inline(never)]
-pub(super) fn call_with_stack_args<const CHECK_TIMEOUT: bool>(
-    callee: Option<StackValue>,
-    argc: ArgCount,
-    stack: &mut Vec<StackValue>,
-    call_site: CallSite<'_>,
-    chunks: &Shared<Vec<Chunk>>,
-    execution: &mut ExecutionContext<'_>,
-    #[cfg(feature = "debugger")] debug: &mut super::DebugRuntime<'_>,
-) -> VmResult<Option<Frame>> {
-    call_with_stack_args_inline::<CHECK_TIMEOUT>(
-        callee,
-        argc,
-        stack,
-        call_site,
-        chunks,
-        execution,
-        #[cfg(feature = "debugger")]
-        debug,
-    )
 }
 
 pub(super) fn call_stack_value<const CHECK_TIMEOUT: bool>(
@@ -380,50 +399,6 @@ pub(super) fn call_fixed_closure_from_stack(
     )
 }
 
-/// Builds a fixed-arity closure frame from one local argument without using the operand stack.
-pub(super) fn call_fixed_closure_from_local(
-    closure: &Closure,
-    argument: StackValue,
-    call_site: CallSite<'_>,
-    chunks: &Shared<Vec<Chunk>>,
-    execution: &mut ExecutionContext<'_>,
-) -> VmResult<Frame> {
-    let callee_chunk = &chunks[closure.chunk_index.index()];
-    let Some(arity) = callee_chunk.param_shape.fixed_required_arity() else {
-        return Err(locate(
-            call_site.chunk,
-            call_site.ip,
-            VmError::Corrupt("fixed call has non-fixed parameters"),
-        ));
-    };
-    if arity != 1 && arity != 2 {
-        return Err(locate(
-            call_site.chunk,
-            call_site.ip,
-            VmError::arity_mismatch(callee_chunk.function_name, arity, 1),
-        ));
-    }
-    let mut callee_locals = execution
-        .limits
-        .take_locals(callee_chunk.local_count, callee_chunk.captured_local_slots());
-    let self_value = call_site.locals.get(Slot::SELF);
-    callee_locals.set(Slot::SELF, self_value.clone());
-    if arity == 2 {
-        callee_locals.set(Slot::SELF.next(), self_value);
-        callee_locals.set(Slot::SELF.offset(2), argument);
-    } else {
-        callee_locals.set(Slot::SELF.next(), argument);
-    }
-    Ok(Frame::new(
-        closure.chunk_index,
-        call_site.frame_chunks.clone(),
-        callee_locals,
-        closure.upvalues.clone(),
-        !callee_chunk.captures_local_slots(),
-        Continuation::Push,
-    ))
-}
-
 /// Builds a frame for a capture-free fixed-arity chunk. `CallStatic` uses this path so it does
 /// not need to load or clone the closure stored in the defining local slot.
 pub(super) fn call_static_chunk_from_stack(
@@ -580,102 +555,6 @@ pub(super) fn call_known_fixed_chunk_from_stack(
     ))
 }
 
-/// Builds a frame for a verified zero-argument direct call without entering the generic
-/// fixed-call binder.
-pub(super) fn call_exact_fixed_chunk_0(
-    target: ExactCallTarget<'_>,
-    upvalues: Option<Shared<Vec<Cell>>>,
-    call_site: CallSite<'_>,
-    execution: &mut ExecutionContext<'_>,
-) -> Frame {
-    let mut callee_locals = execution
-        .limits
-        .take_locals(target.local_count, target.captured_local_slots);
-    callee_locals.set(Slot::SELF, call_site.locals.get(Slot::SELF));
-    exact_fixed_frame(target, call_site.frame_chunks.clone(), callee_locals, upvalues)
-}
-
-/// Builds a frame for a verified one-argument direct call without a parameter-binding loop.
-pub(super) fn call_exact_fixed_chunk_1(
-    target: ExactCallTarget<'_>,
-    upvalues: Option<Shared<Vec<Cell>>>,
-    stack: &mut Vec<StackValue>,
-    call_site: CallSite<'_>,
-    execution: &mut ExecutionContext<'_>,
-) -> VmResult<Frame> {
-    let Some(argument) = stack.pop() else {
-        return Err(locate(
-            call_site.chunk,
-            call_site.ip,
-            VmError::Corrupt("stack underflow in one-argument exact fixed call"),
-        ));
-    };
-    let mut callee_locals = execution
-        .limits
-        .take_locals(target.local_count, target.captured_local_slots);
-    callee_locals.set(Slot::SELF, call_site.locals.get(Slot::SELF));
-    callee_locals.set(Slot::SELF.next(), argument);
-    Ok(exact_fixed_frame(
-        target,
-        call_site.frame_chunks.clone(),
-        callee_locals,
-        upvalues,
-    ))
-}
-
-/// Builds a frame for a verified two-argument direct call without a parameter-binding loop.
-pub(super) fn call_exact_fixed_chunk_2(
-    target: ExactCallTarget<'_>,
-    upvalues: Option<Shared<Vec<Cell>>>,
-    stack: &mut Vec<StackValue>,
-    call_site: CallSite<'_>,
-    execution: &mut ExecutionContext<'_>,
-) -> VmResult<Frame> {
-    let Some(second_argument) = stack.pop() else {
-        return Err(locate(
-            call_site.chunk,
-            call_site.ip,
-            VmError::Corrupt("stack underflow in two-argument exact fixed call"),
-        ));
-    };
-    let Some(first_argument) = stack.pop() else {
-        stack.push(second_argument);
-        return Err(locate(
-            call_site.chunk,
-            call_site.ip,
-            VmError::Corrupt("stack underflow in two-argument exact fixed call"),
-        ));
-    };
-    let mut callee_locals = execution
-        .limits
-        .take_locals(target.local_count, target.captured_local_slots);
-    callee_locals.set(Slot::SELF, call_site.locals.get(Slot::SELF));
-    callee_locals.set(Slot::SELF.next(), first_argument);
-    callee_locals.set(Slot::SELF.offset(2), second_argument);
-    Ok(exact_fixed_frame(
-        target,
-        call_site.frame_chunks.clone(),
-        callee_locals,
-        upvalues,
-    ))
-}
-
-fn exact_fixed_frame(
-    target: ExactCallTarget<'_>,
-    frame_chunks: Option<Shared<Vec<Chunk>>>,
-    callee_locals: Locals,
-    upvalues: Option<Shared<Vec<Cell>>>,
-) -> Frame {
-    Frame::new(
-        target.chunk_index,
-        frame_chunks,
-        callee_locals,
-        upvalues,
-        target.captured_local_slots.is_empty(),
-        Continuation::Push,
-    )
-}
-
 /// Binds `args` and returns the next `Frame` to push: the callee's body, or (if a missing
 /// argument needs its default) the default-value expression to run first.
 fn bind_params(
@@ -711,7 +590,7 @@ fn bind_params(
     let remaining_args = VecDeque::from(std::mem::take(args));
     let mut start_index = 0;
     if use_self_param && let Some(binding) = shape.bindings.first() {
-        let self_value = current_self(&callee_locals, context.chunks);
+        let self_value = current_self(&callee_locals.locals_mut(), context.chunks);
         callee_locals.set(binding.slot(), StackValue::Value(self_value));
         start_index = 1;
     }
@@ -823,7 +702,7 @@ fn resume_bind_params(
                 } else {
                     let captured = capture_upvalues(
                         default_upvalues,
-                        &callee_locals,
+                        &callee_locals.locals_mut(),
                         SelfClosure {
                             chunk_index: callee_chunk_index,
                             chunk: &context.chunks[callee_chunk_index.index()],
@@ -834,7 +713,7 @@ fn resume_bind_params(
                     let mut default_locals = context
                         .limits
                         .take_locals(default_chunk_ref.local_count, default_chunk_ref.captured_local_slots());
-                    default_locals.set(Slot::SELF, callee_locals.get(Slot::SELF));
+                    default_locals.set(Slot::SELF, callee_locals.locals_mut().get(Slot::SELF));
                     let callee_locals_reusable = !context.chunks[callee_chunk_index.index()].captures_local_slots();
                     let pending = PendingCall {
                         callee_locals,
@@ -912,10 +791,8 @@ fn bind_fixed_required_params(
         return Err(VmError::arity_mismatch(name, arity, arg_count));
     };
     if arg_count != arity {
-        callee_locals.set(
-            Slot::SELF.next(),
-            StackValue::Value(current_self(callee_locals, chunks)),
-        );
+        let self_value = current_self(&callee_locals.locals_mut(), chunks);
+        callee_locals.set(Slot::SELF.next(), StackValue::Value(self_value));
     }
 
     // `drain` (rather than `into_iter`) leaves `args`'s allocation for the caller to recycle.

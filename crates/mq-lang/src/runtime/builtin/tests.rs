@@ -1662,6 +1662,78 @@ fn test_eval_builtin_values_dict() {
     );
 }
 
+fn eval_range(args: Vec<RuntimeValue>) -> Result<RuntimeValue, Error> {
+    eval_builtin(
+        &RuntimeValue::None,
+        &Ident::new("range"),
+        args.into(),
+        &VmEnv::default(),
+    )
+}
+
+fn range_numbers(values: &[f64]) -> Vec<RuntimeValue> {
+    values.iter().map(|&n| RuntimeValue::Number(n.into())).collect()
+}
+
+#[rstest]
+#[case::ascending(&[0.25, 1.25, 0.5], &[0.25, 0.75, 1.25])]
+#[case::descending(&[1.25, 0.25, -0.5], &[1.25, 0.75, 0.25])]
+#[case::default_step(&[0.5, 2.5], &[0.5, 1.5, 2.5])]
+#[case::default_negative_step(&[2.5, 0.5], &[2.5, 1.5, 0.5])]
+#[case::only_end(&[2.5], &[0.0, 1.0, 2.0])]
+#[case::non_aligned_stop(&[0.25, 1.0, 0.5], &[0.25, 0.75])]
+#[case::ascending_with_negative_step(&[0.25, 0.75, -1.5], &[])]
+#[case::descending_with_positive_step(&[0.75, 0.25, 1.5], &[])]
+#[case::aligned_decimal_stop(&[0.0, 0.3, 0.1], &[0.0, 0.1, 0.2, 0.3])]
+#[case::aligned_decimal_stop_with_offset(&[1.1, 1.2, 0.1], &[1.1, 1.2])]
+#[case::quarter_step_past_stop_with_large_offset(
+    &[1_000_000_000_000_000.0, 1_000_000_000_000_000.0 + 0.75, 1.0],
+    &[1_000_000_000_000_000.0]
+)]
+#[case::eighth_step_past_stop_with_large_offset(
+    &[1_000_000_000_000_000.0, 1_000_000_000_000_000.0 + 0.875, 1.0],
+    &[1_000_000_000_000_000.0]
+)]
+#[case::ascending_overshoot_rounds_to_stop(
+    &[1_000_000_000_000_000.0, 1_000_000_000_000_000.0 + 0.125, 0.15625],
+    &[1_000_000_000_000_000.0]
+)]
+#[case::descending_overshoot_rounds_to_stop(
+    &[1_000_000_000_000_000.0 + 0.125, 1_000_000_000_000_000.0, -0.15625],
+    &[1_000_000_000_000_000.0 + 0.125]
+)]
+#[case::tiny_step_past_stop(&[0.0, 1e-20, 1.5e-20], &[0.0])]
+#[case::half_steps(&[1.0, 3.0, 0.5], &[1.0, 1.5, 2.0, 2.5, 3.0])]
+#[case::one_and_a_half_steps(&[1.0, 10.0, 1.5], &[1.0, 2.5, 4.0, 5.5, 7.0, 8.5, 10.0])]
+fn test_eval_builtin_fractional_range(#[case] args: &[f64], #[case] expected: &[f64]) {
+    let expected = RuntimeValue::Array(Shared::new(range_numbers(expected)));
+    assert_eq!(eval_range(range_numbers(args)), Ok(expected));
+}
+
+#[rstest]
+#[case::nan_start(&[f64::NAN, 1.0], "range arguments must be finite")]
+#[case::infinite_end(&[f64::NEG_INFINITY], "range arguments must be finite")]
+#[case::infinite_step(&[0.0, 1.0, f64::INFINITY], "range arguments must be finite")]
+#[case::size_limit(&[0.0, 1.0, 1e-8], "exceeds maximum allowed size")]
+fn test_eval_builtin_range_rejects_invalid_numbers(#[case] args: &[f64], #[case] reason: &str) {
+    let error = eval_range(range_numbers(args)).unwrap_err();
+    assert!(
+        matches!(&error, Error::Runtime(msg) if msg.contains(reason)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn test_eval_builtin_char_range_rejects_fractional_step() {
+    let args = vec!["a".into(), "d".into(), RuntimeValue::Number(1.5.into())];
+    assert_eq!(
+        eval_range(args),
+        Err(Error::Runtime(
+            "step for character range must be a finite integer".to_string()
+        ))
+    );
+}
+
 #[rstest]
 #[case::excessively_large_range(0, 20_000_000, 1)]
 #[case::negative_step_large_range(100_000_000, 0, -1)]
@@ -6157,6 +6229,27 @@ fn test_count_chars_is_right_wherever_a_non_ascii_char_sits() {
     }
 }
 
+/// A cached index or count must not outlive the content it was built from.
+#[rstest]
+#[case::ascii_to_ascii("a", "b")]
+#[case::ascii_to_wide("a", "é")]
+#[case::wide_to_ascii("é", "a")]
+fn test_cached_lengths_after_appending_to_a_string(#[case] first: &str, #[case] appended: &str) {
+    let mut text = crate::Shared::new(first.repeat(2000));
+    assert_eq!(char_index::char_len(&text), 2000);
+    assert_eq!(char_index::cached_count(&text), 2000);
+
+    for n in 1..=3 {
+        crate::runtime::runtime_value::string_mut(&mut text).push_str(appended);
+        assert_eq!(char_index::char_len(&text), 2000 + n);
+        assert_eq!(char_index::cached_count(&text), 2000 + n);
+        assert_eq!(
+            char_index::char_to_byte(&text, 2000 + n - 1),
+            text.len() - appended.len()
+        );
+    }
+}
+
 proptest::proptest! {
     #[test]
     fn test_count_chars_matches_chars_count(text in "[aあ😀é]{0,400}") {
@@ -6593,4 +6686,50 @@ fn test_del_removes_key_that_was_never_a_source_identifier() {
     let result = eval_builtin(&RuntimeValue::None, &Ident::new("del"), args.into(), &VmEnv::default());
 
     assert_eq!(result.unwrap(), RuntimeValue::new_dict());
+}
+
+#[rstest]
+#[case::at_limit(5, true)]
+#[case::over_limit(4, false)]
+fn test_join_within(#[case] limit: usize, #[case] ok: bool) {
+    let values = [
+        RuntimeValue::from("ab".to_string()),
+        RuntimeValue::from("cd".to_string()),
+    ];
+    assert_eq!(join_within(&values, ",", limit).is_ok(), ok);
+}
+
+#[rstest]
+#[case::at_limit(20, true)]
+#[case::over_limit(19, false)]
+fn test_join_within_nested(#[case] limit: usize, #[case] ok: bool) {
+    let mut dict = DictMap::new();
+    dict.insert("k", RuntimeValue::from("v".to_string()));
+    let values = [RuntimeValue::Array(Shared::new(vec![
+        RuntimeValue::from("ab".to_string()),
+        RuntimeValue::Dict(Shared::new(dict)),
+        RuntimeValue::NONE,
+    ]))];
+
+    let result = join_within(&values, ",", limit);
+
+    assert_eq!(result.is_ok(), ok);
+    if let Ok(joined) = result {
+        assert_eq!(joined, r#"["ab", {"k": "v"}, ]"#);
+    }
+}
+
+#[rstest]
+#[case::grows_to_limit(2, 2, 1, 3, 6, true)]
+#[case::grows_past_limit(2, 2, 1, 3, 5, false)]
+#[case::shrinks_long_input(10, 5, 2, 1, 1, true)]
+fn test_check_replaced_size(
+    #[case] len: usize,
+    #[case] matches: usize,
+    #[case] from: usize,
+    #[case] to: usize,
+    #[case] limit: usize,
+    #[case] ok: bool,
+) {
+    assert_eq!(check_replaced_size(len, matches, from, to, limit).is_ok(), ok);
 }

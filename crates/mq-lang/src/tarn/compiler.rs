@@ -1,5 +1,6 @@
 use super::bytecode::{
-    self, BinaryOp, Chunk, ConstantIndex, OpCode, ParamBinding, ParamShape, PathOp, TryCatchInfo, UpvalueSource,
+    self, BinaryOp, Chunk, ConstantIndex, LiteralDictKey, OpCode, ParamBinding, ParamShape, PathOp, TryCatchInfo,
+    UpvalueSource,
 };
 use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot, UpvalueIdx};
 use super::resolver::FunctionScope;
@@ -3252,6 +3253,7 @@ impl<R: ModuleResolver> Compiler<R> {
             Expr::PathAssign(ident, keys, value) => self.compile_path_assign_expr(ident.name, keys, value),
             Expr::Assign(ident, value) => {
                 if self.compile_add_assign_local(ident.name, value)?
+                    || self.compile_add_chain_assign_local(ident.name, value)?
                     || self.compile_add_assign_upvalue(ident.name, value)?
                     || self.compile_set_assign_local(ident.name, value)?
                 {
@@ -3749,8 +3751,13 @@ impl<R: ModuleResolver> Compiler<R> {
     fn reads_local(&self, node: &Shared<Node>, slot: Slot) -> bool {
         match &node.expr {
             Expr::Ident(_) => self.current_local_slot(node) == Some(slot),
-            Expr::Call(_, args) => args.iter().any(|arg| self.reads_local(arg, slot)),
-            Expr::BinaryOp(_, lhs, rhs) => self.reads_local(lhs, slot) || self.reads_local(rhs, slot),
+            Expr::Call(_, args) | Expr::Array(args) | Expr::Dict(args) => {
+                args.iter().any(|arg| self.reads_local(arg, slot))
+            }
+            Expr::And(operands) | Expr::Or(operands) => operands.iter().any(|operand| self.reads_local(operand, slot)),
+            Expr::BinaryOp(_, lhs, rhs) | Expr::Index(lhs, rhs) => {
+                self.reads_local(lhs, slot) || self.reads_local(rhs, slot)
+            }
             Expr::UnaryOp(_, operand) | Expr::Spread(operand) | Expr::Paren(operand) => self.reads_local(operand, slot),
             _ => false,
         }
@@ -4035,6 +4042,50 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(true)
     }
 
+    fn compile_add_chain_assign_local(&mut self, name: Ident, value: &Shared<Node>) -> CompileResult<bool> {
+        #[cfg(feature = "debugger")]
+        if self.instrument {
+            return Ok(false);
+        }
+
+        const MIN_CHAIN_OPERANDS: usize = 2;
+
+        let mut operands = Vec::new();
+        let mut node = value;
+
+        while let Expr::BinaryOp(ast::BinaryOp::Add, lhs, rhs) = &node.expr {
+            operands.push((node, rhs));
+            node = lhs;
+        }
+
+        if operands.len() < MIN_CHAIN_OPERANDS || !matches!(&node.expr, Expr::Ident(ident) if ident.name == name) {
+            return Ok(false);
+        }
+
+        let Some(Resolved::Local(slot)) = self.resolve(name) else {
+            return Ok(false);
+        };
+
+        if self.scope_mut().is_immutable(slot)
+            || self.is_used_by_nested_function(name)
+            || !operands.iter().all(|(_, operand)| {
+                !matches!(operand.expr, Expr::Literal(Literal::Number(_)))
+                    && self.cannot_run_user_code(operand)
+                    && !self.reads_local(operand, slot)
+            })
+        {
+            return Ok(false);
+        }
+
+        for (add, operand) in operands.into_iter().rev() {
+            self.compile_expr(operand)?;
+            self.current_token_id = add.token_id;
+            self.emit(OpCode::AddAssignLocal(slot));
+        }
+        self.emit(OpCode::GetLocal(Slot::SELF));
+        Ok(true)
+    }
+
     fn compile_add_assign_upvalue(&mut self, name: Ident, value: &Shared<Node>) -> CompileResult<bool> {
         let Expr::BinaryOp(ast::BinaryOp::Add, lhs, rhs) = &value.expr else {
             return Ok(false);
@@ -4292,9 +4343,15 @@ impl<R: ModuleResolver> Compiler<R> {
             } else if let Expr::Array(pair) = &arg.expr
                 && pair.len() == 2
             {
-                self.compile_expr(&pair[0])?;
-                self.compile_expr(&pair[1])?;
-                self.emit(OpCode::DictInsert);
+                if let Expr::Literal(Literal::String(name)) = &pair[0].expr {
+                    self.begin_node(&pair[0]);
+                    self.compile_expr(&pair[1])?;
+                    self.emit(OpCode::DictInsertKey(Box::new(LiteralDictKey::new(&**name))));
+                } else {
+                    self.compile_expr(&pair[0])?;
+                    self.compile_expr(&pair[1])?;
+                    self.emit(OpCode::DictInsert);
+                }
             }
         }
         Ok(())

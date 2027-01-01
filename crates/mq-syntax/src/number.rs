@@ -35,6 +35,46 @@ impl Number {
         self.0 as i64
     }
 
+    /// Returns the value as `i64` if it is an integer in range.
+    pub fn to_i64(self) -> Option<i64> {
+        (self.is_int() && (I64_MIN_F64..I64_MAX_BOUND_F64).contains(&self.0)).then_some(self.0 as i64)
+    }
+
+    /// Returns the value as `usize` if it is an integer in range.
+    pub fn to_usize(self) -> Option<usize> {
+        self.to_i64().and_then(|n| usize::try_from(n).ok())
+    }
+
+    /// Returns the value as `u32` if it is an integer in range.
+    pub fn to_u32(self) -> Option<u32> {
+        self.to_i64().and_then(|n| u32::try_from(n).ok())
+    }
+
+    /// Returns the value as `u8` if it is an integer in range.
+    pub fn to_u8(self) -> Option<u8> {
+        self.to_i64().and_then(|n| u8::try_from(n).ok())
+    }
+
+    /// Truncates toward zero, saturating at the bounds of `i64`. NaN is `None`.
+    pub fn trunc_i64(self) -> Option<i64> {
+        (!self.is_nan()).then_some(self.0 as i64)
+    }
+
+    /// Truncates toward zero, saturating at the bounds of `isize`. NaN is `None`.
+    pub fn trunc_isize(self) -> Option<isize> {
+        (!self.is_nan()).then_some(self.0 as isize)
+    }
+
+    /// Truncates toward zero, saturating at the bounds of `usize`. NaN is `None`.
+    pub fn trunc_usize(self) -> Option<usize> {
+        (!self.is_nan()).then_some(self.0 as usize)
+    }
+
+    /// Truncates toward zero, saturating at the bounds of `u8`. NaN is `None`.
+    pub fn trunc_u8(self) -> Option<u8> {
+        (!self.is_nan()).then_some(self.0 as u8)
+    }
+
     /// Returns `true` if the number is exactly an integer.
     ///
     /// A tiny non-zero value such as `1e-17` is not an integer. NaN and the infinities are not
@@ -500,5 +540,17 @@ mod tests {
             abs_num.value(),
             expected
         );
+    }
+
+    #[rstest]
+    #[case(3.0, Some(3), Some(3))]
+    #[case(1.5, None, Some(1))]
+    #[case(-1.5, None, Some(-1))]
+    #[case(f64::NAN, None, None)]
+    #[case(f64::INFINITY, None, Some(i64::MAX))]
+    #[case(9223372036854775808.0, None, Some(i64::MAX))]
+    fn test_integer_conversions(#[case] value: f64, #[case] exact: Option<i64>, #[case] truncated: Option<i64>) {
+        assert_eq!(Number::new(value).to_i64(), exact);
+        assert_eq!(Number::new(value).trunc_i64(), truncated);
     }
 }

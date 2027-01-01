@@ -27,6 +27,10 @@ pub enum RuleId {
     DeprecatedFunctionCall,
     /// A match arm with a pattern already matched earlier.
     DuplicateMatchArm,
+    /// A zero-argument function used as a value without `()`.
+    UncalledFunction,
+    /// A dict literal with the same key more than once.
+    DuplicateDictKey,
     /// A module imported more than once.
     DuplicateImport,
     /// A variable that shadows one from an outer scope.
@@ -101,6 +105,8 @@ impl RuleId {
         RuleId::InfiniteLoop,
         RuleId::DeprecatedFunctionCall,
         RuleId::DuplicateMatchArm,
+        RuleId::DuplicateDictKey,
+        RuleId::UncalledFunction,
         RuleId::DuplicateImport,
         RuleId::ShadowVariable,
         RuleId::MissingElseInExpr,
@@ -142,6 +148,8 @@ impl RuleId {
             RuleId::UnreachableCode => "unreachable_code",
             RuleId::InfiniteLoop => "infinite_loop",
             RuleId::DuplicateMatchArm => "duplicate_match_arm",
+            RuleId::DuplicateDictKey => "duplicate_dict_key",
+            RuleId::UncalledFunction => "uncalled_function",
             RuleId::DuplicateImport => "duplicate_import",
             RuleId::DeprecatedFunctionCall => "deprecated_function_call",
             RuleId::ShadowVariable => "shadow_variable",
@@ -228,8 +236,18 @@ pub enum LintMessage {
         /// The duplicated pattern text.
         pattern: String,
     },
+    /// A dict literal with the same key more than once.
+    DuplicateDictKey {
+        /// The repeated key.
+        key: String,
+    },
     /// A module imported more than once.
     DuplicateImport {
+        /// Name of the offending item.
+        name: String,
+    },
+    /// A zero-argument function used as a value without `()`.
+    UncalledFunction {
         /// Name of the offending item.
         name: String,
     },
@@ -398,6 +416,8 @@ impl LintMessage {
             LintMessage::UnreachableCode { .. } => RuleId::UnreachableCode,
             LintMessage::InfiniteLoop => RuleId::InfiniteLoop,
             LintMessage::DuplicateMatchArm { .. } => RuleId::DuplicateMatchArm,
+            LintMessage::DuplicateDictKey { .. } => RuleId::DuplicateDictKey,
+            LintMessage::UncalledFunction { .. } => RuleId::UncalledFunction,
             LintMessage::DuplicateImport { .. } => RuleId::DuplicateImport,
             LintMessage::DeprecatedFunctionCall { .. } => RuleId::DeprecatedFunctionCall,
             LintMessage::ShadowVariable { .. } => RuleId::ShadowVariable,
@@ -448,6 +468,10 @@ impl LintMessage {
             LintMessage::DuplicateMatchArm { .. } => {
                 Some("remove or merge this arm with the earlier identical pattern".to_string())
             }
+            LintMessage::DuplicateDictKey { .. } => {
+                Some("only the last value is kept; remove or rename one of the keys".to_string())
+            }
+            LintMessage::UncalledFunction { name } => Some(format!("write `{name}()` to call it")),
             LintMessage::DuplicateImport { .. } => {
                 Some("remove or merge this import with the earlier identical pattern".to_string())
             }
@@ -552,6 +576,8 @@ impl fmt::Display for LintMessage {
             LintMessage::UnreachableCode { keyword } => write!(f, "unreachable code after `{keyword}`"),
             LintMessage::InfiniteLoop => write!(f, "loop without `break` may run forever"),
             LintMessage::DuplicateMatchArm { pattern } => write!(f, "duplicate match arm pattern `{pattern}`"),
+            LintMessage::DuplicateDictKey { key } => write!(f, "duplicate dict key `{key}`"),
+            LintMessage::UncalledFunction { name } => write!(f, "function `{name}` is used as a value, not called"),
             LintMessage::DuplicateImport { name } => write!(f, "duplicate import of module `{name}`"),
             LintMessage::DeprecatedFunctionCall { name } => {
                 write!(f, "call to deprecated function `{name}`")
