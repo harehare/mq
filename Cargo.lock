@@ -2552,8 +2552,10 @@ dependencies = [
 name = "mq-macros"
 version = "0.12.0"
 dependencies = [
+ "mq-syntax",
  "proc-macro2",
  "quote",
+ "rstest",
  "syn 3.0.10",
 ]
 

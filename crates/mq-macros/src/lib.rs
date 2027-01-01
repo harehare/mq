@@ -1,4 +1,6 @@
-//! Procedural macros for registering native mq builtins.
+//! Procedural macros for mq builtins.
+
+mod definitions;
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
@@ -9,6 +11,37 @@ use syn::{
     parse_macro_input,
     punctuated::Punctuated,
 };
+
+/// Expands to the `(name, start, end, line)` of every `def` in an mq file, as a
+/// `&[(&str, usize, usize, u32)]`. The path is relative to the crate's manifest directory.
+#[proc_macro]
+pub fn definition_spans(input: TokenStream) -> TokenStream {
+    let path = parse_macro_input!(input as LitStr);
+    let error = |message: String| syn::Error::new(path.span(), message).to_compile_error().into();
+
+    let full_path = match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(directory) => format!("{directory}/{}", path.value()),
+        Err(e) => return error(format!("CARGO_MANIFEST_DIR: {e}")),
+    };
+    let source = match std::fs::read_to_string(&full_path) {
+        Ok(source) => source,
+        Err(e) => return error(format!("{full_path}: {e}")),
+    };
+    let definitions = match definitions::definitions(&source) {
+        Ok(definitions) => definitions,
+        Err(e) => return error(format!("{full_path}: {e}")),
+    };
+    let spans = definitions
+        .iter()
+        .map(|definitions::Definition { name, start, end, line }| quote!((#name, #start, #end, #line)));
+
+    // `include_str!` makes the crate rebuild when the file changes.
+    quote!({
+        const _: &str = include_str!(#full_path);
+        &[#(#spans),*]
+    })
+    .into()
+}
 
 /// Defines a builtin function and creates the corresponding `LazyLock<BuiltinFunction>` static.
 ///

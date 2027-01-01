@@ -1,6 +1,6 @@
 <h1 align="center">mq-macros</h1>
 
-Procedural macros that register the native builtins of [mq](https://github.com/harehare/mq). It is an implementation detail of `mq-lang` and is published only because `mq-lang` depends on it. The API is not meant for other crates and may change without notice.
+Procedural macros for the builtins of [mq](https://github.com/harehare/mq). It is an implementation detail of `mq-lang` and is published only because `mq-lang` depends on it. The API is not meant for other crates and may change without notice.
 
 ## Macros
 
@@ -25,6 +25,10 @@ fn halt_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
     }
 }
 ```
+
+### `definition_spans!("file.mq")`
+
+Parses an mq file at compile time and expands to the `(name, start, end, line)` of every `def` in it, so each one can be parsed on its own at run time. The path is relative to the manifest directory of the calling crate. Anything but `def` at the top level is a compile error.
 
 ### `builtin_dispatch! { ... }`
 

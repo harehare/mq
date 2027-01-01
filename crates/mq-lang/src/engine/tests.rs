@@ -655,8 +655,10 @@ fn test_eval_frees_query_tokens() {
 fn test_eval_frees_tokens_of_modules_it_imports() {
     let mut engine = DefaultEngine::default();
     engine.load_builtin_module();
-    let tokens = token_count(&engine);
     let query = r#"import "csv" | csv::csv_parse("a,b\n1,2", true) | len()"#;
+    // The first run parses the builtin functions it needs, which stay in the engine's arena.
+    engine.eval(query, null_input().into_iter()).unwrap();
+    let tokens = token_count(&engine);
     for _ in 0..2 {
         let result = engine.eval(query, null_input().into_iter()).unwrap();
         assert_eq!(result.values(), &[1.into()]);

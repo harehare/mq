@@ -1,3 +1,4 @@
+pub(crate) mod builtin;
 pub mod error;
 pub mod resolver;
 
@@ -12,23 +13,10 @@ use crate::{
         error::ModuleError,
         resolver::{DefaultModuleResolver, ModuleResolver},
     },
-    root_token_arena,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
-use std::{borrow::Cow, cell::RefCell, path::PathBuf, sync::LazyLock};
-
-use crate::Token;
-
-struct BuiltinCache {
-    /// Every token of the pristine arena, starting with its dummy EOF token.
-    tokens: Shared<Vec<Token>>,
-    module: Module,
-}
-
-thread_local! {
-    static BUILTIN_CACHE: RefCell<Option<BuiltinCache>> = const { RefCell::new(None) };
-}
+use std::{borrow::Cow, path::PathBuf, sync::LazyLock};
 
 pub use mq_syntax::ModuleId;
 use mq_syntax::ModuleName;
@@ -111,9 +99,9 @@ pub struct ModuleLoader<T: ModuleResolver = DefaultModuleResolver> {
     /// The id registered for each `.mqc` module name and source.
     #[cfg(feature = "mqc")]
     precompiled_ids: FxHashMap<(SmolStr, Shared<str>), ModuleId>,
-    /// Parsed builtin AST tied to the token arena it was created in, shared by derived loaders.
-    builtin_module_cache: Option<(TokenArena, Shared<Module>)>,
-    /// Replaces `builtin.mq` when set; parsed per loader and never cached across loaders.
+    /// Builtin functions parsed so far, shared by derived loaders.
+    builtins: Option<Shared<SharedCell<builtin::BuiltinStore>>>,
+    /// Replaces `builtin.mq` when set.
     #[cfg(feature = "custom-builtin")]
     builtin_source: Option<Shared<str>>,
     /// Parsed `Module`s, so `reload_cached` can reuse an AST already parsed by this loader
@@ -215,7 +203,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             precompiled_sources: FxHashMap::default(),
             #[cfg(feature = "mqc")]
             precompiled_ids: FxHashMap::default(),
-            builtin_module_cache: None,
+            builtins: None,
             #[cfg(feature = "custom-builtin")]
             builtin_source: None,
             module_ast_cache: FxHashMap::default(),
@@ -245,7 +233,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             precompiled_sources: FxHashMap::default(),
             #[cfg(feature = "mqc")]
             precompiled_ids: FxHashMap::default(),
-            builtin_module_cache: self.builtin_module_cache.clone(),
+            builtins: self.builtins.clone(),
             #[cfg(feature = "custom-builtin")]
             builtin_source: self.builtin_source.clone(),
             module_ast_cache: FxHashMap::default(),
@@ -432,6 +420,15 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     pub(crate) fn reload_cached(&mut self, module_path: &str, token_arena: TokenArena) -> Result<Module, ModuleError> {
         // Already parsed by this same loader (e.g. a prelude pre-pass ran ahead of the real
         // compile): reuse that AST instead of reparsing the cached source from scratch.
+        if module_path == Module::BUILTIN_MODULE && self.builtins.is_some() {
+            return Ok(Module {
+                name: Module::BUILTIN_MODULE.to_string(),
+                functions: self.builtin_functions(None)?,
+                modules: Default::default(),
+                vars: Default::default(),
+            });
+        }
+
         let module_id = self.peek_module_id_of(module_path);
         if let Some(module) = self.module_ast_cache.get(&module_id) {
             return Ok(module.clone());
@@ -551,97 +548,6 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     #[cfg(feature = "custom-builtin")]
     pub fn set_builtin_source(&mut self, source: impl Into<Shared<str>>) {
         self.builtin_source = Some(source.into());
-    }
-
-    pub(crate) fn load_builtin(&mut self, token_arena: TokenArena) -> Result<Module, ModuleError> {
-        // The builtin module outlives any one query, so its tokens stay in the engine's arena.
-        let token_arena = root_token_arena(&token_arena);
-        if self.is_loaded(Module::BUILTIN_MODULE) {
-            return Err(ModuleError::AlreadyLoaded(Cow::Borrowed(Module::BUILTIN_MODULE)));
-        }
-
-        if let Some((cached_arena, module)) = &self.builtin_module_cache
-            && Shared::ptr_eq(cached_arena, &token_arena)
-        {
-            let module_id = self.module_id_of(Module::BUILTIN_MODULE);
-            self.loaded_modules.insert(module_id);
-            return Ok(Module::clone(module));
-        }
-
-        #[cfg(feature = "custom-builtin")]
-        if let Some(source) = self.builtin_source.clone() {
-            let module = self.load(Module::BUILTIN_MODULE, &source, Shared::clone(&token_arena))?;
-            self.builtin_module_cache = Some((token_arena, Shared::new(module.clone())));
-            return Ok(module);
-        }
-
-        // Cache is only valid when both arenas are in their initial state (builtin
-        // module_id == 1, tokens right after the dummy EOF) and the arena's only token is the
-        // cache's first token. Fall back to full parse otherwise.
-        let builtin_id_is_one = self.peek_module_id_of(Module::BUILTIN_MODULE) == 1.into();
-        let pristine = self.loaded_modules.len() == 1 && builtin_id_is_one && {
-            #[cfg(not(feature = "sync"))]
-            {
-                token_arena.borrow().len() == 1
-            }
-            #[cfg(feature = "sync")]
-            {
-                token_arena.read().unwrap().len() == 1
-            }
-        };
-
-        if pristine {
-            let cached = BUILTIN_CACHE.with(|cache| {
-                cache
-                    .borrow()
-                    .as_ref()
-                    .map(|cache| (Shared::clone(&cache.tokens), cache.module.clone()))
-            });
-
-            let cached = cached.filter(|(tokens, _)| {
-                #[cfg(not(feature = "sync"))]
-                let arena = token_arena.borrow();
-                #[cfg(feature = "sync")]
-                let arena = token_arena.read().unwrap();
-                arena.iter().eq(tokens.first())
-            });
-
-            if let Some((tokens, module)) = cached {
-                {
-                    #[cfg(not(feature = "sync"))]
-                    let mut arena = token_arena.borrow_mut();
-                    #[cfg(feature = "sync")]
-                    let mut arena = token_arena.write().unwrap();
-                    *arena = Arena::with_base(Shared::clone(&tokens));
-                }
-                let module_id = self.module_id_of(Module::BUILTIN_MODULE);
-                self.loaded_modules.insert(module_id);
-                self.builtin_module_cache = Some((token_arena, Shared::new(module.clone())));
-                return Ok(module);
-            }
-        }
-
-        let module = self.load(Module::BUILTIN_MODULE, BUILTIN_FILE, Shared::clone(&token_arena))?;
-        self.builtin_module_cache = Some((Shared::clone(&token_arena), Shared::new(module.clone())));
-
-        if pristine {
-            let tokens = {
-                #[cfg(not(feature = "sync"))]
-                let arena = token_arena.borrow();
-                #[cfg(feature = "sync")]
-                let arena = token_arena.read().unwrap();
-                Shared::new(arena.to_vec())
-            };
-
-            BUILTIN_CACHE.with(|cache| {
-                *cache.borrow_mut() = Some(BuiltinCache {
-                    tokens,
-                    module: module.clone(),
-                });
-            });
-        }
-
-        Ok(module)
     }
 
     /// Source code of the module, using the stored top-level source for the top-level module.
@@ -775,7 +681,6 @@ mod tests {
     }
 
     /// Arena that mirrors the engine's initial state: one dummy EOF token at index 0.
-    /// Required to exercise the "pristine" cache path in `load_builtin`.
     #[fixture]
     fn pristine_token_arena() -> Shared<SharedCell<crate::arena::Arena<Token>>> {
         let arena = Shared::new(SharedCell::new(crate::arena::Arena::new(2048)));
@@ -893,144 +798,6 @@ mod tests {
         assert!(md_content.contains("def doc("));
     }
 
-    #[test]
-    fn test_load_builtin_idempotent() {
-        let token_arena = token_arena();
-        let mut loader = ModuleLoader::new(DefaultModuleResolver::default());
-        assert!(loader.load_builtin(Shared::clone(&token_arena)).is_ok());
-        // Second call on the same loader must return AlreadyLoaded, not corrupt state.
-        assert!(matches!(
-            loader.load_builtin(Shared::clone(&token_arena)),
-            Err(ModuleError::AlreadyLoaded(_))
-        ));
-    }
-
-    #[test]
-    fn test_load_builtin_reuses_ast_for_the_same_token_arena() {
-        let token_arena = token_arena();
-        let mut loader = ModuleLoader::new(DefaultModuleResolver::default());
-        let original = loader.load_builtin(Shared::clone(&token_arena)).unwrap();
-        #[cfg(not(feature = "sync"))]
-        let token_count = token_arena.borrow().len();
-        #[cfg(feature = "sync")]
-        let token_count = token_arena.read().unwrap().len();
-
-        let mut reused_loader = loader.with_same_resolver();
-        let reused = reused_loader.load_builtin(Shared::clone(&token_arena)).unwrap();
-
-        #[cfg(not(feature = "sync"))]
-        assert_eq!(token_arena.borrow().len(), token_count);
-        #[cfg(feature = "sync")]
-        assert_eq!(token_arena.read().unwrap().len(), token_count);
-        assert_eq!(reused, original);
-    }
-
-    #[test]
-    fn test_load_builtin_non_pristine_falls_back_to_parse() {
-        // Load another module first so the arenas are no longer in their initial state.
-        let token_arena = token_arena();
-        let mut loader = ModuleLoader::new(DefaultModuleResolver::default());
-        loader
-            .load("other", "def dummy(): 1;", Shared::clone(&token_arena))
-            .expect("should load other module");
-
-        // load_builtin must still succeed even though the arenas are non-pristine.
-        let result = loader.load_builtin(Shared::clone(&token_arena));
-        assert!(result.is_ok(), "load_builtin failed on non-pristine state: {result:?}");
-
-        let module = result.unwrap();
-        assert_eq!(module.name, Module::BUILTIN_MODULE);
-    }
-
-    /// Token arena size must be the same whether the builtin module was loaded from a fresh
-    /// parse or replayed from the thread-local cache.
-    #[rstest]
-    fn test_load_builtin_cache_arena_size_consistent(
-        pristine_token_arena: Shared<SharedCell<crate::arena::Arena<Token>>>,
-    ) {
-        let arena1 = pristine_token_arena;
-        let mut loader1 = ModuleLoader::new(DefaultModuleResolver::default());
-        loader1.load_builtin(Shared::clone(&arena1)).unwrap();
-        #[cfg(not(feature = "sync"))]
-        let size1 = arena1.borrow().len();
-        #[cfg(feature = "sync")]
-        let size1 = arena1.read().unwrap().len();
-
-        let arena2 = Shared::new(SharedCell::new(crate::arena::Arena::new(2048)));
-        token_alloc(
-            &arena2,
-            Token {
-                kind: TokenKind::Eof,
-                range: Range::default(),
-                module_id: Module::TOP_LEVEL_MODULE_ID,
-            },
-        );
-        let mut loader2 = ModuleLoader::new(DefaultModuleResolver::default());
-        loader2.load_builtin(Shared::clone(&arena2)).unwrap();
-        #[cfg(not(feature = "sync"))]
-        let size2 = arena2.borrow().len();
-        #[cfg(feature = "sync")]
-        let size2 = arena2.read().unwrap().len();
-
-        assert_eq!(size1, size2, "arena size must match between cache and fresh parse");
-        assert!(size1 > 1, "builtin tokens must be added to the arena");
-    }
-
-    /// An arena whose only token differs from the cached first token must keep that token.
-    #[rstest]
-    fn test_load_builtin_cache_skipped_when_first_token_differs(
-        pristine_token_arena: Shared<SharedCell<crate::arena::Arena<Token>>>,
-    ) {
-        let mut loader1 = ModuleLoader::new(DefaultModuleResolver::default());
-        loader1.load_builtin(pristine_token_arena).unwrap();
-
-        let custom = Token {
-            kind: TokenKind::Eof,
-            range: Range {
-                start: crate::Position { line: 7, column: 3 },
-                end: crate::Position { line: 7, column: 3 },
-            },
-            module_id: Module::TOP_LEVEL_MODULE_ID,
-        };
-        let arena = Shared::new(SharedCell::new(crate::arena::Arena::new(2048)));
-        token_alloc(&arena, custom.clone());
-        let mut loader2 = ModuleLoader::new(DefaultModuleResolver::default());
-        loader2.load_builtin(Shared::clone(&arena)).unwrap();
-
-        #[cfg(not(feature = "sync"))]
-        let arena = arena.borrow();
-        #[cfg(feature = "sync")]
-        let arena = arena.read().unwrap();
-        assert_eq!(arena.iter().next(), Some(&custom));
-        assert!(arena.len() > 1, "builtin tokens must be added to the arena");
-    }
-
-    /// The module returned from cache must have the same function/var counts as a fresh parse.
-    #[rstest]
-    fn test_load_builtin_cache_module_counts_consistent(
-        pristine_token_arena: Shared<SharedCell<crate::arena::Arena<Token>>>,
-    ) {
-        let mut loader1 = ModuleLoader::new(DefaultModuleResolver::default());
-        let module1 = loader1.load_builtin(pristine_token_arena).unwrap();
-
-        let arena2 = Shared::new(SharedCell::new(crate::arena::Arena::new(2048)));
-        token_alloc(
-            &arena2,
-            Token {
-                kind: TokenKind::Eof,
-                range: Range::default(),
-                module_id: Module::TOP_LEVEL_MODULE_ID,
-            },
-        );
-        let mut loader2 = ModuleLoader::new(DefaultModuleResolver::default());
-        let module2 = loader2.load_builtin(arena2).unwrap();
-
-        assert_eq!(module1.name, module2.name);
-        assert_eq!(module1.functions.len(), module2.functions.len());
-        assert_eq!(module1.vars.len(), module2.vars.len());
-        assert_eq!(module1.modules.len(), module2.modules.len());
-    }
-
     #[rstest]
     fn test_module_ids_are_shared_with_derived_loaders(
         pristine_token_arena: Shared<SharedCell<crate::arena::Arena<Token>>>,
@@ -1074,54 +841,6 @@ mod tests {
         let id = child.peek_module_id_of("broken");
         assert_eq!(parent.module_name(id), "broken");
         assert_eq!(parent.module_file_name(id), "broken.mq");
-    }
-
-    /// After load_builtin, the builtin module must be registered at loaded_modules index 1
-    /// (TOP_LEVEL_MODULE is always 0).
-    #[rstest]
-    fn test_load_builtin_module_registered_at_id_one(
-        pristine_token_arena: Shared<SharedCell<crate::arena::Arena<Token>>>,
-    ) {
-        let mut loader = ModuleLoader::new(DefaultModuleResolver::default());
-        loader.load_builtin(pristine_token_arena).unwrap();
-
-        assert_eq!(loader.loaded_modules.len(), 2);
-        assert!(loader.is_loaded(Module::BUILTIN_MODULE));
-    }
-
-    /// All tokens injected from cache must carry module_id == 1 (BUILTIN_MODULE_ID),
-    /// so that error diagnostics resolve to the builtin source file rather than garbage.
-    #[rstest]
-    fn test_load_builtin_cache_tokens_have_builtin_module_id(
-        pristine_token_arena: Shared<SharedCell<crate::arena::Arena<Token>>>,
-    ) {
-        let mut loader1 = ModuleLoader::new(DefaultModuleResolver::default());
-        loader1.load_builtin(pristine_token_arena).unwrap();
-
-        // Second pristine load: this is the cache-hit path.
-        let arena2 = Shared::new(SharedCell::new(crate::arena::Arena::new(2048)));
-        token_alloc(
-            &arena2,
-            Token {
-                kind: TokenKind::Eof,
-                range: Range::default(),
-                module_id: Module::TOP_LEVEL_MODULE_ID,
-            },
-        );
-        let mut loader2 = ModuleLoader::new(DefaultModuleResolver::default());
-        loader2.load_builtin(Shared::clone(&arena2)).unwrap();
-
-        let builtin_module_id: crate::ModuleId = 1.into();
-        #[cfg(not(feature = "sync"))]
-        let arena = arena2.borrow();
-        #[cfg(feature = "sync")]
-        let arena = arena2.read().unwrap();
-        for token in arena.iter().skip(1) {
-            assert_eq!(
-                token.module_id, builtin_module_id,
-                "cached builtin token must have BUILTIN_MODULE_ID"
-            );
-        }
     }
 
     #[cfg(feature = "http-import")]
