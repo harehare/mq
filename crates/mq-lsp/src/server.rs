@@ -156,7 +156,7 @@ impl LanguageServer for Backend {
 
         Ok(Some(ls_types::SemanticTokensResult::Tokens(ls_types::SemanticTokens {
             result_id: None,
-            data: semantic_tokens::response(Arc::clone(&self.hir), to_url(&uri)?),
+            data: self.semantic_tokens(&uri)?,
         })))
     }
 
@@ -169,7 +169,7 @@ impl LanguageServer for Backend {
         Ok(Some(ls_types::SemanticTokensRangeResult::Tokens(
             ls_types::SemanticTokens {
                 result_id: None,
-                data: semantic_tokens::response(Arc::clone(&self.hir), to_url(&url)?),
+                data: self.semantic_tokens(&url)?,
             },
         )))
     }
@@ -626,6 +626,17 @@ impl LanguageServer for Backend {
 }
 
 impl Backend {
+    fn semantic_tokens(&self, uri: &ls_types::Uri) -> jsonrpc::Result<Vec<ls_types::SemanticToken>> {
+        let url = to_url(uri)?;
+        let snapshot = self.documents.get(&url.to_string()).map(|s| Arc::clone(s.value()));
+
+        Ok(semantic_tokens::response(
+            Arc::clone(&self.hir),
+            url,
+            snapshot.as_ref().map(|snapshot| &snapshot.lines),
+        ))
+    }
+
     /// Records `version` and returns whether it is newer than the one already seen.
     fn accept_version(&self, uri: &Url, version: i32) -> bool {
         let mut latest = self.versions.entry(uri.to_string()).or_insert(version);

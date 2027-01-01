@@ -6,7 +6,9 @@ use itertools::Itertools;
 use tower_lsp_server::ls_types::{self, SemanticToken, SemanticTokenModifier, SemanticTokenType};
 use url::Url;
 
-pub(crate) fn response(hir: Arc<RwLock<mq_hir::Hir>>, url: Url) -> Vec<SemanticToken> {
+use crate::position::{LineIndex, lsp_range};
+
+pub(crate) fn response(hir: Arc<RwLock<mq_hir::Hir>>, url: Url, lines: Option<&LineIndex>) -> Vec<SemanticToken> {
     let mut pre_line = 0;
     let mut pre_start = 0;
 
@@ -21,8 +23,10 @@ pub(crate) fn response(hir: Arc<RwLock<mq_hir::Hir>>, url: Url) -> Vec<SemanticT
     for symbol in symbols.into_iter().sorted_by_key(|symbol| symbol.source.text_range) {
         for (range, _) in &symbol.doc {
             let line = range.start.line - 1_u32;
-            let start = range.start.column - 2;
-            let length = (range.end.column - 1) - (range.start.column - 2);
+            let range = lsp_range(lines, *range);
+            // The doc range starts after the `#`, which is one UTF-16 unit.
+            let start = range.start.character - 1;
+            let length = range.end.character - start;
             let token_type = token_type(ls_types::SemanticTokenType::COMMENT);
 
             if line.checked_sub(pre_line).is_none() {
@@ -44,13 +48,18 @@ pub(crate) fn response(hir: Arc<RwLock<mq_hir::Hir>>, url: Url) -> Vec<SemanticT
             });
         }
 
-        if let Some(range) = &symbol.source.text_range {
-            let line = range.start.line - 1_u32;
-            let start = range.start.column - 1;
+        if let Some(text_range) = &symbol.source.text_range {
+            let range = lsp_range(lines, *text_range);
+            let line = range.start.line;
+            let start = range.start.character;
             let length = if range.start.line == range.end.line {
-                (range.end.column - 1) - (range.start.column - 1)
+                range.end.character - range.start.character
             } else {
-                symbol.value.as_ref().map(|name| name.len()).unwrap_or_default() as u32
+                symbol
+                    .value
+                    .as_ref()
+                    .map(|name| name.encode_utf16().count())
+                    .unwrap_or_default() as u32
             };
             let token_type = match symbol.kind {
                 mq_hir::SymbolKind::Argument => token_type(ls_types::SemanticTokenType::PARAMETER),
@@ -166,6 +175,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_response_uses_utf16_columns_after_non_bmp_characters() {
+        let url = Url::parse("file:///test.mq").unwrap();
+        let mut hir = mq_hir::Hir::default();
+        let code = "\"😀\" | upcase(\"a\")";
+        hir.add_code(Some(url.clone()), code);
+        let lines = LineIndex::new(Arc::new(code.to_string()));
+
+        let tokens = response(Arc::new(RwLock::new(hir)), url, Some(&lines));
+
+        // `"😀"` is 4 UTF-16 units (3 characters), so `upcase` starts at column 7.
+        let starts: Vec<u32> = tokens
+            .iter()
+            .scan(0, |start, token| {
+                *start += token.delta_start;
+                Some(*start)
+            })
+            .collect();
+        assert_eq!(tokens[0].length, 4);
+        assert!(starts.contains(&7), "{starts:?}");
+    }
+
+    #[test]
     fn test_token_type() {
         assert_eq!(token_type(SemanticTokenType::KEYWORD), 2);
         assert_eq!(token_type(SemanticTokenType::STRING), 9);
@@ -185,7 +216,7 @@ mod tests {
         let hir = Arc::new(RwLock::new(mq_hir::Hir::default()));
         let url = Url::parse("file:///test.mq").unwrap();
 
-        let tokens = response(hir, url);
+        let tokens = response(hir, url, None);
         assert!(tokens.is_empty());
     }
 
@@ -200,7 +231,7 @@ mod tests {
         );
 
         let hir = Arc::new(RwLock::new(hir));
-        let tokens = response(hir, url);
+        let tokens = response(hir, url, None);
 
         assert_eq!(tokens.len(), 22);
     }
@@ -213,7 +244,7 @@ mod tests {
         hir.add_code(Some(url.clone()), "# This is a comment\ndef func1(): 1;");
 
         let hir = Arc::new(RwLock::new(hir));
-        let tokens = response(hir, url);
+        let tokens = response(hir, url, None);
 
         assert_eq!(tokens.len(), 4);
 
@@ -236,7 +267,7 @@ mod tests {
         );
 
         let hir = Arc::new(RwLock::new(hir));
-        let tokens = response(hir, url);
+        let tokens = response(hir, url, None);
 
         // Should have tokens for comment and function definition
         assert!(tokens.len() >= 2, "Should have at least comment and function tokens");
