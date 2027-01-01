@@ -3279,7 +3279,7 @@ def human_bytes(n):
   | let exponent = if (abs_n < base): 0 else: min(floor(log10(abs_n) / log10(base)), len(units) - 1)
   | let value = abs_n / pow(base, exponent)
   | let rounded = round(value * 10) / 10
-  | sign + to_string(rounded) + units[exponent]
+  | if (rounded >= base && exponent < len(units) - 1): sign + "1" + units[exponent + 1] else: sign + to_string(rounded) + units[exponent]
 end
 
 # Formats a byte count as a human-readable binary (IEC, 1024-based) string
@@ -3301,7 +3301,7 @@ def human_size(n):
   | let exponent = if (abs_n < base): 0 else: min(floor(log10(abs_n) / log10(base)), len(units) - 1)
   | let value = abs_n / pow(base, exponent)
   | let rounded = round(value * 10) / 10
-  | sign + to_string(rounded) + units[exponent]
+  | if (rounded >= base && exponent < len(units) - 1): sign + "1" + units[exponent + 1] else: sign + to_string(rounded) + units[exponent]
 end
 
 # Returns the product of the numbers in an array.
