@@ -99,6 +99,12 @@ impl Ident {
         interner_read().get(s).map(Self)
     }
 
+    /// Orders two identifiers by their strings. `Ord` orders them by when they were interned.
+    pub fn cmp_str(self, other: Self) -> std::cmp::Ordering {
+        let interner = interner_read();
+        interner.resolve(self.0).cmp(&interner.resolve(other.0))
+    }
+
     /// Resolves the identifier and passes it to a callback function.
     ///
     /// Use this instead of `to_string()` when the string does not need to be owned.
