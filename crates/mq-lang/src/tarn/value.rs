@@ -34,6 +34,17 @@ pub(crate) enum StackValue {
     NestedWeakCoroutine(Box<RuntimeValue>),
 }
 
+/// Drops a value, skipping the out-of-line drop glue for variants that own nothing.
+#[inline(always)]
+pub(crate) fn release_value(value: RuntimeValue) {
+    if matches!(
+        value,
+        RuntimeValue::Number(_) | RuntimeValue::Boolean(_) | RuntimeValue::None
+    ) {
+        std::mem::forget(value);
+    }
+}
+
 impl StackValue {
     /// Drops the value, skipping the out-of-line drop glue for variants that own nothing.
     #[inline(always)]
@@ -548,8 +559,8 @@ impl<'a> LocalsMut<'a> {
             return Err("ForeachNext has invalid loop state");
         };
         *index = Number::new(index_value + 1.0);
-        slots[value_slot.index()] = StackValue::Value(value.clone());
-        slots[self_slot.index()] = StackValue::Value(value);
+        StackValue::overwrite(&mut slots[value_slot.index()], StackValue::Value(value.clone()));
+        StackValue::overwrite(&mut slots[self_slot.index()], StackValue::Value(value));
         Ok(true)
     }
 
