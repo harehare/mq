@@ -2005,6 +2005,35 @@ fn test_smart_extraction_falls_back_to_full_document() {
     assert!(md.contains("Body content"));
 }
 
+#[rstest]
+#[case::caption_without_thead(
+    "<table><caption>Cap</caption><tr><th>a</th></tr><tr><td>1</td></tr></table>",
+    "Cap\n\n| a |\n|---|\n| 1 |"
+)]
+#[case::colgroup_without_thead(
+    "<table><colgroup><col></colgroup><tr><th>a</th></tr><tr><td>1</td></tr></table>",
+    "| a |\n|---|\n| 1 |"
+)]
+#[case::whitespace_around_rows(
+    "<table>\n<tbody>\n<tr>\n<th>a</th>\n</tr>\n<tr>\n<td>1</td>\n</tr>\n</tbody>\n</table>",
+    "| a |\n|---|\n| 1 |"
+)]
+#[case::two_header_rows(
+    "<table><thead><tr><th rowspan=\"2\">n</th><th>x</th></tr><tr><th>y</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+    "| n | x |\n|---|---|\n| n | y |\n| 1 | 2 |"
+)]
+#[case::empty_sections_first(
+    "<table><thead></thead><tbody></tbody><tbody><tr><td>1</td></tr></tbody></table>",
+    "| 1 |\n|---|"
+)]
+#[case::tfoot_first(
+    "<table><tfoot><tr><td>sum</td></tr></tfoot><tbody><tr><th>a</th></tr><tr><td>1</td></tr></tbody></table>",
+    "| a |\n|---|\n| 1 |\n| sum |"
+)]
+fn test_table_keeps_each_row_once(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+}
+
 #[test]
 fn test_html_comment_stripped() {
     // HTML comments are stripped from the Markdown output.

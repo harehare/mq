@@ -313,8 +313,11 @@ fn fenced_blocks_to_code_spans(md: &str) -> String {
 }
 
 /// Extracts a header row's cells, padding `colspan` with empty cells (alignment repeated) so
-/// header and body column counts match.
-fn expand_header_row_cells(tr_element: &HtmlElement) -> miette::Result<(Vec<String>, Vec<Alignment>)> {
+/// header and body column counts match, and carrying `rowspan` content into `rowspan_carry`.
+fn expand_header_row_cells(
+    tr_element: &HtmlElement,
+    rowspan_carry: &mut FxHashMap<usize, (String, usize)>,
+) -> miette::Result<(Vec<String>, Vec<Alignment>)> {
     let mut cells = Vec::new();
     let mut alignments = Vec::new();
     for cell_node in &tr_element.children {
@@ -325,9 +328,14 @@ fn expand_header_row_cells(tr_element: &HtmlElement) -> miette::Result<(Vec<Stri
             let content = escape_table_cell_content(cell_content.trim());
             let alignment = get_cell_alignment(cell_element);
             let colspan = get_span_attr(cell_element, "colspan");
+            let rowspan = get_span_attr(cell_element, "rowspan");
             for i in 0..colspan {
                 // Spanned columns are left empty so the content isn't duplicated.
-                cells.push(if i == 0 { content.clone() } else { String::new() });
+                let cell = if i == 0 { content.clone() } else { String::new() };
+                if rowspan > 1 {
+                    rowspan_carry.insert(cells.len(), (cell.clone(), rowspan - 1));
+                }
+                cells.push(cell);
                 alignments.push(alignment);
             }
         }
@@ -422,19 +430,18 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
         }
     }
 
-    // tfoot rows aren't representable separately in markdown tables; append as trailing body rows.
-    let mut rows = section_rows(table_element, "tbody").chain(section_rows(table_element, "tfoot"));
-    // Without a header row, the first row takes its place and is consumed here.
-    let Some(header_row) = section_rows(table_element, "thead")
-        .find(|row| has_cells(row))
-        .or_else(|| rows.find(|row| has_cells(row)))
-    else {
+    // A markdown table has one header row and no footer: further thead rows and tfoot rows are body rows.
+    let mut rows = ["thead", "tbody", "tfoot"]
+        .into_iter()
+        .flat_map(|section| section_rows(table_element, section));
+    // The first row with cells is the header, whichever section it is in, and is consumed here.
+    let Some(header_row) = rows.find(|row| has_cells(row)) else {
         return Ok("".to_string());
     };
-    let (mut header_cells, header_alignments) = expand_header_row_cells(header_row)?;
-
     // Cells carried down from a `rowspan` in an earlier row: column index -> (content, rows left).
     let mut rowspan_carry: FxHashMap<usize, (String, usize)> = FxHashMap::default();
+    let (mut header_cells, header_alignments) = expand_header_row_cells(header_row, &mut rowspan_carry)?;
+
     let mut body_rows = rows
         .map(|row| expand_data_row_cells(row, &mut rowspan_carry))
         .collect::<miette::Result<Vec<_>>>()?;
