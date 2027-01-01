@@ -1878,10 +1878,24 @@ fn test_noisy_elements_skipped(#[case] html: &str, #[case] expected_excluded: &s
     "`http://e.com/a_b` <http://e.com/c_d>",
     "http://e.com/c_d"
 )]
+#[case::link_in_code(
+    "<p><code><a href=\"/x\">a_b</a></code> http://e.com/c_d</p>",
+    "`[a_b](/x)` <http://e.com/c_d>",
+    "http://e.com/c_d"
+)]
 fn test_bare_url_keeps_its_address(#[case] html: &str, #[case] expected: &str, #[case] address: &str) {
     assert_conversion_with_options(html, expected, ConversionOptions::default());
     let rendered = mq_markdown::to_html(expected);
     assert!(rendered.contains(&format!("href=\"{address}\"")), "got: {rendered}");
+}
+
+/// Must not take time that grows faster than the input.
+#[rstest]
+#[case::valid("http://a/", "http://a/")]
+#[case::invalid_domain("http://a_b.c/", "http://a\\_b.c/")]
+fn test_repeated_bare_urls_convert(#[case] url: &str, #[case] expected: &str) {
+    let html = format!("<p>{}</p>", url.repeat(50_000));
+    assert_conversion_with_options(&html, &expected.repeat(50_000), ConversionOptions::default());
 }
 
 #[test]
@@ -2055,6 +2069,14 @@ fn test_smart_extraction_falls_back_to_full_document() {
 #[case::tfoot_first(
     "<table><tfoot><tr><td>sum</td></tr></tfoot><tbody><tr><th>a</th></tr><tr><td>1</td></tr></tbody></table>",
     "| a |\n|---|\n| 1 |\n| sum |"
+)]
+#[case::rowspan_past_thead(
+    "<table><thead><tr><th rowspan=\"2\">n</th><th>x</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+    "| n | x |\n|---|---|\n| 1 | 2 |"
+)]
+#[case::rowspan_past_tbody(
+    "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td rowspan=\"3\">1</td><td>2</td></tr></tbody><tbody><tr><td>3</td><td>4</td></tr></tbody></table>",
+    "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |"
 )]
 fn test_table_keeps_each_row_once(#[case] html: &str, #[case] expected: &str) {
     assert_conversion_with_options(html, expected, ConversionOptions::default());

@@ -68,15 +68,30 @@ fn autolink_end(src: &str, start: usize) -> usize {
     trailing
 }
 
-/// Whether the domain at the start of `text` is valid: it has a character besides the separators,
-/// and no `_` in its last two segments.
-fn has_valid_domain(text: &str) -> bool {
+/// The domain at the start of `text`, valid or not.
+fn domain(text: &str) -> &str {
     let length = text
         .find(|char: char| !(matches!(char, '.' | '_' | '-') || is_domain_char(char)))
         .unwrap_or(text.len());
-    let domain = &text[..length];
+    &text[..length]
+}
+
+/// Whether `domain` has a character besides the separators, and no `_` in its last two segments.
+fn is_valid_domain(domain: &str) -> bool {
     let underscore_free = domain.rsplit('.').take(2).all(|segment| !segment.contains('_'));
     underscore_free && domain.chars().any(is_domain_char)
+}
+
+/// The end of the autolink whose domain starts at `start`, if the domain is valid.
+fn valid_autolink_end(src: &str, start: usize) -> Option<usize> {
+    // The link may end before the separators that end the domain. Neither form being valid rules the link
+    // out without reading it to its end, which would be quadratic for many such links in a row.
+    let whole = domain(&src[start..]);
+    if !is_valid_domain(whole) && !is_valid_domain(whole.trim_end_matches(['.', '_'])) {
+        return None;
+    }
+    let end = autolink_end(src, start);
+    is_valid_domain(domain(&src[start..end])).then_some(end)
 }
 
 /// Matches `http://` or `https://` followed by a domain and a path.
@@ -94,9 +109,7 @@ fn protocol(src: &str, pos: usize) -> Option<usize> {
     if !matches!(name.as_str(), "http" | "https") || !src[pos + letters..].starts_with("://") {
         return None;
     }
-    let start = pos + letters + 3;
-    let end = autolink_end(src, start);
-    has_valid_domain(&src[start..end]).then_some(end)
+    valid_autolink_end(src, pos + letters + 3)
 }
 
 /// Matches `www.` followed by a domain and a path.
@@ -114,8 +127,7 @@ fn www(src: &str, pos: usize) -> Option<usize> {
     if !prefix[..3].eq_ignore_ascii_case(b"www") || prefix[3] != b'.' || pos + 4 >= bytes.len() {
         return None;
     }
-    let end = autolink_end(src, pos);
-    has_valid_domain(&src[pos..end]).then_some(end)
+    valid_autolink_end(src, pos)
 }
 
 /// The end of the `http://`, `https://` or `www.` autolink literal that starts at `pos`, if one does.
