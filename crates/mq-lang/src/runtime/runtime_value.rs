@@ -370,7 +370,7 @@ impl PartialOrd for RuntimeValue {
             (RuntimeValue::Number(a), RuntimeValue::Number(b)) => a.partial_cmp(b),
             (RuntimeValue::Boolean(a), RuntimeValue::Boolean(b)) => a.partial_cmp(b),
             (RuntimeValue::String(a), RuntimeValue::String(b)) => a.partial_cmp(b),
-            (RuntimeValue::Symbol(a), RuntimeValue::Symbol(b)) => a.partial_cmp(b),
+            (RuntimeValue::Symbol(a), RuntimeValue::Symbol(b)) => Some(a.cmp_str(*b)),
             (RuntimeValue::Array(a), RuntimeValue::Array(b)) => a.partial_cmp(b),
             (RuntimeValue::Markdown(a, _), RuntimeValue::Markdown(b, _)) => {
                 let options = mq_markdown::RenderOptions::default();
@@ -420,24 +420,10 @@ impl RuntimeValue {
 
 impl std::fmt::Display for RuntimeValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        let value: Cow<'_, str> = match self {
-            Self::Number(n) => Cow::Owned(n.to_string()),
-            Self::Boolean(b) => Cow::Owned(b.to_string()),
-            Self::String(s) => Cow::Borrowed(s),
-            Self::Symbol(i) => Cow::Owned(format!(":{}", i)),
-            Self::Array(_) => self.string(),
-            Self::Markdown(m, ..) => Cow::Owned(m.to_string()),
-            Self::None => Cow::Borrowed(""),
-            Self::NativeFunction(_) => Cow::Borrowed("native_function"),
-            Self::CoroutineBuiltin(_) => Cow::Borrowed("native_function"),
-            Self::Closure(_) => Cow::Borrowed("function"),
-            Self::Dict(_) => self.string(),
-            Self::Bytes(b) => Cow::Owned(bytes_to_hex(b)),
-            Self::Coroutine(_) | Self::WeakCoroutine(_) => Cow::Borrowed("coroutine"),
-            #[cfg(any(feature = "file-io", feature = "http"))]
-            Self::ReaderHandle(handle) => Cow::Borrowed(handle.kind().as_str()),
-        };
-        write!(f, "{}", value)
+        match self {
+            Self::String(s) => f.write_str(s),
+            value => value.write_repr(f),
+        }
     }
 }
 
@@ -448,18 +434,21 @@ impl std::fmt::Debug for RuntimeValue {
             Self::String(s) => Cow::Owned(format!("{:?}", s)),
             Self::Array(arr) => Cow::Owned(format!("{:?}", arr)),
             Self::Bytes(b) => Cow::Owned(format!("bytes({})", bytes_to_hex(b))),
-            a => a.string(),
+            value => return value.write_repr(f),
         };
         write!(f, "{}", v)
     }
 }
 
+fn write_hex(bytes: &[u8], out: &mut impl std::fmt::Write) -> std::fmt::Result {
+    bytes.iter().try_for_each(|b| write!(out, "{b:02x}"))
+}
+
 fn bytes_to_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-        write!(s, "{b:02x}").unwrap();
-        s
-    })
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    // Writing to a `String` cannot fail.
+    let _ = write_hex(bytes, &mut hex);
+    hex
 }
 
 /// Clone-on-write access to an array's elements.
@@ -735,9 +724,15 @@ impl RuntimeValue {
     /// If a selector is present, returns the selected child node.
     #[inline(always)]
     pub fn markdown_node(&self) -> Option<Node> {
+        self.markdown_node_ref().map(Cow::into_owned)
+    }
+
+    /// [`Self::markdown_node`] without copying the node and its children, for reading it.
+    #[inline(always)]
+    pub(crate) fn markdown_node_ref(&self) -> Option<Cow<'_, Node>> {
         match self {
-            RuntimeValue::Markdown(n, Some(sel)) => n.find_at_index(sel.index_value()),
-            RuntimeValue::Markdown(n, _) => Some((**n).clone()),
+            RuntimeValue::Markdown(n, Some(sel)) => n.find_at_index(sel.index_value()).map(Cow::Owned),
+            RuntimeValue::Markdown(n, _) => Some(Cow::Borrowed(n)),
             _ => None,
         }
     }
@@ -774,6 +769,76 @@ impl RuntimeValue {
         }
     }
 
+    /// Returns `updated_value`, the result of a query over this value, as a replacement for it: a
+    /// Markdown node keeps its kind and position, and stays as it is without a result.
+    pub(crate) fn update_with(self, mut updated_value: Self) -> Self {
+        if let (RuntimeValue::Markdown(current, _), RuntimeValue::Markdown(updated, _)) = (&self, &updated_value)
+            && Shared::ptr_eq(current, updated)
+        {
+            return updated_value;
+        }
+        updated_value.set_position(self.position());
+
+        if let RuntimeValue::Markdown(node, _) = &self {
+            match &updated_value {
+                RuntimeValue::None | RuntimeValue::NativeFunction(_) | RuntimeValue::CoroutineBuiltin(_) => {
+                    self.clone()
+                }
+                RuntimeValue::Closure(_) => self.clone(),
+                RuntimeValue::Coroutine(_) | RuntimeValue::WeakCoroutine(_) => self.clone(),
+                #[cfg(any(feature = "file-io", feature = "http"))]
+                RuntimeValue::ReaderHandle(_) => self.clone(),
+                RuntimeValue::Markdown(node, _) if node.is_empty() => self.clone(),
+                RuntimeValue::Markdown(node, _) => {
+                    if node.is_fragment() {
+                        if let RuntimeValue::Markdown(mut current_node, selector) = self {
+                            markdown_mut(&mut current_node).apply_fragment((**node).clone());
+                            RuntimeValue::Markdown(current_node, selector)
+                        } else {
+                            updated_value
+                        }
+                    } else {
+                        updated_value
+                    }
+                }
+                RuntimeValue::String(s) => RuntimeValue::new_markdown(node.with_value(s)),
+                RuntimeValue::Symbol(i) => RuntimeValue::new_markdown(node.with_value(&i.to_string())),
+                RuntimeValue::Boolean(b) => RuntimeValue::new_markdown(node.with_value(b.to_string().as_str())),
+                RuntimeValue::Number(n) => RuntimeValue::new_markdown(node.with_value(n.to_string().as_str())),
+                RuntimeValue::Array(array) => RuntimeValue::Array(Shared::new(
+                    array
+                        .iter()
+                        .filter_map(|o| {
+                            if o.is_none() {
+                                None
+                            } else {
+                                Some(RuntimeValue::Markdown(
+                                    Shared::new(node.with_value(o.to_string().as_str())),
+                                    None,
+                                ))
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                )),
+                RuntimeValue::Bytes(b) => RuntimeValue::new_markdown(node.with_value(bytes_to_hex(b).as_str())),
+                RuntimeValue::Dict(map) => {
+                    let mut new_dict = DictMap::default();
+                    for (k, v) in map.iter() {
+                        if !v.is_none() && !v.is_empty() {
+                            new_dict.insert(
+                                k.clone(),
+                                RuntimeValue::new_markdown(node.with_value(v.to_string().as_str())),
+                            );
+                        }
+                    }
+                    RuntimeValue::Dict(Shared::new(new_dict))
+                }
+            }
+        } else {
+            updated_value
+        }
+    }
+
     /// Sets the position information for a markdown node.
     ///
     /// Only affects markdown values; other value types are unaffected.
@@ -794,33 +859,46 @@ impl RuntimeValue {
         }
     }
 
-    #[inline(always)]
-    fn string(&self) -> Cow<'_, str> {
+    /// Writes the value as it appears inside an array or dict, without building intermediate
+    /// strings, so a writer that fails stops the rendering.
+    fn write_repr(&self, out: &mut impl std::fmt::Write) -> std::fmt::Result {
         match self {
-            Self::Number(n) => Cow::Owned(n.to_string()),
-            Self::Boolean(b) => Cow::Owned(b.to_string()),
-            Self::String(s) => Cow::Owned(format!(r#""{}""#, s)),
-            Self::Symbol(i) => Cow::Owned(format!(":{}", i)),
-            Self::Array(a) => Cow::Owned(format!(
-                "[{}]",
-                a.iter().map(|v| v.string()).collect::<Vec<Cow<str>>>().join(", ")
-            )),
-            Self::Markdown(m, ..) => Cow::Owned(m.to_string()),
-            Self::None => Cow::Borrowed(""),
-            Self::NativeFunction(_) => Cow::Borrowed("native_function"),
-            Self::CoroutineBuiltin(_) => Cow::Borrowed("native_function"),
-            Self::Closure(_) => Cow::Borrowed("function"),
-            Self::Bytes(b) => Cow::Owned(bytes_to_hex(b)),
-            Self::Coroutine(_) | Self::WeakCoroutine(_) => Cow::Borrowed("coroutine"),
+            Self::Number(n) => write!(out, "{n}"),
+            Self::Boolean(b) => write!(out, "{b}"),
+            Self::String(s) => {
+                out.write_char('"')?;
+                out.write_str(s)?;
+                out.write_char('"')
+            }
+            Self::Symbol(i) => write!(out, ":{i}"),
+            Self::Array(a) => {
+                out.write_char('[')?;
+                for (i, v) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.write_str(", ")?;
+                    }
+                    v.write_repr(out)?;
+                }
+                out.write_char(']')
+            }
+            Self::Markdown(m, ..) => write!(out, "{m}"),
+            Self::None => Ok(()),
+            Self::NativeFunction(_) | Self::CoroutineBuiltin(_) => out.write_str("native_function"),
+            Self::Closure(_) => out.write_str("function"),
+            Self::Bytes(b) => write_hex(b, out),
+            Self::Coroutine(_) | Self::WeakCoroutine(_) => out.write_str("coroutine"),
             #[cfg(any(feature = "file-io", feature = "http"))]
-            Self::ReaderHandle(handle) => Cow::Borrowed(handle.kind().as_str()),
+            Self::ReaderHandle(handle) => out.write_str(handle.kind().as_str()),
             Self::Dict(map) => {
-                let items = map
-                    .iter()
-                    .map(|(k, v)| format!("\"{}\": {}", k, v.string()))
-                    .collect::<Vec<String>>()
-                    .join(", ");
-                Cow::Owned(format!("{{{}}}", items))
+                out.write_char('{')?;
+                for (i, (k, v)) in map.iter().enumerate() {
+                    if i > 0 {
+                        out.write_str(", ")?;
+                    }
+                    write!(out, "\"{k}\": ")?;
+                    v.write_repr(out)?;
+                }
+                out.write_char('}')
             }
         }
     }
@@ -1027,73 +1105,11 @@ impl RuntimeValues {
     ///
     /// Pairs corresponding elements from both collections and applies special
     /// update logic for markdown nodes.
-    pub fn update_with(&self, other: Self) -> Self {
+    pub fn update_with(self, other: Self) -> Self {
         self.0
-            .clone()
             .into_iter()
             .zip(other)
-            .map(|(current_value, mut updated_value)| {
-                updated_value.set_position(current_value.position());
-
-                if let RuntimeValue::Markdown(node, _) = &current_value {
-                    match &updated_value {
-                        RuntimeValue::None | RuntimeValue::NativeFunction(_) | RuntimeValue::CoroutineBuiltin(_) => {
-                            current_value.clone()
-                        }
-                        RuntimeValue::Closure(_) => current_value.clone(),
-                        RuntimeValue::Coroutine(_) | RuntimeValue::WeakCoroutine(_) => current_value.clone(),
-                        #[cfg(any(feature = "file-io", feature = "http"))]
-                        RuntimeValue::ReaderHandle(_) => current_value.clone(),
-                        RuntimeValue::Markdown(node, _) if node.is_empty() => current_value.clone(),
-                        RuntimeValue::Markdown(node, _) => {
-                            if node.is_fragment() {
-                                if let RuntimeValue::Markdown(mut current_node, selector) = current_value {
-                                    markdown_mut(&mut current_node).apply_fragment((**node).clone());
-                                    RuntimeValue::Markdown(current_node, selector)
-                                } else {
-                                    updated_value
-                                }
-                            } else {
-                                updated_value
-                            }
-                        }
-                        RuntimeValue::String(s) => RuntimeValue::new_markdown(node.with_value(s)),
-                        RuntimeValue::Symbol(i) => RuntimeValue::new_markdown(node.with_value(&i.to_string())),
-                        RuntimeValue::Boolean(b) => RuntimeValue::new_markdown(node.with_value(b.to_string().as_str())),
-                        RuntimeValue::Number(n) => RuntimeValue::new_markdown(node.with_value(n.to_string().as_str())),
-                        RuntimeValue::Array(array) => RuntimeValue::Array(Shared::new(
-                            array
-                                .iter()
-                                .filter_map(|o| {
-                                    if o.is_none() {
-                                        None
-                                    } else {
-                                        Some(RuntimeValue::Markdown(
-                                            Shared::new(node.with_value(o.to_string().as_str())),
-                                            None,
-                                        ))
-                                    }
-                                })
-                                .collect::<Vec<_>>(),
-                        )),
-                        RuntimeValue::Bytes(b) => RuntimeValue::new_markdown(node.with_value(bytes_to_hex(b).as_str())),
-                        RuntimeValue::Dict(map) => {
-                            let mut new_dict = DictMap::default();
-                            for (k, v) in map.iter() {
-                                if !v.is_none() && !v.is_empty() {
-                                    new_dict.insert(
-                                        k.clone(),
-                                        RuntimeValue::new_markdown(node.with_value(v.to_string().as_str())),
-                                    );
-                                }
-                            }
-                            RuntimeValue::Dict(Shared::new(new_dict))
-                        }
-                    }
-                } else {
-                    updated_value
-                }
-            })
+            .map(|(current_value, updated_value)| current_value.update_with(updated_value))
             .collect::<Vec<_>>()
             .into()
     }

@@ -280,7 +280,7 @@ impl Markdown {
 
             let previous = previous_rendered.take();
             let mut plain = false;
-            let value = if let Node::List(list) = node
+            let mut value = if let Node::List(list) = node
                 && is_continuation(i)
             {
                 // The rest of an item after its nested items, aligned with the content of the item.
@@ -330,8 +330,6 @@ impl Markdown {
                 };
                 continue;
             }
-            previous_rendered = plain.then(|| value.clone());
-
             if let Some(pos) = node.position() {
                 // A reconstructed marker is followed on its line by the first item nested in it.
                 let mut new_line_count = if i > 0 && prev_index == Some(i - 1) && holds_next(i - 1) {
@@ -354,13 +352,9 @@ impl Markdown {
                 };
 
                 // An item that starts on the line of the marker that holds it follows it directly.
-                let value =
-                    if new_line_count == 0 && matches!(node, Node::List(_)) && matches!(prev_node, Some(Node::List(_)))
-                    {
-                        value.trim_start().to_string()
-                    } else {
-                        value
-                    };
+                if new_line_count == 0 && matches!(node, Node::List(_)) && matches!(prev_node, Some(Node::List(_))) {
+                    value = value.trim_start().to_string();
+                }
 
                 // Same-list adjacent items separate by `spread`, not source line gap.
                 if let Node::List(cur_list) = node
@@ -396,6 +390,7 @@ impl Markdown {
                 buffer.push_str(&value);
             }
 
+            previous_rendered = plain.then_some(value);
             prev_index = Some(i);
             is_first = false;
         }
@@ -487,6 +482,16 @@ impl Markdown {
             nodes,
             options: RenderOptions::default(),
         })
+    }
+
+    /// Reads Markdown, passing each top-level node to `f` instead of holding all of them in a list.
+    pub fn for_each_node(content: &str, options: ParseOptions, f: impl FnMut(Node)) -> miette::Result<()> {
+        crate::parser::parse_each(content, options.frontmatter, false, f)
+    }
+
+    /// Like [`Self::for_each_node`], but reads MDX. Nodes before an error have been passed to `f`.
+    pub fn for_each_mdx_node(content: &str, options: ParseOptions, f: impl FnMut(Node)) -> miette::Result<()> {
+        crate::parser::parse_each(content, options.frontmatter, true, f)
     }
 }
 
@@ -869,6 +874,10 @@ mod tests {
     #[case::fence_after_quote_in_item("- a\n  > b\n  ```\n  c\n  ```\n- d", 2, "- a\n  > b\n  ```\n  c\n  ```\n- d\n")]
     #[case::paragraph_after_footnote_in_item("- [^1]: b\n\n  c", 1, "- [^1]: b\n\n  c\n")]
     #[case::empty_math("$$\n$$", 1, "$$\n$$\n")]
+    // the other lines of a block on the marker line stay inside the footnote definition
+    #[case::footnote_fence_on_marker_line("[^1]:\n    ```\n    x\n    ```", 1, "[^1]: ```\n    x\n    ```\n")]
+    #[case::footnote_quote_on_marker_line("[^1]: > a\n    > b", 1, "[^1]: > a\n    > b\n")]
+    #[case::footnote_nested_list_on_marker_line("[^1]: - a\n    - b", 1, "[^1]: - a\n    - b\n")]
     // an indented code block right after a list must not read back as list continuation
     #[case::code_after_list_uses_fence(" -    one\n\n     two", 2, "- one\n\n```\n two\n```\n")]
     // a block quote nested in a list item needs its continuation line's own indent

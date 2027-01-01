@@ -127,6 +127,140 @@ fn returning_add_leaves_the_caller_value_untouched(#[case] code: &str, #[case] e
     );
 }
 
+#[rstest]
+#[case::strings("var r = \"a\" | r = r + \"b\" + \"c\" | r", "abc")]
+#[case::arrays("var r = [1] | let x = 2 | r = r + [x] + [3] | r", "[1, 2, 3]")]
+#[case::numbers("var r = 1 | r = r + 2 * 3 + 4 | r", "11")]
+#[case::operand_reads_target("var r = \"a\" | r = r + \"b\" + r | r", "aba")]
+#[case::operand_indexes_target("var r = [1] | r = r + [2] + [r[0]] | r", "[1, 2, 1]")]
+#[case::operand_breaks(
+    "var r = \"a\" | var i = 0 | while (i < 1): i += 1 | r = r + \"b\" + (if (true): break else: \"c\"); | r",
+    "a"
+)]
+#[case::failing_add_in_try("var r = 1 | try: r = r + 2 + [] catch: 0 | r", "1")]
+fn chained_add_assign_matches_left_associative_add(#[case] code: &str, #[case] expected: &str) {
+    assert_eq!(run_with_call_depth_limit(code, 100).unwrap().to_string(), expected);
+}
+
+#[rstest]
+#[case::literal_keys("{\"b\": 1, \"a\": 2}", "{\"b\": 1, \"a\": 2}")]
+#[case::repeated_key("{\"a\": 1, \"a\": 2}", "{\"a\": 2}")]
+#[case::same_as_runtime_key("{\"a\": 1} == set(dict(), \"a\", 1)", "true")]
+#[case::string_lookup("{\"a\": 1}[\"a\"]", "1")]
+#[case::keys_stay_strings("type(first(keys({\"a\": 1})))", "string")]
+#[case::reused_in_loop("foreach (i, [1, 2, 3]): {\"a\": i};", "[{\"a\": 1}, {\"a\": 2}, {\"a\": 3}]")]
+#[case::reused_across_calls("def f(x): {\"a\": x}; | [f(1), f(2)]", "[{\"a\": 1}, {\"a\": 2}]")]
+#[case::nested("{\"a\": {\"a\": 1}}", "{\"a\": {\"a\": 1}}")]
+#[case::spread_before("{...{\"a\": 1}, \"a\": 2}", "{\"a\": 2}")]
+#[case::spread_after("{\"a\": 1, ...{\"a\": 2}}", "{\"a\": 2}")]
+#[case::empty_and_unicode_keys("{\"\": 1, \"日本\": 2}", "{\"\": 1, \"日本\": 2}")]
+#[case::continue_in_value(
+    "foreach (i, [1, 2, 3]): {\"a\": if (i == 2): continue else: i};",
+    "[{\"a\": 1}, {\"a\": 3}]"
+)]
+#[case::break_in_value("foreach (i, [1, 2, 3]): {\"a\": if (i == 2): break else: i};", "[{\"a\": 1}]")]
+fn dict_literal_with_constant_keys(#[case] code: &str, #[case] expected: &str) {
+    assert_eq!(run_with_call_depth_limit(code, 100).unwrap().to_string(), expected);
+}
+
+#[test]
+fn literal_dict_key_is_not_a_symbol_until_inserted() {
+    let key = "fresh quoted key";
+    let RuntimeValue::Array(snapshots) = run(
+        r#"let before = all_symbols() | let d = {"fresh quoted key": all_symbols()} | [before, values(d)[0], all_symbols()]"#,
+    ) else {
+        panic!("expected an array");
+    };
+    let seen: Vec<bool> = snapshots
+        .iter()
+        .map(|snapshot| {
+            let RuntimeValue::Array(symbols) = snapshot else {
+                panic!("expected an array of symbols, got {snapshot:?}");
+            };
+            symbols
+                .iter()
+                .any(|symbol| matches!(symbol, RuntimeValue::Symbol(name) if name.resolve_with(|s| s == key)))
+        })
+        .collect();
+    // Owned keys are never interned.
+    assert_eq!(seen, [false, false, cfg!(not(feature = "owned-dict-keys"))]);
+}
+
+#[rstest]
+#[case::untaken_branch("if (false): {\"untaken literal key\": 1} else: 0", "untaken literal key")]
+#[case::failed_value("try: {\"failed literal key\": error(\"x\")} catch: 0", "failed literal key")]
+fn literal_dict_key_is_not_interned_without_insertion(#[case] code: &str, #[case] key: &str) {
+    assert_eq!(run(code), RuntimeValue::Number(0.into()));
+    assert_eq!(crate::Ident::lookup(key), None);
+}
+
+#[cfg(feature = "debugger")]
+#[test]
+fn breakpoint_on_a_line_with_only_a_quoted_dict_key_is_hit() {
+    use crate::{DebugContext, DebuggerAction, DebuggerHandler, Source};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Debug)]
+    struct CountingHandler(Arc<AtomicUsize>);
+
+    impl DebuggerHandler for CountingHandler {
+        fn on_breakpoint_hit(&self, _breakpoint: &crate::Breakpoint, _context: &DebugContext) -> DebuggerAction {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            DebuggerAction::Continue
+        }
+    }
+
+    let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
+    let program = crate::parse("{\n\"key\":\n1\n}", Shared::clone(&token_arena)).unwrap();
+    let compiled = compiler::compile_program(
+        &program,
+        Shared::clone(&token_arena),
+        ModuleLoader::new(StdModuleResolver),
+    )
+    .unwrap();
+
+    let debugger = Shared::new(SharedCell::new(crate::Debugger::new()));
+    debugger.write().unwrap().activate();
+    debugger
+        .write()
+        .unwrap()
+        .add_breakpoint_with_options(2, None, None, None, None, None);
+    let hits = Arc::new(AtomicUsize::new(0));
+    let handler: Shared<SharedCell<Box<dyn DebuggerHandler>>> =
+        Shared::new(SharedCell::new(Box::new(CountingHandler(Arc::clone(&hits)))));
+    let mut hook = debugger::VmDebuggerHook::new(
+        debugger,
+        handler,
+        token_arena,
+        Source {
+            name: None,
+            code: String::new(),
+        },
+        Default::default(),
+        ModuleLoader::new(StdModuleResolver),
+        HostFunctions::default(),
+    );
+
+    interpreter::run_with_debug_hook_and_globals(
+        &compiled,
+        RuntimeValue::None,
+        interpreter::RunOptions {
+            host_functions: &HostFunctions::default(),
+            timeout: None,
+            max_call_stack_depth: Options::default().max_call_stack_depth,
+            capture_stack_trace: false,
+            global_bindings: &[],
+        },
+        &mut hook,
+    )
+    .unwrap();
+
+    assert_eq!(hits.load(Ordering::Relaxed), 1);
+}
+
 /// Calls live on the heap, so recursion deeper than the debug default needs only the limit.
 ///
 /// The depths stay small because the `debugger` feature makes each call cost time proportional
@@ -159,6 +293,21 @@ fn deep_tail_recursion_runs_within_a_large_limit() {
         )
         .unwrap(),
         RuntimeValue::from(3000)
+    );
+}
+
+#[rstest]
+#[case::swapped_arguments("def f(n, a, b): if (n == 0): a - b else: f(n - 1, b, a); | f(3, 10, 4)", -6)]
+#[case::keeps_self("def f(n): if (n == 0): . else: f(n - 1); | 7 | f(3)", 7)]
+#[case::local_declared_each_time(
+    "def f(n, acc): let m = n * 2 | if (n == 0): acc + m else: f(n - 1, acc + m); | f(4, 0)",
+    20
+)]
+#[case::callee_error_in_try("def f(n): if (n == 0): error(\"x\") else: f(n - 1); | 1 + (try: f(3) catch: 8)", 9)]
+fn tail_self_call_rebinds_its_frame(#[case] code: &str, #[case] expected: i64) {
+    assert_eq!(
+        run_with_call_depth_limit(code, 1_000).unwrap(),
+        RuntimeValue::Number(expected.into())
     );
 }
 
@@ -2945,7 +3094,11 @@ fn dict_literals_use_direct_dict_instructions() {
     let code = &compiled.chunks[0].code;
 
     assert!(code.iter().any(|op| matches!(op, OpCode::DictNew)));
-    assert_eq!(code.iter().filter(|op| matches!(op, OpCode::DictInsert)).count(), 3);
+    assert_eq!(code.iter().filter(|op| matches!(op, OpCode::DictInsert)).count(), 2);
+    assert_eq!(
+        code.iter().filter(|op| matches!(op, OpCode::DictInsertKey(_))).count(),
+        1
+    );
     assert!(code.iter().any(|op| matches!(op, OpCode::DictSpread)));
     assert!(
         !code
@@ -3292,7 +3445,7 @@ fn nodes_capture_uses_the_latest_slot_for_a_name_rebound_by_repeated_destructuri
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3380,7 +3533,7 @@ fn nodes_aggregates_per_input_results_into_one_run() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3415,7 +3568,7 @@ fn nodes_split_also_works_through_the_debugger_hooked_entry_point() {
                 token_arena,
                 module_loader: ModuleLoader::new(StdModuleResolver),
                 global_bindings: &[],
-                session: None,
+                mode: RunMode::Eval,
                 preresolved_module_vars: compiler::ResolvedModuleVars::default(),
             },
             debugger,
@@ -3448,7 +3601,7 @@ fn nodes_runs_the_pre_nodes_portion_once_per_input_first() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3476,7 +3629,7 @@ fn markdown_fragment_input_that_matches_at_the_top_runs_only_once() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3512,7 +3665,7 @@ fn markdown_selector_recurses_into_a_non_matching_container_to_find_matches_belo
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3536,7 +3689,7 @@ fn non_fragment_markdown_input_still_runs_the_query_once() {
             token_arena,
             module_loader: ModuleLoader::new(StdModuleResolver),
             global_bindings: &[],
-            session: None,
+            mode: RunMode::Eval,
             preresolved_module_vars: compiler::ResolvedModuleVars::default(),
         },
     )
@@ -3986,6 +4139,89 @@ fn vm_debugger_hook_adapts_breakpoints_to_existing_handler() {
     assert!(inner_values.lock().unwrap().contains(&RuntimeValue::Number(2.0.into())));
     #[cfg(feature = "debug-trace")]
     assert!(!operand_stacks.lock().unwrap().is_empty());
+}
+
+#[cfg(feature = "debugger")]
+#[rstest]
+#[case::second_add_operator(13, "zbc")]
+#[case::later_operand(15, "abc")]
+fn chained_add_assign_keeps_the_target_until_stored_when_debugged(#[case] column: usize, #[case] expected: &str) {
+    use crate::{DebugContext, DebuggerAction, DebuggerHandler, Source};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug)]
+    struct MutatingHandler {
+        seen: Arc<Mutex<Vec<RuntimeValue>>>,
+    }
+
+    impl DebuggerHandler for MutatingHandler {
+        fn on_breakpoint_hit(&self, _breakpoint: &crate::Breakpoint, context: &DebugContext) -> DebuggerAction {
+            let target = context
+                .vm_bindings()
+                .into_iter()
+                .find(|(name, _)| *name == crate::Ident::new("s"));
+            self.seen.lock().unwrap().extend(target.map(|(_, value)| value));
+            assert!(context.set_vm_variable("s", RuntimeValue::String(Shared::new("z".into())), false));
+            DebuggerAction::Continue
+        }
+    }
+
+    let token_arena = Shared::new(SharedCell::new(Arena::new(100)));
+    let program = crate::parse(
+        "var s = \"a\" |\ns = s + \"b\" + \"c\" |\ns",
+        Shared::clone(&token_arena),
+    )
+    .unwrap();
+    let compiled = compiler::compile_program(
+        &program,
+        Shared::clone(&token_arena),
+        ModuleLoader::new(StdModuleResolver),
+    )
+    .unwrap();
+
+    let debugger = Shared::new(SharedCell::new(crate::Debugger::new()));
+    debugger.write().unwrap().activate();
+    debugger
+        .write()
+        .unwrap()
+        .add_breakpoint_with_options(2, Some(column), None, None, None, None);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let handler: Shared<SharedCell<Box<dyn DebuggerHandler>>> =
+        Shared::new(SharedCell::new(Box::new(MutatingHandler {
+            seen: Arc::clone(&seen),
+        })));
+    let mut hook = debugger::VmDebuggerHook::new(
+        debugger,
+        handler,
+        token_arena,
+        Source {
+            name: None,
+            code: String::new(),
+        },
+        Default::default(),
+        ModuleLoader::new(StdModuleResolver),
+        HostFunctions::default(),
+    );
+
+    let result = interpreter::run_with_debug_hook_and_globals(
+        &compiled,
+        RuntimeValue::None,
+        interpreter::RunOptions {
+            host_functions: &HostFunctions::default(),
+            timeout: None,
+            max_call_stack_depth: Options::default().max_call_stack_depth,
+            capture_stack_trace: false,
+            global_bindings: &[],
+        },
+        &mut hook,
+    )
+    .unwrap();
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![RuntimeValue::String(Shared::new("a".into()))]
+    );
+    assert_eq!(result.to_string(), expected);
 }
 
 #[cfg(feature = "debugger")]
@@ -5407,6 +5643,19 @@ fn unstarted_generator_nested_in_a_captured_container_is_released(#[case] contai
 }
 
 #[rstest]
+#[case::iterable(
+    "var s = None | def g(): foreach (x, [s, 2]): yield: x;; | s = g() | next(s) | next(s)[\"value\"]",
+    2
+)]
+#[case::accumulator(
+    "var s = None | def g(): foreach (x, [1, 2, 3]): yield: x | s;; | s = g() | next(s) | next(s) | next(s)[\"value\"]",
+    3
+)]
+fn generator_resumes_a_foreach_holding_itself(#[case] code: &str, #[case] expected: i64) {
+    assert_eq!(run(code), RuntimeValue::Number(expected.into()));
+}
+
+#[rstest]
 #[case::upvalue("var a = [] | def g(): yield: a; | let s = g() | def f(): a += [s]; | f() | s")]
 #[case::captured_local("var a = [] | def g(): yield: a; | let s = g() | a += [s] | s")]
 fn unstarted_generator_appended_to_a_captured_array_is_released(#[case] code: &str) {
@@ -6093,4 +6342,28 @@ fn failed_bytes_assignment_keeps_the_bytes_intact() {
         run("var b = to_bytes([1, 2]) | (try: b[0] = 300 catch: None) | b == to_bytes([1, 2])"),
         RuntimeValue::from(true)
     );
+}
+
+#[rstest]
+#[case::direct_call(r#"def f(x): x + "!"; | f(.)"#)]
+#[case::captured_top_level_local(r#"var seen = "" | def f(x): seen + x; | seen = f(.) | seen"#)]
+#[case::generator(r#"def g(x): yield: x | yield: x; | let s = g(.) | next(s) | next(s)"#)]
+#[case::caught_error(r#"def f(x): if (x == "b"): error("no") else: x; | try: f(.) catch: "caught""#)]
+fn state_does_not_leak_between_inputs(#[case] code: &str) {
+    let mut engine = crate::DefaultEngine::default();
+    let compiled = engine.compile(code).unwrap();
+    let mut eval = |inputs: &[&str]| {
+        let inputs: Vec<RuntimeValue> = inputs.iter().map(|input| RuntimeValue::from(*input)).collect();
+        engine
+            .eval_compiled(&compiled, inputs.into_iter())
+            .unwrap()
+            .into_iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    let together = eval(&["a", "b", "c"]);
+    let apart = ["a", "b", "c"].map(|input| eval(&[input])).concat();
+
+    assert_eq!(together, apart);
 }

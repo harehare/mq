@@ -5,7 +5,9 @@ use super::compiler::CompileSeeds;
 use super::nodes_split::{
     immutable_let_names_before_nodes, is_declaration, let_names_before_nodes, program_after_nodes, split_at_nodes,
 };
-use super::{EngineRunContext, Error, VmEnv, compiler, interpreter, map_input_values, nodes_input, remaining_timeout};
+use super::{
+    EngineRunContext, Error, RunMode, VmEnv, compiler, interpreter, map_input_values, nodes_input, remaining_timeout,
+};
 use crate::ast::node::Node;
 use crate::runtime::runtime_value::RuntimeValue;
 use crate::{Ident, ModuleResolver, Shared, SharedCell};
@@ -174,6 +176,12 @@ impl SplitProgram {
         Ok(Self::new(program, after, let_names))
     }
 
+    /// Whether a `nodes` part runs over all results.
+    #[cfg(feature = "mqc")]
+    pub(crate) fn has_nodes(&self) -> bool {
+        self.after.is_some()
+    }
+
     /// Runs every input, then the `nodes` part over all results.
     fn run<I>(
         &self,
@@ -186,22 +194,31 @@ impl SplitProgram {
     where
         I: Iterator<Item = RuntimeValue>,
     {
+        let update = matches!(context.mode, RunMode::Update);
+        debug_assert!(
+            !update || (self.after.is_none() && self.let_names.is_empty()),
+            "results of a `nodes` part have no input"
+        );
         let mut values = Vec::new();
         let mut let_bindings: Vec<(Ident, RuntimeValue)> = Vec::new();
-        for input in inputs {
-            let result = map_input_values(input, |value| {
-                let execution_pools = std::mem::take(pools);
-                if self.let_names.is_empty() {
-                    let (result, next_pools) = interpreter::run_with_env_and_pools(
-                        &self.program,
-                        value,
-                        context.run_options(remaining_timeout(deadline)),
-                        env,
-                        execution_pools,
-                    );
-                    *pools = next_pools;
-                    result
-                } else {
+        if self.let_names.is_empty() {
+            let options = context.run_options(remaining_timeout(deadline));
+            let mut runner = interpreter::InputRunner::new(&self.program, options, env, std::mem::take(pools));
+            let result = inputs
+                .map(|input| {
+                    let original = update.then(|| input.clone());
+                    let value = map_input_values(input, |value| runner.run(value))?;
+                    Ok(match original {
+                        Some(original) => original.update_with(value),
+                        None => value,
+                    })
+                })
+                .try_for_each(|result: Result<_, interpreter::VmError>| result.map(|value| values.push(value)));
+            *pools = runner.into_pools();
+            result.map_err(Error::from)?;
+        } else {
+            for input in inputs {
+                let result = map_input_values(input, |value| {
                     let (result, captured, next_pools) = interpreter::run_with_env_capturing_slots(
                         &self.program,
                         value,
@@ -209,18 +226,15 @@ impl SplitProgram {
                         context.run_options(remaining_timeout(deadline)),
                         env,
                         &self.let_slots,
-                        execution_pools,
+                        std::mem::take(pools),
                     );
                     *pools = next_pools;
                     if result.is_ok() {
                         let_bindings = captured;
                     }
                     result
-                }
-            });
-            match result {
-                Ok(value) => values.push(value),
-                Err(error) => return Err(Error::from(error)),
+                });
+                values.push(result.map_err(Error::from)?);
             }
         }
         let Some(after) = &self.after else {

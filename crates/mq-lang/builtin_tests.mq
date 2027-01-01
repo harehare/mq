@@ -362,6 +362,9 @@ end
 #   [[1, 2, 3, 4, 5], fn(x): x > 2;, [3, 4, 5]],
 #   [{"a": 1, "b": 2, "c": 3}, fn(x): x[1] > 1;, {"b": 2, "c": 3}],
 #   [None, fn(x): [x[0], x[1] * 2];, None],
+#   [[1, None, 2], fn(x): x != 2;, [1]],
+#   [[1, 2], fn(x): false;, []],
+#   [{"a": 1}, fn(x): false;, {}],
 # ])
 def test_filter(value, f, expected):
   let result = filter(value, f)

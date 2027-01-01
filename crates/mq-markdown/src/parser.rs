@@ -52,6 +52,15 @@ pub(crate) fn parse_with(content: &str, frontmatter: bool) -> miette::Result<Vec
         .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
 }
 
+/// Parses `content`, passing each top level node to `f`.
+pub(crate) fn parse_each(content: &str, frontmatter: bool, mdx: bool, f: impl FnMut(Node)) -> miette::Result<()> {
+    let content = replace_nul(content);
+    let content = content.as_ref();
+    let flavor = if mdx { Flavor::Mdx } else { Flavor::Markdown };
+    resolve::resolve_each(block::parse(content, flavor, frontmatter, 1), flavor, f)
+        .map_err(|error| miette::Report::new(error.into_diagnostic(content)))
+}
+
 /// Parses `content` into an mdast tree.
 #[cfg(feature = "mdast")]
 pub(crate) fn parse_mdast(content: &str, frontmatter: bool, mdx: bool) -> miette::Result<crate::mdast::Node> {
@@ -99,6 +108,22 @@ mod tests {
         for nodes in [parse("# a\0b").unwrap(), parse_mdx("# a\0b").unwrap()] {
             assert_eq!(nodes[0].to_string(), "# a\u{fffd}b");
         }
+    }
+
+    #[test]
+    fn parse_each_passes_the_same_nodes_in_order() {
+        let nodes_of = |content: &str, mdx: bool| {
+            let mut nodes = Vec::new();
+            parse_each(content, true, mdx, |node| nodes.push(node)).unwrap();
+            nodes
+        };
+        // The definition is after its reference.
+        let markdown = "---\na: 1\n---\n# a\n\n[b] *c*\n\n- d\n  - e\n\n| f |\n|---|\n| g |\n\n[b]: /u\n";
+        assert_eq!(nodes_of(markdown, false), parse(markdown).unwrap());
+
+        let mdx = "a\n\n<A>\n\nb\n\n<B>\n\nc\n\n</B>\n\n</A>\n\nd\n";
+        assert_eq!(nodes_of(mdx, true), parse_mdx(mdx).unwrap());
+        assert!(parse_each("<A>\n\nb\n", true, true, |_| {}).is_err());
     }
 
     #[test]

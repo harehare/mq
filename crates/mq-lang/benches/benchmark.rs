@@ -250,6 +250,29 @@ fn eval_compiled_string_append_loop(bencher: divan::Bencher) {
     );
 }
 
+#[divan::bench]
+fn eval_compiled_string_chain_append_loop(bencher: divan::Bencher) {
+    let mut engine = mq_lang::DefaultEngine::default();
+    bench_compiled(
+        bencher,
+        &mut engine,
+        r#"var s = "" | var i = 0 | while(i < 20000): s = s + "a" + "," | i += 1; | len(s)"#,
+        || vec![mq_lang::RuntimeValue::None],
+    );
+}
+
+/// Takes the length of a long string on every iteration, which must not rescan it each time.
+#[divan::bench]
+fn eval_compiled_string_len_loop(bencher: divan::Bencher) {
+    let mut engine = mq_lang::DefaultEngine::default();
+    bench_compiled(
+        bencher,
+        &mut engine,
+        r#"var s = "" | var i = 0 | while(i < 20000): s += "é" | i += 1; | var n = 0 | while(n < len(s)): n += 1; | n"#,
+        || vec![mq_lang::RuntimeValue::None],
+    );
+}
+
 /// Appends to an array local in a loop, which must stay linear in the number of appends.
 #[divan::bench]
 fn eval_compiled_array_append_loop(bencher: divan::Bencher) {

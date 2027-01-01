@@ -4697,7 +4697,7 @@ Shared::new(Node {
 ].into(), end_token: Some(Shared::new(Node {
                             kind: NodeKind::End,
                             token: Some(Shared::new(token(TokenKind::End))),
-                            leading_trivia: TriviaList::new(),
+                            leading_trivia: smallvec![Trivia::NewLine],
                             trailing_trivia: TriviaList::new(),
                         })) },
                     token: Some(Shared::new(token(TokenKind::Match))),

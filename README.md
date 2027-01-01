@@ -75,7 +75,7 @@ powershell -c "irm https://mqlang.org/install.ps1 | iex"
 | ---------------------- | --------------------------------------------------------------------------------- |
 | Homebrew (macOS/Linux) | `brew install mq`                                                                 |
 | MacPorts (macOS)       | `sudo port install mq`                                                            |
-| Scoop (Windows)        | `scoop bucket add mq https://github.com/harehare/scoop-mq && scoop install mq/mq` |
+| Scoop (Windows)        | `scoop install mq`                                                                |
 | Arch (yay)             | `yay -S mq-bin`                                                                   |
 | Cargo (crates.io)      | `cargo install mq-run`                                                            |
 | Docker                 | `docker run --rm ghcr.io/harehare/mq:latest`                                      |

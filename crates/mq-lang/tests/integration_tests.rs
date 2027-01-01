@@ -2841,6 +2841,8 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::pow_float_base("pow(1.5, 3)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.375f64.into())].into()),)]
 #[case::pow_negative_float_base("pow(-1.5, 2)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.25f64.into())].into()),)]
 #[case::pow_overflow_falls_back_to_float("pow(2, 100)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.0f64.powf(100.0).into())].into()),)]
+#[case::pow_base_above_i64_max("pow(10000000000000000000, 1)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(1e19.into())].into()),)]
+#[case::pow_exp_above_u32_max("pow(-1, 5000000000)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(1.into())].into()),)]
 #[case::sqrt_perfect_square("sqrt(4)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(2.0f64.into())].into()),)]
 #[case::sqrt_nine("sqrt(9)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(3.0f64.into())].into()),)]
 #[case::sqrt_one("sqrt(1)", vec![RuntimeValue::None], Ok(vec![RuntimeValue::Number(1.0f64.into())].into()),)]
@@ -3775,6 +3777,12 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::sha512_number("sha512(42) | type", vec![RuntimeValue::None], Ok(vec![RuntimeValue::String(Shared::new("string".to_string()))].into()))]
 // min/max: symbol comparisons
 #[case::min_symbols(r#"min(:a, :b)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Symbol(mq_lang::Ident::new("a"))].into()))]
+#[case::symbols_order_by_name("sort([:upcase, :zz, :map, :aa]) | to_string",
+    vec![RuntimeValue::None],
+    Ok(vec![r#"[:aa, :map, :upcase, :zz]"#.to_string().into()].into()))]
+#[case::min_symbols_by_name("min(:zz_later, :aa_later) | to_string",
+    vec![RuntimeValue::None],
+    Ok(vec!["aa_later".to_string().into()].into()))]
 #[case::max_symbols(r#"max(:a, :b)"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::Symbol(mq_lang::Ident::new("b"))].into()))]
 // gsub: None input → None
 #[case::gsub_none(r#"gsub(None, "x", "y")"#, vec![RuntimeValue::None], Ok(vec![RuntimeValue::None].into()))]

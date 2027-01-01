@@ -270,12 +270,7 @@ fn text_muted(s: &str) -> ColoredString {
 const LOGO_GRADIENT_START: (u8, u8, u8) = (133, 212, 255);
 const LOGO_GRADIENT_END: (u8, u8, u8) = (103, 184, 227);
 
-/// A plain-ASCII "M" mark, three rows tall so it can sit beside the three
-/// welcome lines the same way each row pairs up. Kept to `|`, `\`, `/` and
-/// spaces (no box-drawing or emoji) so it renders identically regardless of
-/// the terminal's font or Unicode support; [`gradient_mark_line`] renders it
-/// bold so it still reads as a thicker mark without needing a second variant.
-const LOGO_MARK: [&str; 3] = [r"|\  /|", r"| \/ |", r"|    |"];
+const LOGO_MARK: [&str; 3] = ["█▄    ▄█", "█ ▀▄▄▀ █", "█      █"];
 
 /// Colors one row of [`LOGO_MARK`] with mq's brand gradient, left to right,
 /// with a bold ANSI attribute layered on for extra visual weight. Falls back

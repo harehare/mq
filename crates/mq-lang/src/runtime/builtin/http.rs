@@ -135,7 +135,10 @@ pub(super) fn parse_mock_response(fields: &DictMap) -> Result<HttpResponse<Strin
     for (key, value) in fields.iter() {
         match (key.to_string().as_str(), value) {
             ("status", RuntimeValue::Number(status)) if (100.0..1000.0).contains(&status.value()) => {
-                response.status = status.value() as u16;
+                response.status = status
+                    .trunc_i64()
+                    .and_then(|s| u16::try_from(s).ok())
+                    .unwrap_or(response.status);
             }
             ("headers", RuntimeValue::Dict(headers)) => response.headers = extract_headers(Some(headers))?,
             ("body", RuntimeValue::String(body)) => response.body = body.to_string(),

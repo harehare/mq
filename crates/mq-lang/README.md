@@ -34,6 +34,13 @@ mq -I null 'try: error("boom") catch: "caught"'           # caught
 mq -I null 'encode("é", "utf-16be")'                      # 00e9
 ```
 
+Numeric `range` accepts a fractional start, end or step. The end is inclusive when a step lands on it. Character ranges require an integer step.
+
+```mq
+range(1, 3, 0.5)
+# => [1, 1.5, 2, 2.5, 3]
+```
+
 See the [language reference](https://mqlang.org/book/reference/) for the full syntax and the [builtin list](https://mqlang.org/book/builtins.html).
 
 ## Install

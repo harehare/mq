@@ -64,7 +64,10 @@ pub use engine::{CompiledProgram, DefineValueError, Engine, Session};
 pub use error::Error;
 #[cfg(feature = "mock-io")]
 pub use io::MemIo;
-pub use io::{EnvAccess, HttpResponse, Io, IoError, IoReader, NativeIo, NetAccess, PathAccess, SandboxedIo, StdStream};
+pub use io::{
+    DEFAULT_MAX_READ_SIZE, EnvAccess, HttpResponse, Io, IoError, IoReader, NativeIo, NetAccess, PathAccess,
+    SandboxedIo, StdStream,
+};
 pub use lexer::Options as LexerOptions;
 pub use lexer::token::{StringSegment, Token, TokenKind};
 pub use lexer::{BOOLEAN_LITERALS, KEYWORDS};
@@ -165,15 +168,25 @@ pub fn parse_mdx_input(input: &str) -> miette::Result<Vec<RuntimeValue>> {
 
 /// Parses an MDX string with the given options and returns an iterator over `Value` nodes.
 pub fn parse_mdx_input_with(input: &str, options: mq_markdown::ParseOptions) -> miette::Result<Vec<RuntimeValue>> {
-    let mdx = mq_markdown::Markdown::from_mdx_str_with(input, options)?;
-    Ok(mdx.nodes.into_iter().map(RuntimeValue::from).collect())
+    let mut values = Vec::new();
+    mq_markdown::Markdown::for_each_mdx_node(input, options, |node| values.push(node.into()))?;
+    values.shrink_to_fit();
+    Ok(values)
+}
+
+#[cfg(feature = "html-to-markdown")]
+fn node_values(nodes: Vec<mq_markdown::Node>) -> Vec<RuntimeValue> {
+    let mut values: Vec<RuntimeValue> = nodes.into_iter().map(RuntimeValue::from).collect();
+    // `collect` reuses the allocation of the nodes, which are four times larger.
+    values.shrink_to_fit();
+    values
 }
 
 /// Parses an HTML string, converting it to Markdown nodes.
 #[cfg(feature = "html-to-markdown")]
 pub fn parse_html_input(input: &str) -> miette::Result<Vec<RuntimeValue>> {
     let html = mq_markdown::Markdown::from_html_str(input)?;
-    Ok(html.nodes.into_iter().map(RuntimeValue::from).collect())
+    Ok(node_values(html.nodes))
 }
 
 /// Parses an HTML string with the given conversion options, converting it to Markdown nodes.
@@ -183,7 +196,7 @@ pub fn parse_html_input_with_options(
     options: mq_markdown::ConversionOptions,
 ) -> miette::Result<Vec<RuntimeValue>> {
     let html = mq_markdown::Markdown::from_html_str_with_options(input, options)?;
-    Ok(html.nodes.into_iter().map(RuntimeValue::from).collect())
+    Ok(node_values(html.nodes))
 }
 
 /// Parses a Markdown string and returns an iterator over `Value` nodes.
@@ -193,8 +206,10 @@ pub fn parse_markdown_input(input: &str) -> miette::Result<Vec<RuntimeValue>> {
 
 /// Parses a Markdown string with the given options and returns an iterator over `Value` nodes.
 pub fn parse_markdown_input_with(input: &str, options: mq_markdown::ParseOptions) -> miette::Result<Vec<RuntimeValue>> {
-    let md = mq_markdown::Markdown::from_markdown_str_with(input, options)?;
-    Ok(md.nodes.into_iter().map(RuntimeValue::from).collect())
+    let mut values = Vec::new();
+    mq_markdown::Markdown::for_each_node(input, options, |node| values.push(node.into()))?;
+    values.shrink_to_fit();
+    Ok(values)
 }
 
 /// Parses a plain text string and returns an iterator over `Value` node.

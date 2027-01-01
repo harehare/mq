@@ -3,6 +3,7 @@ use jiff::civil::{DateTime, Time, Weekday};
 use jiff::fmt::strtime::BrokenDownTime;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Unit};
+use std::str::FromStr;
 
 /// Converts Unix seconds to a UTC civil datetime.
 pub(super) fn from_unix_secs(secs: i64) -> Option<DateTime> {
@@ -34,10 +35,10 @@ pub(super) enum DateUnit {
     Years,
 }
 
-impl TryFrom<&str> for DateUnit {
-    type Error = Error;
+impl FromStr for DateUnit {
+    type Err = Error;
 
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "seconds" => Ok(Self::Seconds),
             "minutes" => Ok(Self::Minutes),
@@ -101,14 +102,14 @@ impl DateUnit {
 
 /// Public helper called from `builtin.rs` for `date_add`.
 pub(super) fn add(dt: DateTime, amount: i64, unit: &str) -> Result<DateTime, Error> {
-    let unit = DateUnit::try_from(unit)?;
+    let unit = unit.parse::<DateUnit>()?;
     unit.apply_add(dt, amount)
         .ok_or_else(|| Error::Runtime("date_add: arithmetic overflow or invalid date".to_string()))
 }
 
 /// Public helper called from `builtin.rs` for `date_diff`.
 pub(super) fn diff(from: DateTime, to: DateTime, unit: &str) -> Result<i64, Error> {
-    DateUnit::try_from(unit)?.apply_diff(from, to)
+    unit.parse::<DateUnit>()?.apply_diff(from, to)
 }
 
 /// Rewrites directives that jiff's strptime rejects into equivalent forms. `%z` has a plain and a
@@ -172,7 +173,7 @@ fn strptime_secs(tm: &BrokenDownTime) -> Result<i64, Error> {
     to_unix_secs(dt).ok_or_else(|| Error::Runtime("strptime: timestamp out of range".to_string()))
 }
 
-/// Like `DateUnit::try_from`, but also accepts singular unit words (e.g. "day"), since
+/// Like `DateUnit::from_str`, but also accepts singular unit words (e.g. "day"), since
 /// relative-date phrases such as "1 day ago" use the singular form.
 fn parse_relative_unit(word: &str) -> Option<DateUnit> {
     match word {
@@ -322,8 +323,8 @@ mod tests {
     #[case("weeks", DateUnit::Weeks)]
     #[case("months", DateUnit::Months)]
     #[case("years", DateUnit::Years)]
-    fn test_try_from_valid(#[case] input: &str, #[case] expected: DateUnit) {
-        assert_eq!(DateUnit::try_from(input).unwrap(), expected);
+    fn test_from_str_valid(#[case] input: &str, #[case] expected: DateUnit) {
+        assert_eq!(DateUnit::from_str(input).unwrap(), expected);
     }
 
     #[rstest]
@@ -333,13 +334,13 @@ mod tests {
     #[case("")]
     #[case(" days")]
     #[case("nanoseconds")]
-    fn test_try_from_invalid(#[case] input: &str) {
-        assert!(DateUnit::try_from(input).is_err());
+    fn test_from_str_invalid(#[case] input: &str) {
+        assert!(DateUnit::from_str(input).is_err());
     }
 
     #[test]
-    fn test_try_from_error_message() {
-        let err = DateUnit::try_from("bad").unwrap_err();
+    fn test_from_str_error_message() {
+        let err = DateUnit::from_str("bad").unwrap_err();
         let msg = format!("{err:?}");
         assert!(msg.contains("bad"), "error should mention the bad unit");
         assert!(msg.contains("seconds"), "error should list supported units");

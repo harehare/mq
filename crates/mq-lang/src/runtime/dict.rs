@@ -132,18 +132,29 @@ impl From<&str> for HashedDictKey {
 /// Slot count below which removal never compacts.
 const COMPACT_MIN_SLOTS: usize = 32;
 
+/// Most entries a map searches one by one before it builds a hash index. Most maps stay this small,
+/// and then need no second allocation.
+const LINEAR_MAX: usize = 8;
+
+/// Slots reserved by the first insertion, instead of the four that `Vec` would take.
+const FIRST_CAPACITY: usize = 2;
+
+/// Slot positions, hashed by the key stored in the slot.
+type Index = HashTable<usize>;
+
 /// An insertion-ordered map from keys to runtime values.
 ///
 /// Keys are [`DictKey`]s. Lookups take any [`AsDictKey`]: a `&str` lookup never interns
 /// the key, so querying a dict with arbitrary strings does not grow the interner.
 ///
-/// Entries live in insertion order in `slots`. Removal leaves a hole that is reclaimed once holes
-/// outnumber live entries, so it is amortized O(1) and keeps the order of the remaining entries.
+/// Entries live in insertion order in `slots`. A map that outgrows [`LINEAR_MAX`] entries gets a hash
+/// index and keeps it. Removal then leaves a hole that is reclaimed once holes outnumber live
+/// entries, so it is amortized O(1) and keeps the order of the remaining entries.
 #[derive(Default)]
 pub struct DictMap {
     slots: Vec<Slot>,
-    /// Slot positions, hashed by the key stored in the slot.
-    index: HashTable<usize>,
+    /// Without an index, `slots` has no holes.
+    index: Option<Box<Index>>,
 }
 
 /// Keeps the spare capacity of `slots`, so inserting into a copy does not reallocate.
@@ -265,18 +276,18 @@ impl DictMap {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             slots: Vec::with_capacity(capacity),
-            index: HashTable::with_capacity(capacity),
+            index: (capacity > LINEAR_MAX).then(|| Box::new(Index::with_capacity(capacity))),
         }
     }
 
     /// Number of entries.
     pub fn len(&self) -> usize {
-        self.index.len()
+        self.index.as_ref().map_or(self.slots.len(), |index| index.len())
     }
 
     /// Whether the map has no entries.
     pub fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.len() == 0
     }
 
     /// The value for `key`, if present.
@@ -307,11 +318,35 @@ impl DictMap {
         if let Some(slot) = self.find(&key) {
             return self.slots[slot].as_mut().map(|(_, v)| std::mem::replace(v, value));
         }
-        let slots = &self.slots;
-        self.index
-            .insert_unique(hash_key(&key), slots.len(), |&slot| slot_hash(slots, slot));
-        self.slots.push(Some((key, value)));
+        self.push_new(key, value);
         None
+    }
+
+    /// Appends an entry whose key the map does not hold.
+    fn push_new(&mut self, key: DictKey, value: RuntimeValue) {
+        if let Some(index) = &mut self.index {
+            let slots = &self.slots;
+            index.insert_unique(hash_key(&key), slots.len(), |&slot| slot_hash(slots, slot));
+        }
+        if self.slots.capacity() == 0 {
+            self.slots.reserve_exact(FIRST_CAPACITY);
+        }
+        self.slots.push(Some((key, value)));
+        if self.index.is_none() && self.slots.len() > LINEAR_MAX {
+            self.build_index();
+        }
+    }
+
+    /// Indexes every entry. `slots` must have no holes.
+    fn build_index(&mut self) {
+        let mut index = Box::new(Index::with_capacity(self.slots.len()));
+        let slots = &self.slots;
+        for (position, slot) in slots.iter().enumerate() {
+            if let Some((key, _)) = slot {
+                index.insert_unique(hash_key(key), position, |&slot| slot_hash(slots, slot));
+            }
+        }
+        self.index = Some(index);
     }
 
     /// Inserts `value` under a key the map does not hold yet, or returns `false` and leaves the map
@@ -322,8 +357,15 @@ impl DictMap {
         HashedDictKey { key, hash }: HashedDictKey,
         value: RuntimeValue,
     ) -> bool {
+        let Some(index) = &mut self.index else {
+            if self.find(&key).is_some() {
+                return false;
+            }
+            self.push_new(key, value);
+            return true;
+        };
         let slots = &self.slots;
-        let entry = self.index.entry(
+        let entry = index.entry(
             hash,
             |&slot| matches!(&slots[slot], Some((k, _)) if *k == key),
             |&slot| slot_hash(slots, slot),
@@ -339,9 +381,12 @@ impl DictMap {
     /// Removes the entry for `key`, keeping the order of the remaining entries, and returns its
     /// value.
     pub fn remove<K: AsDictKey + ?Sized>(&mut self, key: &K) -> Option<RuntimeValue> {
+        let Some(index) = &mut self.index else {
+            let slot = self.find(key)?;
+            return self.slots.remove(slot).map(|(_, value)| value);
+        };
         let slot = key.with_query(|query| {
-            let entry = self
-                .index
+            let entry = index
                 .find_entry(
                     hash_query(query),
                     |&slot| matches!(&self.slots[slot], Some((k, _)) if k.0 == query),
@@ -355,7 +400,7 @@ impl DictMap {
             while matches!(self.slots.last(), Some(None)) {
                 self.slots.pop();
             }
-        } else if self.slots.len() >= COMPACT_MIN_SLOTS && self.slots.len() > self.index.len() * 2 {
+        } else if self.slots.len() >= COMPACT_MIN_SLOTS && self.slots.len() > self.len() * 2 {
             self.compact();
         }
         Some(value)
@@ -364,26 +409,17 @@ impl DictMap {
     /// Drops the holes left by removals and renumbers the index.
     fn compact(&mut self) {
         self.slots.retain(Option::is_some);
-        self.index.clear();
-        let slots = &self.slots;
-
-        for (position, slot) in slots.iter().enumerate() {
-            if let Some((key, _)) = slot {
-                self.index
-                    .insert_unique(hash_key(key), position, |&slot| slot_hash(slots, slot));
-            }
-        }
+        self.build_index();
     }
 
     #[inline]
     fn find<K: AsDictKey + ?Sized>(&self, key: &K) -> Option<usize> {
         key.with_query(|query| {
-            self.index
-                .find(
-                    hash_query(query),
-                    |&slot| matches!(&self.slots[slot], Some((k, _)) if k.0 == query),
-                )
-                .copied()
+            let holds = |slot: &Slot| matches!(slot, Some((k, _)) if k.0 == query);
+            match &self.index {
+                Some(index) => index.find(hash_query(query), |&slot| holds(&self.slots[slot])).copied(),
+                None => self.slots.iter().position(holds),
+            }
         })
     }
 
@@ -398,7 +434,7 @@ impl DictMap {
     /// Iterates over the entries in insertion order, with mutable values.
     pub fn iter_mut(&mut self) -> DictIterMut<'_> {
         DictIterMut {
-            remaining: self.index.len(),
+            remaining: self.len(),
             inner: self.slots.iter_mut(),
         }
     }
@@ -513,7 +549,7 @@ impl IntoIterator for DictMap {
 
     fn into_iter(self) -> Self::IntoIter {
         DictIntoIter {
-            remaining: self.index.len(),
+            remaining: self.len(),
             inner: self.slots.into_iter(),
         }
     }
@@ -583,6 +619,22 @@ mod tests {
         assert!(dict.get_mut("dict_key_only_used_by_this_test").is_none());
         assert!(dict.remove("dict_key_only_used_by_this_test").is_none());
         assert!(Ident::lookup("dict_key_only_used_by_this_test").is_none());
+    }
+
+    #[cfg(feature = "mqc")]
+    #[rstest::rstest]
+    #[case::linear(LINEAR_MAX)]
+    #[case::indexed(LINEAR_MAX * 3)]
+    fn test_insert_unique_hashed_rejects_a_held_key(#[case] len: usize) {
+        let mut dict = DictMap::new();
+        for i in 0..len {
+            let key = format!("hk{i}");
+            assert!(dict.insert_unique_hashed(HashedDictKey::from(key.as_str()), RuntimeValue::Number(1.into())));
+        }
+
+        assert!(!dict.insert_unique_hashed(HashedDictKey::from("hk0"), RuntimeValue::NONE));
+        assert_eq!(dict.len(), len);
+        assert_eq!(dict.get("hk0"), Some(&RuntimeValue::Number(1.into())));
     }
 
     #[test]

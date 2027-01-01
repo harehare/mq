@@ -561,6 +561,29 @@ process();"#,
 #[case::comment_trims_trailing_spaces("# comment   \nlet x = 1", "# comment\nlet x = 1\n")]
 #[case::comment_keeps_leading_spaces_before_close("[\n  1,\n  #   c\n]", "[\n  1,\n  #   c\n]\n")]
 #[case::comment_inline("let x = 1 # inline comment", "let x = 1 # inline comment")]
+#[case::comment_before_assign("x # c\n = 1", "x # c\n = 1\n")]
+#[case::comment_before_let("let x # c\n = 1 | x", "let x # c\n   = 1 | x\n")]
+#[case::comment_before_def_colon("def f(a) # c\n: a;", "def f(a) # c\n  : a;\n")]
+#[case::comment_before_param_default("def f(a # c\n = 1): a;", "def f(a # c\n= 1): a;\n")]
+#[case::comment_before_index_close("a[0 # c\n]", "a[0 # c\n  ]\n")]
+#[case::comment_before_array_close("[1, 2 # c\n]", "[1, 2 # c\n]\n")]
+#[case::comment_before_dict_pattern("let { # c\na: b} = x", "let { # c\na: b} = x\n")]
+#[case::comment_before_array_pattern_rest("let [a, # c\n..r] = x", "let [a, # c\n..r] = x\n")]
+#[case::comment_before_match_guard(
+    "match (x) do | a # c\n if (a > 1): a end",
+    "match (x) do | a # c\n  if (a > 1): a end\n"
+)]
+#[case::comment_before_match_end("match (x) do | _: 1 # c\n end", "match (x) do | _: 1 # c\nend\n")]
+#[case::comment_before_qualified("m # c\n::f(1)", "m # c\n  ::f(1)\n")]
+#[case::try_catch_do("try do f() catch do 1 end", "try do f() catch do 1 end")]
+#[case::try_catch_do_with_binder("try do f() catch(e) do e", "try do f() catch(e) do e")]
+#[case::try_catch_do_multiline("try do\n  f()\ncatch do\n  1\nend", "try do\n  f()\ncatch do\n  1\nend\n")]
+#[case::dict_pattern_nested("let {a: {b: [c, ..d]}, e} = x", "let {a: {b: [c, ..d]}, e} = x")]
+#[case::dict_pattern_literals("let {a: 1, b: \"s\", c: :string} = x", "let {a: 1, b: \"s\", c: :string} = x")]
+#[case::dict_pattern_or("let {a: 1 || 2} = x", "let {a: 1 || 2} = x")]
+#[case::array_pattern_dict("let [{a}, {b: c}] = x", "let [{a}, {b: c}] = x")]
+#[case::array_pattern_string_and_or("let [1 || 2, \"s\"] = x", "let [1 || 2, \"s\"] = x")]
+#[case::comment_in_or_pattern("let [1 || # c\n 2] = x", "let [1 || # c\n2] = x\n")]
 #[case::comment_multiline(
     "let x = 1\n# multiline comment\n| let y = 2",
     "let x = 1\n# multiline comment\n| let y = 2\n"
@@ -1340,6 +1363,11 @@ end
   yield: 1;
 "
 )]
+#[case::loop_without_colon("loop break end", "loop break end")]
+#[case::loop_try_without_colon("loop try: 1 catch: 2; end", "loop try: 1 catch: 2; end")]
+#[case::try_catch_without_colon("try 1 catch 2", "try 1 catch 2")]
+#[case::while_without_colon("while (true) break end", "while (true) break end")]
+#[case::foreach_without_colon("foreach (x, y) x end", "foreach (x, y) x end")]
 fn test_format(#[case] code: &str, #[case] expected: &str) {
     let result = Formatter::new(None).format(code);
     assert_eq!(result.unwrap(), expected);

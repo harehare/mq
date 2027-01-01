@@ -2362,9 +2362,7 @@ impl<'a> Parser<'a> {
         let mut arms: ArgList = ArgList::new();
         let mut end_token = None;
         loop {
-            let leading_trivia = self.parse_leading_trivia();
-
-            match self.peek() {
+            match self.peek_non_trivia() {
                 Some(token) if matches!(token.kind, TokenKind::End) => {
                     end_token = Some(self.next_node(|kind| matches!(kind, TokenKind::End), NodeKind::End)?);
                     break;
@@ -2379,6 +2377,7 @@ impl<'a> Parser<'a> {
             }
 
             // Parse match arm (| pattern: body)
+            let leading_trivia = self.parse_leading_trivia();
             arms.push(self.parse_match_arm(leading_trivia)?);
         }
 
@@ -2546,8 +2545,6 @@ impl<'a> Parser<'a> {
 
         // Parse patterns
         loop {
-            let leading_trivia = self.parse_leading_trivia();
-
             // Check for ]
             if let Some(token) = self.peek_non_trivia() {
                 if matches!(token.kind, TokenKind::RBracket) {
@@ -2575,6 +2572,7 @@ impl<'a> Parser<'a> {
             }
 
             // Parse pattern
+            let leading_trivia = self.parse_leading_trivia();
             children.push(self.parse_pattern(leading_trivia)?);
 
             // Check for comma or ]
@@ -2606,8 +2604,6 @@ impl<'a> Parser<'a> {
 
         // Parse fields
         loop {
-            let _leading_trivia = self.parse_leading_trivia();
-
             // Check for }
             if let Some(token) = self.peek_non_trivia()
                 && matches!(token.kind, TokenKind::RBrace)

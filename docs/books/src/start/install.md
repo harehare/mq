@@ -112,8 +112,7 @@ The MacPorts port is maintained by the community.
 
 ```powershell
 # Using Scoop (Windows)
-scoop bucket add mq https://github.com/harehare/scoop-mq
-scoop install mq/mq
+scoop install mq
 ```
 
 ## Docker

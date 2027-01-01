@@ -133,6 +133,14 @@ Please use the [feature request template](https://github.com/harehare/mq/issues/
 3. How it relates to existing features
 4. Potential implementation approach (if applicable)
 
+## Documentation
+
+Fixes to existing pages (typos, broken links, incorrect examples) are welcome as direct pull requests.
+
+Before adding a new page or file, please open an issue first so we can agree on whether it is needed. If an open issue already covers it, such as one labeled [`good first issue`](https://github.com/harehare/mq/labels/good%20first%20issue), you can go straight to a pull request.
+
+Run the `mq` examples you add or change and make sure the output matches.
+
 ## License
 
 This project is licensed under the MIT License. By contributing, you agree that your contributions will be licensed under the same license.

@@ -87,6 +87,18 @@ impl CompiledProgram {
         }
     }
 
+    /// Whether each input has a result of its own, computed without the debugger.
+    pub(crate) fn runs_per_input(&self) -> bool {
+        match &self.body {
+            #[cfg(feature = "debugger")]
+            ProgramBody::Ast(_) => false,
+            #[cfg(not(feature = "debugger"))]
+            ProgramBody::Cached { program, .. } => !program.iter().any(|node| node.is_nodes()),
+            #[cfg(feature = "mqc")]
+            ProgramBody::Precompiled(program) => !program.has_nodes(),
+        }
+    }
+
     #[cfg(feature = "mqc")]
     pub(crate) fn from_precompiled(source: String, program: tarn::split_program::SplitProgram) -> Self {
         Self {

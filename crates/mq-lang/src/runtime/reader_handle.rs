@@ -2,7 +2,10 @@
 use crate::SharedCell;
 use crate::io::{IoError, IoReader};
 use std::borrow::Cow;
-use std::io::Read;
+use std::io::{BufRead, Cursor, Read};
+
+/// Longest line [`ReaderHandle::read_line`] buffers, so input without newlines cannot grow forever.
+const MAX_LINE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// What a [`ReaderHandle`] was opened from, used for `type_of`/display purposes only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +33,15 @@ impl HandleKind {
 pub(crate) struct ReaderHandle {
     kind: HandleKind,
     path: String,
-    reader: SharedCell<Option<Box<dyn IoReader>>>,
+    reader: SharedCell<Option<Source>>,
+}
+
+struct Source {
+    reader: Box<dyn IoReader>,
+    /// Start of an oversized line, already taken from `reader`.
+    replay: Cursor<Vec<u8>>,
+    /// Set until `read_bytes` passes the end of an oversized line.
+    in_long_line: bool,
 }
 
 fn closed() -> IoError {
@@ -46,7 +57,11 @@ impl ReaderHandle {
         Self {
             kind,
             path,
-            reader: SharedCell::new(Some(reader)),
+            reader: SharedCell::new(Some(Source {
+                reader,
+                replay: Cursor::default(),
+                in_long_line: false,
+            })),
         }
     }
 
@@ -74,30 +89,52 @@ impl ReaderHandle {
         *reader = None;
     }
 
-    fn with_reader<T>(&self, f: impl FnOnce(&mut dyn IoReader) -> Result<T, IoError>) -> Result<T, IoError> {
+    fn with_source<T>(&self, f: impl FnOnce(&mut Source) -> Result<T, IoError>) -> Result<T, IoError> {
         #[cfg(not(feature = "sync"))]
         let mut reader = self.reader.borrow_mut();
         #[cfg(feature = "sync")]
         let mut reader = self.reader.write().unwrap();
         match reader.as_mut() {
-            Some(reader) => f(reader.as_mut()),
+            Some(source) => f(source),
             None => Err(closed()),
         }
     }
 
     /// Reads one line without its `\n`/`\r\n` terminator; `None` at end of file.
     pub(crate) fn read_line(&self) -> Result<Option<String>, IoError> {
-        self.with_reader(|reader| {
+        self.read_line_within(MAX_LINE_BYTES)
+    }
+
+    fn read_line_within(&self, limit: u64) -> Result<Option<String>, IoError> {
+        let too_long = || {
+            IoError::Other(Cow::Owned(format!(
+                "line exceeds the maximum size of {limit} bytes, use read_bytes instead"
+            )))
+        };
+        self.with_source(|source| {
+            if source.in_long_line {
+                if !source.replay.get_ref().is_empty() || !source.reader.fill_buf().map_err(read_err)?.is_empty() {
+                    return Err(too_long());
+                }
+                source.in_long_line = false;
+            }
             let mut buf = Vec::new();
-            if reader.read_until(b'\n', &mut buf).map_err(read_err)? == 0 {
+            // Leaves room for the `\r\n` terminator.
+            let mut bounded = Read::take(&mut *source.reader, limit.saturating_add(2));
+            if bounded.read_until(b'\n', &mut buf).map_err(read_err)? == 0 {
                 return Ok(None);
             }
-            if buf.ends_with(b"\n") {
-                buf.pop();
-                if buf.ends_with(b"\r") {
-                    buf.pop();
-                }
+            let terminator = if buf.ends_with(b"\r\n") {
+                2
+            } else {
+                usize::from(buf.ends_with(b"\n"))
+            };
+            if (buf.len() - terminator) as u64 > limit {
+                source.replay = Cursor::new(buf);
+                source.in_long_line = true;
+                return Err(too_long());
             }
+            buf.truncate(buf.len() - terminator);
             String::from_utf8(buf)
                 .map(Some)
                 .map_err(|_| IoError::Other(Cow::Borrowed("invalid UTF-8, use read_bytes instead")))
@@ -106,9 +143,17 @@ impl ReaderHandle {
 
     /// Reads up to `n` bytes, fewer only at end of file; `None` when nothing is left.
     pub(crate) fn read_bytes(&self, n: usize) -> Result<Option<Vec<u8>>, IoError> {
-        self.with_reader(|reader| {
+        self.with_source(|source| {
             let mut buf = Vec::new();
-            Read::take(reader, n as u64).read_to_end(&mut buf).map_err(read_err)?;
+            Read::take((&mut source.replay).chain(&mut source.reader), n as u64)
+                .read_to_end(&mut buf)
+                .map_err(read_err)?;
+            if source.replay.position() == source.replay.get_ref().len() as u64 {
+                source.replay = Cursor::default();
+            }
+            if buf.len() < n || buf.contains(&b'\n') {
+                source.in_long_line = false;
+            }
             Ok((!buf.is_empty()).then_some(buf))
         })
     }
@@ -156,6 +201,46 @@ mod tests {
     #[case::empty("", vec![])]
     fn read_line_splits_on_line_terminators(#[case] content: &str, #[case] expected: Vec<&str>) {
         assert_eq!(lines(&handle(content)), expected);
+    }
+
+    #[rstest]
+    #[case::at_limit("abc\r\n", true)]
+    #[case::over_limit("abcd\n", false)]
+    #[case::no_newline("abcdefgh", false)]
+    fn read_line_is_limited(#[case] content: &str, #[case] ok: bool) {
+        assert_eq!(handle(content).read_line_within(3).is_ok(), ok);
+    }
+
+    #[rstest]
+    #[case::lf("abcdefgh\nij\n")]
+    #[case::crlf("abcdefgh\r\nij\n")]
+    #[case::just_over_limit("abcd\nij\n")]
+    #[case::no_newline("abcdefgh")]
+    fn oversized_line_is_recovered_by_read_bytes(#[case] content: &str) {
+        let handle = handle(content);
+        assert!(handle.read_line_within(3).is_err());
+
+        let mut recovered = Vec::new();
+        while !recovered.ends_with(b"\n") {
+            assert_eq!(handle.read_line_within(3).is_ok(), recovered.len() == content.len());
+            match handle.read_bytes(1).unwrap() {
+                Some(byte) => recovered.extend(byte),
+                None => break,
+            }
+        }
+
+        let line_end = content.find('\n').map_or(content.len(), |i| i + 1);
+        assert_eq!(recovered, &content.as_bytes()[..line_end]);
+        let rest = content[line_end..].strip_suffix('\n').map(str::to_string);
+        assert_eq!(handle.read_line_within(3).unwrap(), rest);
+    }
+
+    #[test]
+    fn read_bytes_spans_replayed_and_unread_input() {
+        let handle = handle("abcdefgh\nij\n");
+        assert!(handle.read_line_within(3).is_err());
+        assert_eq!(handle.read_bytes(64).unwrap(), Some(b"abcdefgh\nij\n".to_vec()));
+        assert_eq!(handle.read_line_within(3).unwrap(), None);
     }
 
     #[test]

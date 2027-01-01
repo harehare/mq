@@ -5,7 +5,7 @@ use dashmap::mapref::entry::Entry;
 use dashmap::{DashMap, DashSet};
 use miette::miette;
 use mq_markdown::ConversionOptions;
-use scraper::{Html, Selector};
+use mq_markdown::HtmlDocument;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -220,13 +220,11 @@ fn has_non_html_extension(url: &Url) -> bool {
 
 /// Returns the URL that relative links in `document` resolve against: the first
 /// `<base href>`, itself resolved against `page_url`, or `page_url` without one.
-fn document_base_url(document: &Html, page_url: &Url) -> Url {
-    let base_selector = Selector::parse("base[href]").expect("Failed to parse 'base[href]' selector"); // Should not panic with valid selector
-
+fn document_base_url(document: &HtmlDocument, page_url: &Url) -> Url {
     document
-        .select(&base_selector)
-        .next()
-        .and_then(|element| element.value().attr("href"))
+        .elements()
+        .filter(|element| element.name() == "base")
+        .find_map(|element| element.attr("href"))
         .and_then(|href| page_url.join(href).ok())
         // A URL such as `data:` cannot be a base
         .filter(|url| !url.cannot_be_a_base())
@@ -239,12 +237,10 @@ fn extract_links(html_content: &str, page_url: &Url) -> Vec<Url> {
     }
 
     let mut found_urls = Vec::new();
-    let document = Html::parse_document(html_content);
+    let document = HtmlDocument::parse(html_content);
     let base_url = document_base_url(&document, page_url);
-    let link_selector = Selector::parse("a[href]").expect("Failed to parse 'a[href]' selector"); // Should not panic with valid selector
-
-    for element in document.select(&link_selector) {
-        if let Some(href_attr) = element.value().attr("href") {
+    for element in document.elements().filter(|element| element.name() == "a") {
+        if let Some(href_attr) = element.attr("href") {
             match base_url.join(href_attr) {
                 Ok(mut new_url) => {
                     // Remove fragment, if any

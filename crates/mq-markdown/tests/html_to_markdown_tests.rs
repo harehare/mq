@@ -846,7 +846,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_tbody_with_empty_tr(
     "<table><tbody><tr></tr><tr><td>Data1</td><td>Data2</td></tr></tbody></table>",
     ConversionOptions::default(),
-    "" // No header can be formed
+    "| Data1 | Data2 |\n|---|---|"
 )]
 #[case::table_tbody_first_tr_empty_cells_as_header(
     "<table><tbody><tr><td></td><td></td></tr><tr><td>Data1</td><td>Data2</td></tr></tbody></table>",
@@ -856,7 +856,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_with_empty_cells(
     "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td></td><td>C2</td></tr><tr><td>D1</td><td></td></tr></tbody></table>",
     ConversionOptions::default(),
-    "| H1 | H2 |\n|---|---|\n|  | C2 |\n| D1 |  |"
+    "| H1 | H2 |\n|---|---|\n|  | C2 |\n| D1 |"
 )]
 #[case::table_header_cell_empty(
     "<table><thead><tr><th></th><th>H2</th></tr></thead><tbody><tr><td>C1</td><td>C2</td></tr></tbody></table>",
@@ -876,12 +876,17 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
 #[case::table_row_with_fewer_cells_than_header(
     "<table><thead><tr><th>H1</th><th>H2</th><th>H3</th></tr></thead><tbody><tr><td>C1</td><td>C2</td></tr></tbody></table>",
     ConversionOptions::default(),
-    "| H1 | H2 | H3 |\n|---|---|---|\n| C1 | C2 |  |"
+    "| H1 | H2 | H3 |\n|---|---|---|\n| C1 | C2 |"
 )]
 #[case::table_row_with_more_cells_than_header(
     "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td>C1</td><td>C2</td><td>C3</td></tr></tbody></table>",
     ConversionOptions::default(),
-    "| H1 | H2 |\n|---|---|\n| C1 | C2 |"
+    "| H1 | H2 |  |\n|---|---|---|\n| C1 | C2 | C3 |"
+)]
+#[case::table_colspan_wider_than_table(
+    "<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td colspan=\"50\">C1</td></tr></tbody></table>",
+    ConversionOptions::default(),
+    "| H1 | H2 |\n|---|---|\n| C1 |"
 )]
 #[case::table_with_colspan_padded_with_empty_cells(
     "<table><thead><tr><th colspan=\"2\">H</th></tr></thead><tbody><tr><td>A</td><td>B</td></tr></tbody></table>",
@@ -1745,7 +1750,7 @@ fn assert_conversion_with_options(html: &str, expected_markdown: &str, options: 
         "</tbody></table>"
     ),
     ConversionOptions::default(),
-    "| A | B | C |\n|---|---|---|\n| R1 | wide |  |\n| R1 | x | y |"
+    "| A | B | C |\n|---|---|---|\n| R1 | wide |\n| R1 | x | y |"
 )]
 #[case::nested_table_falls_back_to_raw_html(
     "<table><tr><td>outer<table><tr><td>inner</td></tr></table></td></tr></table>",
@@ -1915,6 +1920,17 @@ fn test_smart_extraction_scores_content_over_boilerplate_siblings() {
     assert!(!md.contains("Ad one"), "boilerplate sibling should be excluded: {md}");
 }
 
+#[rstest]
+#[case::named("<p>write &amp;lt;b&amp;gt;</p>", "write \\&lt;b\\&gt;", "write &amp;lt;b&amp;gt;")]
+#[case::numeric("<p>&amp;#65; &amp;#x41;</p>", "\\&#65; \\&#x41;", "&amp;#65; &amp;#x41;")]
+#[case::plain_ampersand("<p>AT&amp;T &amp; co; a&amp;;</p>", "AT&T & co; a&;", "AT&amp;T &amp; co; a&amp;;")]
+#[case::code("<p><code>&amp;lt;</code></p>", "`&lt;`", "<code>&amp;lt;</code>")]
+fn test_character_reference_shown_as_text_stays_text(#[case] html: &str, #[case] expected: &str, #[case] shown: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+    let rendered = mq_markdown::to_html(expected);
+    assert!(rendered.contains(shown), "got: {rendered}");
+}
+
 #[test]
 fn test_smart_extraction_uses_main() {
     let html = r#"<html><body>
@@ -1929,6 +1945,65 @@ fn test_smart_extraction_uses_main() {
     assert!(!md.contains("Sidebar"), "aside should be excluded");
 }
 
+#[rstest]
+#[case::equals("<p>a<br>===</p>", "a  \n\\===")]
+#[case::dash("<p>a<br>-</p>", "a  \n\\-")]
+#[case::dashes("<p>a<br>--</p>", "a  \n\\--")]
+#[case::table_delimiter("<p>x|y<br>-|-</p>", "x|y  \n\\-|-")]
+#[case::table_delimiter_with_edges("<p>|x|<br>|:-:|</p>", "|x|  \n|:\\-:|")]
+#[case::lone_dash("<p>-</p>", "\\-")]
+#[case::text_with_dash("<p>a<br>-1 = b</p>", "a  \n-1 = b")]
+fn test_line_of_markers_stays_text(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+    let rendered = mq_markdown::to_html(expected);
+    for tag in ["<h1", "<h2", "<table", "<ul"] {
+        assert!(!rendered.contains(tag), "got: {rendered}");
+    }
+}
+
+#[rstest]
+#[case::tab("<p>a<br>\t<br>b</p>")]
+#[case::ideographic_space("<p>a<br>\u{3000}<br>b</p>")]
+#[case::em_space("<p>a<br>&emsp;<br>b</p>")]
+fn test_blank_line_gets_no_backslash(#[case] html: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert!(!md.contains('\\'), "got: {md:?}");
+}
+
+#[rstest]
+#[case::header("<table><tr><th><p>|:-:|</p></th></tr><tr><td>Value</td></tr></table>")]
+#[case::data("<table><tr><th>h</th></tr><tr><td><p>|:-:|</p></td></tr></table>")]
+fn test_delimiter_like_cell_keeps_one_column(#[case] html: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    let rendered = mq_markdown::to_html(&md);
+    assert_eq!(rendered.matches("<th>").count(), 1, "got: {rendered}");
+    assert_eq!(rendered.matches("<td>").count(), 1, "got: {rendered}");
+    assert!(rendered.contains("|:-:|"), "got: {rendered}");
+}
+
+#[test]
+fn test_line_break_in_inline_code_adds_no_backslash() {
+    assert_conversion_with_options(
+        "<p><code>left<br>-|-<br>right</code></p>",
+        "`left -|- right`",
+        ConversionOptions::default(),
+    );
+}
+
+#[rstest]
+#[case::heading_group(
+    r#"<a href="u"><hgroup><h3>Title</h3><p>Summary</p></hgroup><small>Read more</small></a>"#,
+    "[Title Summary Read more](u)"
+)]
+#[case::definition_list(
+    r#"<a href="u"><dl><dt>Term</dt><dd>Description</dd></dl></a>"#,
+    "[Term Description](u)"
+)]
+#[case::table(r#"<a href="u"><table><tr><td>a</td><td>b</td></tr></table></a>"#, "[a b](u)")]
+fn test_blocks_in_link_keep_words_apart(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+}
+
 #[test]
 fn test_smart_extraction_falls_back_to_article() {
     let html = r#"<html><body>
@@ -1937,6 +2012,16 @@ fn test_smart_extraction_falls_back_to_article() {
     let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
     assert!(md.contains("Blog Post"));
     assert!(md.contains("Post content"));
+}
+
+#[rstest]
+#[case::after_a_space("<h2>Learn C #</h2>", "## Learn C \\#")]
+#[case::run("<h2>a ##</h2>", "## a \\##")]
+#[case::alone("<h2>#</h2>", "## \\#")]
+#[case::part_of_a_word("<h2>Learn C#</h2>", "## Learn C#")]
+fn test_heading_keeps_its_last_hash(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+    assert!(mq_markdown::to_html(expected).contains("#</h2>"));
 }
 
 #[test]
@@ -2002,6 +2087,16 @@ fn test_relative_base_href_joins_onto_explicit_base_url() {
     assert!(md.contains("https://example.com/docs/a.html"), "{md}");
 }
 
+#[rstest]
+#[case::card("<a href=\"u\"><h3>Title</h3><p>Some text</p></a>", "[Title Some text](u)")]
+#[case::nested("<a href=\"u\"><div><div>a</div><div>b</div></div></a>", "[a b](u)")]
+#[case::heading("<h2><div>a</div><div>b</div></h2>", "## a b")]
+#[case::spaces_stay_single("<a href=\"u\"> <p>a</p> <p>b </p>c</a>", "[a b c](u)")]
+#[case::inline_stays_joined("<a href=\"u\">a<b>b</b><span>c</span></a>", "[a**b**c](u)")]
+fn test_blocks_on_one_line_are_kept_apart(#[case] html: &str, #[case] expected: &str) {
+    assert_conversion_with_options(html, expected, ConversionOptions::default());
+}
+
 #[test]
 fn test_no_base_url_leaves_relative_links_unresolved() {
     let html = r#"<p><a href="/relative/path">link</a></p>"#;
@@ -2061,4 +2156,312 @@ fn test_deeply_nested_code_converts() {
     let html = format!("{}x", "<code>".repeat(40));
     let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
     assert!(md.contains('x'), "got: {md:?}");
+}
+
+/// Runs on a main-sized stack: the test threads have less, and a debug build uses far more of it.
+#[rstest]
+#[case::blocks("<div>", "</div>")]
+#[case::lists("<ul><li>", "</li></ul>")]
+#[case::quotes("<blockquote>", "</blockquote>")]
+#[case::tables("<table><tr><td>", "</td></tr></table>")]
+#[case::description_lists("<dl><dd>", "</dd></dl>")]
+#[case::inlines("<b>", "</b>")]
+#[case::ruby("<ruby>", "</ruby>")]
+fn test_deep_nesting_converts(#[case] open: &str, #[case] close: &str) {
+    let html = format!("{}x{}", open.repeat(2_000), close.repeat(2_000));
+    let md = std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || convert_html_to_markdown(&html, ConversionOptions::default()).unwrap())
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(md.contains('x'), "got: {md:?}");
+}
+
+#[test]
+fn test_srcdoc_inside_srcdoc_is_ignored() {
+    let html = r#"<iframe srcdoc="<p>outer</p><iframe srcdoc='<p>inner</p>'></iframe>"></iframe>"#;
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "outer");
+}
+
+// `<html>` and `<body>` take two levels, so 253 puts the content itself at the limit.
+#[rstest]
+#[case::table(
+    "<table><tr><th>Item</th><th>Price</th></tr><tr><td><p><b>Subtotal</b></p></td><td>5</td></tr></table>",
+    "| Item | Price |\n|---|---|\n| **Subtotal** | 5 |"
+)]
+#[case::link(r#"<a href="/download"><span>Download</span></a>"#, "[Download](/download)")]
+#[case::linked_image(r#"<a href="/x"><span><img src="g.png" alt="g"></span></a>"#, "[![g](g.png)](/x)")]
+#[case::hidden("<div hidden><p>Draft</p></div><p>Text</p>", "Text")]
+#[case::boilerplate(r#"<div class="cookie-banner"><p>Accept</p></div><p>Text</p>"#, "Text")]
+#[case::button("<button><span>Menu</span></button><p>Text</p>", "Text")]
+#[case::nav(r#"<nav><p><a href="/">Home</a></p></nav><p>Text</p>"#, "Text")]
+fn test_content_around_depth_limit(
+    #[case] content: &str,
+    #[case] expected: &str,
+    #[values(10, 251, 252, 253, 254, 255, 256, 257, 400)] times: usize,
+) {
+    let html = format!("{}{content}{}", "<div>".repeat(times), "</div>".repeat(times));
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[test]
+fn test_cells_of_too_deep_tables_stay_apart() {
+    let html = format!(
+        "{}<table><tr><td><b>a</b></td><td>b</td></tr></table>{}",
+        "<table><tr><td>".repeat(200),
+        "</td></tr></table>".repeat(200)
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    // Nested tables are written as HTML.
+    assert!(md.contains("<b>a</b> b"), "got: {md:?}");
+}
+
+const PRODUCT_TABLE: &str =
+    "<table><tr><th>Product</th></tr><tr><td>Replacement filter for the kitchen sink</td></tr></table>";
+
+#[rstest]
+#[case::shallow(0)]
+#[case::deep(300)]
+fn test_scored_table_keeps_its_header(#[case] times: usize) {
+    let html = format!("{}{PRODUCT_TABLE}{}", "<div>".repeat(times), "</div>".repeat(times));
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(
+        md.trim(),
+        "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+    );
+}
+
+#[rstest]
+#[case::hidden("<div hidden><section>", "</section></div>")]
+#[case::template("<template><section>", "</section></template>")]
+fn test_deep_omitted_entry_point_is_ignored(#[case] open: &str, #[case] close: &str) {
+    let html = format!(
+        "{}{open}<main><span>Draft</span></main>{close}{}<main><span>Public</span></main>",
+        "<div>".repeat(300),
+        "</div>".repeat(300)
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "Public");
+}
+
+#[rstest]
+#[case::hidden_wrapper("<div hidden><main>Draft</main></div><main>Public</main>")]
+#[case::hidden_entry_point("<main style=\"display: none\">Draft</main><main>Public</main>")]
+#[case::other_selector("<div aria-hidden=\"true\"><main>Draft</main></div><article>Public</article>")]
+#[case::scored_candidate(
+    "<div hidden><section><p>Draft of a paragraph that is long enough to score.</p></section></div><div>Public</div>"
+)]
+#[case::hidden_body("<body style=\"visibility: hidden\"><main>Public</main></body>")]
+fn test_hidden_content_does_not_replace_visible_content(#[case] html: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "Public");
+}
+
+#[rstest]
+#[case::caption(
+    "<table><caption>Parts</caption><tr><th>Product</th></tr><tr><td>Replacement filter for the kitchen sink</td></tr></table>",
+    "Parts\n\n| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+#[case::column_group(
+    "<table><colgroup><col></colgroup><tr><th>Product</th></tr><tr><td>Replacement filter for the kitchen sink</td></tr></table>",
+    "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+#[case::wide_row(
+    "<table><thead><tr><th align=\"right\">Product</th></tr></thead><tbody><tr><td>Filter</td><td>Replacement cartridge for the kitchen sink</td></tr></tbody></table>",
+    "| Product |  |\n|---:|---|\n| Filter | Replacement cartridge for the kitchen sink |"
+)]
+#[case::indented(
+    "<table>\n  <tbody>\n    <tr><td>Product</td></tr>\n    <tr><td>Replacement filter for the kitchen sink</td></tr>\n  </tbody>\n</table>",
+    "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+#[case::comment_before_header(
+    "<table><tbody><!-- parts --><tr><td>Product</td></tr><tr><td>Replacement filter for the kitchen sink</td></tr></tbody></table>",
+    "| Product |\n|---|\n| Replacement filter for the kitchen sink |"
+)]
+fn test_scored_table_is_complete(#[case] html: &str, #[case] expected: &str) {
+    let md = convert_html_to_markdown(html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[rstest]
+#[case::restored_entry_point("<main style=\"visibility: visible\">Public</main>", "Public")]
+#[case::restored_element("Draft<p>Draft</p><p style=\"visibility: visible\">Public</p>", "Public")]
+#[case::restored_words(
+    "<p>Draft <b style=\"visibility: visible\">a</b> Draft <i style=\"visibility: visible\">b</i></p>",
+    "**a** *b*"
+)]
+#[case::inherited("<main>Draft</main>", "")]
+#[case::hidden_again(
+    "<main style=\"visibility: visible\">Public<p style=\"visibility: hidden\">Draft</p></main>",
+    "Public"
+)]
+#[case::display_none(
+    "<div style=\"display: none\"><main style=\"visibility: visible\">Draft</main></div>",
+    ""
+)]
+fn test_visibility_can_be_restored(
+    #[case] content: &str,
+    #[case] expected: &str,
+    #[values(0, 251, 252, 253, 254, 255, 256, 400)] times: usize,
+) {
+    let html = format!(
+        "{}<div style=\"visibility: hidden\">{content}</div>{}",
+        "<div>".repeat(times),
+        "</div>".repeat(times)
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[rstest]
+#[case::hidden_wrapper(r#"<div style="visibility:hidden"><script type="application/ld+json">{"@type":"Article","author":"Ann"}</script></div>"#)]
+#[case::first_in_document_order(concat!(
+    r#"<div style="visibility:hidden"><script type="application/ld+json">{"@type":"Article","author":"Ann"}</script></div>"#,
+    r#"<script type="application/ld+json">{"@type":"Article","author":"Ben"}</script>"#,
+))]
+#[case::restored_in_hidden_wrapper(r#"<div style="visibility:hidden"><script style="visibility:visible" type="application/ld+json">{"@type":"Article","author":"Ann"}</script></div>"#)]
+#[case::hidden_head(r#"<head style="visibility:hidden"><script type="application/ld+json">{"@type":"Article","author":"Ann"}</script></head>"#)]
+fn test_json_ld_front_matter_ignores_visibility(#[case] content: &str) {
+    let html = format!("{content}<p>Text</p>");
+    let options = ConversionOptions {
+        generate_front_matter: true,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(&html, options).unwrap();
+    assert_eq!(md.trim(), "---\nauthor: Ann\n---\n\nText");
+}
+
+#[rstest]
+#[case::beyond_header("<td>Lee</td><td></td>", "| Name |  |\n|---|---|\n| Lee |")]
+#[case::after_colspan(r#"<td colspan="2">Lee</td><td></td>"#, "| Name |  |  |\n|---|---|---|\n| Lee |")]
+#[case::colspan_padding(r#"<td colspan="3">Lee</td>"#, "| Name |\n|---|\n| Lee |")]
+fn test_explicit_blank_cells_keep_their_column(#[case] cells: &str, #[case] expected: &str) {
+    let html = format!("<table><thead><tr><th>Name</th></tr></thead><tbody><tr>{cells}</tr></tbody></table>");
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[rstest]
+#[case::main_tag("<main>", "</main>")]
+#[case::main_role(r#"<div role="main">"#, "</div>")]
+#[case::article_tag("<article>", "</article>")]
+#[case::article_role(r#"<div role="article">"#, "</div>")]
+#[case::content_id(r#"<div id="content">"#, "</div>")]
+#[case::post_content(r#"<div class="a post-content">"#, "</div>")]
+#[case::entry_content(r#"<div class="entry-content b">"#, "</div>")]
+#[case::article_content(r#"<div class="article-content">"#, "</div>")]
+#[case::article_body(r#"<div class="article-body">"#, "</div>")]
+#[case::markdown_body(r#"<div class="markdown-body">"#, "</div>")]
+fn test_entry_point_is_the_only_content(#[case] open: &str, #[case] close: &str) {
+    let html = format!("<body><div>skipped</div>{open}<p>kept</p>{close}</body>");
+    let markdown = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(markdown.trim(), "kept");
+}
+
+#[rstest]
+#[case::default(false, "![a](a.png)")]
+#[case::extract_scripts(true, "```json\n{}\n```")]
+fn test_hidden_article_with_json_ld(#[case] extract_scripts_as_code_blocks: bool, #[case] expected: &str) {
+    let html = concat!(
+        r#"<article style="visibility:hidden">"#,
+        r#"<script style="visibility:visible" type="application/ld+json">{}</script></article>"#,
+        r#"<figure><img src="a.png" alt="a"></figure>"#,
+    );
+    let options = ConversionOptions {
+        extract_scripts_as_code_blocks,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(html, options).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[rstest]
+#[case::json_ld(
+    r#"<div style="visibility:hidden"><script type="application/ld+json" style="visibility:visible">{"name":"Example"}</script></div>"#,
+    "```json\n{\"name\":\"Example\"}\n```"
+)]
+#[case::svg_title(
+    r#"<svg style="visibility:hidden"><title style="visibility:visible">Route map</title></svg>"#,
+    "SVG: Route map"
+)]
+fn test_restored_content_in_hidden_wrapper(#[case] html: &str, #[case] expected: &str) {
+    let options = ConversionOptions {
+        extract_scripts_as_code_blocks: true,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(html, options).unwrap();
+    assert_eq!(md.trim(), expected);
+}
+
+#[rstest]
+#[case::base(r#"<base href="https://preview.example/">"#)]
+#[case::title("<title>Preview</title>")]
+#[case::meta(r#"<meta name="author" content="Preview">"#)]
+#[case::json_ld(r#"<script type="application/ld+json">{"@type":"Article","author":"Preview"}</script>"#)]
+fn test_template_contents_are_not_metadata(#[case] metadata: &str) {
+    let html = format!(
+        r#"<head><template style="visibility:hidden">{metadata}</template><base href="https://example.com/"><title>Page</title></head><body><a href="a">x</a></body>"#
+    );
+    let options = ConversionOptions {
+        generate_front_matter: true,
+        use_title_as_h1: true,
+        ..Default::default()
+    };
+    let md = convert_html_to_markdown(&html, options).unwrap();
+    assert_eq!(
+        md.trim(),
+        "---\ntitle: Page\n---\n\n# Page\n\n[x](https://example.com/a)"
+    );
+}
+
+#[rstest]
+#[case::display_none("<p style='display: none'>x</p>")]
+#[case::visibility_hidden("<p style='visibility: hidden'>x</p>")]
+#[case::hidden_attr("<p hidden>x</p>")]
+#[case::noise_class("<div class='ads'>x</div>")]
+fn test_srcdoc_leaves_out_hidden_and_noise_content(#[case] content: &str) {
+    let html = format!(r#"<iframe srcdoc="<p>kept</p>{content}"></iframe>"#);
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "kept");
+}
+
+#[rstest]
+#[case::json_ld(r#"<script type="application/ld+json">{"@type":"Article"}</script>"#)]
+#[case::restored_in_display_none(r#"<div style="display:none"><p style="visibility:visible">x</p></div>"#)]
+#[case::restored_noise(r#"<div class="ads" style="visibility:visible">x</div>"#)]
+#[case::restored_skipped_tag(r#"<nav style="visibility:visible">x</nav>"#)]
+#[case::restored_json_ld(r#"<script style="visibility:visible" type="application/ld+json">{}</script>"#)]
+#[case::restored_script(r#"<script style="visibility:visible">x()</script>"#)]
+#[case::restored_style(r#"<style style="visibility:visible">p {}</style>"#)]
+#[case::restored_template(r#"<template style="visibility:visible">x</template>"#)]
+fn test_hidden_main_without_rendered_content_is_not_selected(#[case] content: &str) {
+    let html = format!(r#"<main style="visibility:hidden">{content}</main><main>Public</main>"#);
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "Public");
+}
+
+#[rstest]
+#[case::hidden_row(r#"<tr style="visibility:hidden"><td>secret</td><td style="visibility:visible">Approved</td></tr>"#)]
+#[case::visible_row(r#"<tr><td style="visibility:hidden"><img src="s.png">secret</td><td>Approved</td></tr>"#)]
+fn test_invisible_cell_keeps_its_column(#[case] row: &str) {
+    let html = format!("<table><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody>{row}</tbody></table>");
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert_eq!(md.trim(), "| Name | Status |\n|---|---|\n|  | Approved |");
+}
+
+#[rstest]
+#[case::wide_header("th", "td")]
+#[case::wide_body_row("td", "th")]
+fn test_table_size_does_not_grow_with_rows_times_columns(#[case] wide: &str, #[case] narrow: &str) {
+    let html = format!(
+        "<table><tr><{narrow}>a</{narrow}></tr><tr>{}</tr>{}</table>",
+        format!("<{wide}>x</{wide}>").repeat(500),
+        "<tr><td>y</td></tr>".repeat(500),
+    );
+    let md = convert_html_to_markdown(&html, ConversionOptions::default()).unwrap();
+    assert!(md.len() < html.len(), "{} bytes", md.len());
+    assert_eq!(md.lines().last(), Some("| y |"));
 }

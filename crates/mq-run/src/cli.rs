@@ -294,9 +294,10 @@ impl InputFormat {
     }
 }
 
-/// Rejects an invalid JSONL record, reporting its position in the input rather than in the module.
-fn check_jsonl_line(file: Option<&Path>, line_no: usize, line: &str) -> miette::Result<()> {
-    serde_json::from_str::<serde_json::Value>(line)
+/// Rejects invalid JSON that starts at `first_line` of the input, reporting its position in the
+/// input rather than in the module.
+fn check_json(file: Option<&Path>, first_line: usize, text: &str) -> miette::Result<()> {
+    serde_json::from_str::<serde_json::Value>(text)
         .map(|_| ())
         .map_err(|e| {
             let message = e.to_string();
@@ -304,6 +305,7 @@ fn check_jsonl_line(file: Option<&Path>, line_no: usize, line: &str) -> miette::
                 .rsplit_once(" at line ")
                 .map_or(message.as_str(), |(reason, _)| reason);
             let name = file.map_or_else(|| "<stdin>".to_string(), |f| f.display().to_string());
+            let line_no = first_line + e.line().saturating_sub(1);
             miette!("{name}:{line_no}:{}: invalid JSON: {reason}", e.column())
         })
 }
@@ -678,6 +680,10 @@ struct ProgramArgs {
     )]
     allow_all: bool,
 
+    /// Maximum size in bytes of a file or command output read by a query [default: 256 MiB].
+    #[arg(long, value_name = "BYTES")]
+    max_read_size: Option<u64>,
+
     /// Named preset of sandboxed capabilities. Cannot be combined with --allow-* flags,
     /// except --allow-write, which adds write access (including `-o`/`--output`) on top of
     /// the preset. Under a preset, `-o`/`--output` is denied unless write access is granted.
@@ -796,7 +802,9 @@ impl ProgramArgs {
 
     /// Builds sandboxed IO permissions from `--sandbox` or the individual `--allow-*` flags.
     fn build_sandboxed_io(&self, native_io: mq_lang::NativeIo) -> mq_lang::SandboxedIo {
-        let sandboxed_io = mq_lang::SandboxedIo::new(native_io);
+        let sandboxed_io = mq_lang::SandboxedIo::new(
+            native_io.with_max_read_size(self.max_read_size.unwrap_or(mq_lang::DEFAULT_MAX_READ_SIZE)),
+        );
 
         match &self.sandbox {
             Some(SandboxProfile::Strict) => sandboxed_io.allow_write(self.allow_write.clone()),
@@ -1085,11 +1093,11 @@ impl OutputArgs {
     }
 
     /// The `(indent_char, indent_size)` pair for pretty-printed XML output, honoring `--tab`/`--indent`.
-    fn xml_indent(&self) -> (u8, usize) {
+    fn xml_indent(&self) -> (char, usize) {
         if self.tab {
-            (b'\t', 1)
+            ('\t', 1)
         } else {
-            (b' ', self.indent.unwrap_or(2) as usize)
+            (' ', self.indent.unwrap_or(2) as usize)
         }
     }
 }
@@ -2929,7 +2937,7 @@ impl Cli {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    check_jsonl_line(file.as_deref(), index + 1, line)?;
+                    check_json(file.as_deref(), index + 1, line)?;
                     records.push(line.to_string().into());
                 }
                 records
@@ -2952,16 +2960,21 @@ impl Cli {
         })
     }
 
-    fn apply_update(
+    /// Replaces an evaluation error caused by invalid JSON input, which points into the json module,
+    /// with one that names the input. `content` starts at `first_line` of `file`.
+    fn locate_json_error(
         &self,
-        input: Vec<mq_lang::RuntimeValue>,
-        results: mq_lang::RuntimeValues,
-    ) -> miette::Result<mq_lang::RuntimeValues> {
-        let current_values: mq_lang::RuntimeValues = input.into();
-        if current_values.len() != results.len() {
-            return Err(miette!("The number of input and output values do not match"));
+        error: miette::Report,
+        file: &Option<PathBuf>,
+        first_line: usize,
+        content: &ContentData,
+    ) -> miette::Report {
+        if self.resolved_input_format(file, false) != InputFormat::Json {
+            return error;
         }
-        Ok(current_values.update_with(results))
+        check_json(file.as_deref(), first_line, content.as_str().unwrap_or_default())
+            .err()
+            .unwrap_or(error)
     }
 
     fn emit_results(
@@ -3035,6 +3048,7 @@ impl Cli {
             gap: None,
         };
         self.run_program(engine, run, input)
+            .map_err(|error| self.locate_json_error(error, file, 1, content))
     }
 
     /// Code run before the user's query: the input-format parser, then `nodes` for `--aggregate`.
@@ -3285,9 +3299,20 @@ impl Cli {
         #[cfg(feature = "vm-profile")]
         let vm_profile = self.vm_profile.then(mq_lang::vm_profile::VmProfileScope::start);
         let index = self.program_index(&mut engine, &mut cache, query, first_file)?;
+        let mut read = 0usize;
         let runtime_values = engine
-            .eval_compiled(&cache.programs[index].1, combined_input.into_iter())
-            .map_err(|error| *error)?;
+            .eval_compiled(
+                &cache.programs[index].1,
+                combined_input.into_iter().inspect(|_| read += 1),
+            )
+            .map_err(|error| {
+                let error = (*error).into();
+                // Each JSON file is one value, evaluated before the next is read.
+                match read.checked_sub(1).and_then(|last| files.get(last)) {
+                    Some((file, content)) => self.locate_json_error(error, file, 1, content),
+                    None => error,
+                }
+            })?;
 
         #[cfg(feature = "vm-profile")]
         self.emit_vm_profile(vm_profile, &None);
@@ -3313,8 +3338,8 @@ impl Cli {
             gap,
         } = run;
         let mask = self.section_mask(section, &input, file)?;
-        // `-U` writes back over the whole input, so only then is it kept beside the section.
-        let (input, scoped) = if self.output.update {
+        // `-U` writes a section back over the whole input, so only then is it kept beside the section.
+        let (input, scoped) = if self.output.update && mask.is_some() {
             let scoped = section::apply_mask(input.clone(), mask.as_deref());
             (input, scoped)
         } else {
@@ -3334,12 +3359,16 @@ impl Cli {
             _ => None,
         };
         let runtime_values = if self.output.update {
-            let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
-            let results = match &mask {
-                Some(mask) => section::spread_results(results, mask)?,
-                None => results,
-            };
-            self.apply_update(input, results)?
+            match &mask {
+                Some(mask) => {
+                    let results = engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?;
+                    mq_lang::RuntimeValues::from(input).update_with(section::spread_results(results, mask)?)
+                }
+                None => engine
+                    .eval_compiled_update(program, scoped)
+                    .map_err(|e| *e)?
+                    .ok_or_else(|| miette!("The number of input and output values do not match"))?,
+            }
         } else {
             engine.eval_compiled(program, scoped.into_iter()).map_err(|e| *e)?
         };
@@ -3407,7 +3436,7 @@ impl Cli {
         let input = self.scoped_input(&mut cache.section, file, content)?;
         let runtime_values = engine
             .eval_compiled(&cache.programs[index].1, input.into_iter())
-            .map_err(|error| *error)?;
+            .map_err(|error| self.locate_json_error((*error).into(), file, 1, content))?;
         #[cfg(feature = "vm-profile")]
         self.emit_vm_profile(vm_profile, file);
         let matches = self.output.paginate(runtime_values.compact());
@@ -3509,7 +3538,7 @@ impl Cli {
             let mut gap = BlockGap::default();
             // Taken from the first line, as a later block may have no newline to tell by.
             let mut eol = None;
-            let mut run = |content: String, input: Option<Vec<mq_lang::RuntimeValue>>, eol| {
+            let mut run = |first_line, content: String, input: Option<Vec<mq_lang::RuntimeValue>>, eol| {
                 let index = match program_index {
                     Some(index) => index,
                     None => {
@@ -3538,6 +3567,7 @@ impl Cli {
                     gap: blocks_gap.then_some(&mut gap),
                 };
                 self.run_program(&mut engine, run, input)
+                    .map_err(|error| self.locate_json_error(error, &file, first_line, &content))
             };
 
             Self::read_lines(reader_file.as_ref(), |line_no, line| {
@@ -3545,7 +3575,7 @@ impl Cli {
                 if let Some(blocks) = &mut blocks {
                     for chunk in blocks.push(&line) {
                         let (input, content) = blocks.parse(chunk)?;
-                        run(content, Some(input), eol)?;
+                        run(line_no, content, Some(input), eol)?;
                     }
                     return Ok(());
                 }
@@ -3564,9 +3594,9 @@ impl Cli {
                     if line.trim().is_empty() {
                         return Ok(());
                     }
-                    check_jsonl_line(file.as_deref(), line_no, &line)?;
+                    check_json(file.as_deref(), line_no, &line)?;
                 }
-                run(line, None, eol)
+                run(line_no, line, None, eol)
             })?;
 
             let eol = eol.unwrap_or_default();
@@ -3575,10 +3605,10 @@ impl Cli {
                 && let Some(chunk) = blocks.finish()
             {
                 let (input, content) = blocks.parse(chunk)?;
-                run(content, Some(input), eol)?;
+                run(1, content, Some(input), eol)?;
             }
             if let Some(document) = document.filter(|document| !document.is_empty()) {
-                run(document, None, eol)?;
+                run(1, document, None, eol)?;
             }
         }
         Ok(())
@@ -4166,7 +4196,8 @@ impl Cli {
         if matches!(self.resolved_output_format(), OutputFormat::Json | OutputFormat::Jsonl) && !handle.may_be_shared()
         {
             // Written as it is serialized: the text can be many times the size of the input.
-            let mut writer = BufWriter::new(&mut handle);
+            // Larger than the default: the output can be hundreds of megabytes.
+            let mut writer = BufWriter::with_capacity(64 * 1024, &mut handle);
             let written = self
                 .write_json_output(&mut writer, &runtime_values, colorize)
                 .map_err(io::Error::from)

@@ -1488,7 +1488,7 @@ impl Node {
         E: std::error::Error,
         F: FnMut(Node) -> Result<Node, E>,
     {
-        Self::_map_values_owned(self, f)
+        f(self)?.map_fragment_into_owned(f)
     }
 
     fn _map_values<E, F>(node: Node, f: &mut F) -> Result<Node, E>
@@ -1515,25 +1515,20 @@ impl Node {
         }
     }
 
-    fn _map_values_owned<E, F>(node: Node, f: &mut F) -> Result<Node, E>
+    /// Maps the nodes of a fragment as [`Self::map_values_into_owned`] does. Any other node is returned as is.
+    pub fn map_fragment_into_owned<E, F>(self, f: &mut F) -> Result<Node, E>
     where
         E: std::error::Error,
         F: FnMut(Node) -> Result<Node, E>,
     {
-        match f(node)? {
+        match self {
             Node::Fragment(mut v) => {
-                let values = v
+                v.values = v
                     .values
                     .into_iter()
-                    .map(|node| Self::_map_values_owned(node, f))
-                    .collect::<Result<Vec<_>, _>>();
-                match values {
-                    Ok(values) => {
-                        v.values = values;
-                        Ok(Node::Fragment(v))
-                    }
-                    Err(e) => Err(e),
-                }
+                    .map(|node| node.map_values_into_owned(f))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Node::Fragment(v))
             }
             node => Ok(node),
         }
