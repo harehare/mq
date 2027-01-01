@@ -2779,30 +2779,37 @@ fn rindex_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -
 
 #[mq_macros::mq_fn(name = "range", params = Range(1, 3))]
 fn range_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> Result<RuntimeValue, Error> {
+    let numeric_range = |start: number::Number, end: number::Number, step: number::Number| {
+        if !start.is_finite() || !end.is_finite() || !step.is_finite() {
+            return Err(Error::Runtime("range arguments must be finite".to_string()));
+        }
+
+        let values = if start.is_int() && end.is_int() && step.is_int() {
+            generate_numeric_range(
+                not_nan(start.trunc_isize(), ident)?,
+                not_nan(end.trunc_isize(), ident)?,
+                not_nan(step.trunc_isize(), ident)?,
+            )
+        } else {
+            range::generate_float_range(start.value(), end.value(), step.value())
+        }?;
+        Ok(RuntimeValue::Array(Shared::new(values)))
+    };
+
     match args.as_mut_slice() {
         // Numeric range: range(end)
-        [RuntimeValue::Number(end)] => {
-            let end_val = not_nan(end.trunc_isize(), ident)?;
-            generate_numeric_range(0, end_val, 1).map(|v| RuntimeValue::Array(Shared::new(v)))
-        }
+        [RuntimeValue::Number(end)] => numeric_range(0.into(), *end, 1.into()),
         // Numeric range: range(start, end)
         [RuntimeValue::Number(start), RuntimeValue::Number(end)] => {
-            let start_val = not_nan(start.trunc_isize(), ident)?;
-            let end_val = not_nan(end.trunc_isize(), ident)?;
-            let step = if start_val <= end_val { 1 } else { -1 };
-            generate_numeric_range(start_val, end_val, step).map(|v| RuntimeValue::Array(Shared::new(v)))
+            let step = if start <= end { 1 } else { -1 };
+            numeric_range(*start, *end, step.into())
         }
         // Numeric range: range(start, end, step)
         [
             RuntimeValue::Number(start),
             RuntimeValue::Number(end),
             RuntimeValue::Number(step),
-        ] => {
-            let start_val = not_nan(start.trunc_isize(), ident)?;
-            let end_val = not_nan(end.trunc_isize(), ident)?;
-            let step_val = not_nan(step.trunc_isize(), ident)?;
-            generate_numeric_range(start_val, end_val, step_val).map(|v| RuntimeValue::Array(Shared::new(v)))
-        }
+        ] => numeric_range(*start, *end, *step),
         // String range: range("a", "z") or range("A", "Z") or range("aa", "zz")
         [RuntimeValue::String(start), RuntimeValue::String(end)] => {
             let start_chars: Vec<char> = start.chars().collect();
@@ -2824,6 +2831,11 @@ fn range_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) ->
             let end_chars: Vec<char> = end.chars().collect();
 
             if start_chars.len() == 1 && end_chars.len() == 1 {
+                if !step.is_int() {
+                    return Err(Error::Runtime(
+                        "step for character range must be a finite integer".to_string(),
+                    ));
+                }
                 let step_val = not_nan(step.trunc_i64(), ident)?;
                 let step_val = i32::try_from(step_val).unwrap_or(if step_val < 0 { i32::MIN } else { i32::MAX });
                 generate_char_range(start_chars[0], end_chars[0], Some(step_val))

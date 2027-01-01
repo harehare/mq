@@ -1,4 +1,5 @@
 use crate::Shared;
+use crate::number::Number;
 use crate::runtime::runtime_value::RuntimeValue;
 
 use super::{Error, MAX_ALLOC_SIZE};
@@ -45,6 +46,46 @@ pub(super) fn generate_numeric_range(start: isize, end: isize, step: isize) -> R
     }
 
     Ok(result)
+}
+
+/// Generates a range from finite numbers that cannot use the integer path.
+pub(super) fn generate_float_range(start: f64, end: f64, step: f64) -> Result<Vec<RuntimeValue>, Error> {
+    if step == 0.0 {
+        return Err(Error::Runtime("step for range must not be zero".to_string()));
+    }
+    if (step > 0.0 && end < start) || (step < 0.0 && end > start) {
+        return Ok(Vec::new());
+    }
+
+    let span = end - start;
+    let steps = span / step;
+    let nearest = steps.round();
+    // Allow rounding at endpoint scale, but cap it at sqrt(epsilon) of a step
+    // so large offsets don't make a substantial overshoot look aligned.
+    let tolerance = (2.0 * f64::EPSILON * start.abs().max(end.abs())).min(f64::EPSILON.sqrt() * step.abs());
+    // Compare distances so rounding at a large start cannot hide an overshoot.
+    let aligned = nearest >= 1.0 && step.mul_add(nearest, -span).abs() <= tolerance;
+    let last = if aligned { nearest } else { steps.floor() };
+    let size = last + 1.0;
+    let range_size = Number::from(size)
+        .to_usize()
+        .filter(|&size| size <= MAX_ALLOC_SIZE)
+        .ok_or_else(|| {
+            Error::Runtime(format!(
+                "range size {size} exceeds maximum allowed size of {MAX_ALLOC_SIZE}"
+            ))
+        })?;
+
+    Ok((0..range_size)
+        .map(|i| {
+            let value = if aligned && i == range_size - 1 {
+                end
+            } else {
+                step.mul_add(Number::from(i).value(), start)
+            };
+            RuntimeValue::Number(value.into())
+        })
+        .collect())
 }
 
 pub(super) fn generate_char_range(
