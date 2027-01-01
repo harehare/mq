@@ -1178,7 +1178,7 @@ def take_while(arr, f):
   else:
     do
       var i = 0
-      | while (and(i < len(arr), f(get(arr, i)))):
+      | while (i < len(arr) && f(get(arr, i))):
           i += 1
         end
       | slice(arr, 0, i)

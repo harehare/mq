@@ -658,7 +658,7 @@ def test_skip_while_coroutine():
   | assert_eq(collect(skip_while(source(), fn(x): x < 3;)), [3, 4])
 end
 
-# @parametrize([[[1, 2, 3, 4, 5], fn(x): x < 4;, [1, 2, 3]], [[1, 2, 3], fn(x): x > 10;, []], [[], fn(x): x < 5;, []]])
+# @parametrize([[[1, 2, 3, 4, 5], fn(x): x < 4;, [1, 2, 3]], [[1, 2, 3], fn(x): x > 10;, []], [[], fn(x): x < 5;, []], [[1, 4, 9], fn(x): sqrt(x) < 5;, [1, 4, 9]]])
 def test_take_while(value, f, expected):
   let result = take_while(value, f)
   | assert_eq(result, expected)
