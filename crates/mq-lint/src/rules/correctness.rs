@@ -18,6 +18,8 @@ pub mod infinite_loop;
 pub mod missing_else_in_expr;
 /// The `shadow_variable` rule.
 pub mod shadow_variable;
+/// The `uncalled_function` rule.
+pub mod uncalled_function;
 /// The `unreachable_code` rule.
 pub mod unreachable_code;
 /// The `unused_function` rule.
@@ -49,5 +51,6 @@ pub fn all() -> Vec<Box<dyn LintRule>> {
         Box::new(always_true_condition::AlwaysTrueCondition),
         Box::new(assign_to_immutable::AssignToImmutable),
         Box::new(bare_pipe_in_branch::BarePipeInBranch),
+        Box::new(uncalled_function::UncalledFunction),
     ]
 }
