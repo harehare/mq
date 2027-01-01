@@ -1919,13 +1919,13 @@ def test_walk_markdown():
   | assert_eq(result6, "h2")
 end
 
-# @parametrize([[0, "0B"], [500, "500B"], [1500, "1.5KB"], [1000000, "1MB"], [1500000000, "1.5GB"], [-1500, "-1.5KB"]])
+# @parametrize([[0, "0B"], [500, "500B"], [1500, "1.5KB"], [1000000, "1MB"], [1500000000, "1.5GB"], [-1500, "-1.5KB"], [999949, "999.9KB"], [999950, "1MB"], [-999999, "-1MB"], [pow(10, 21), "1000EB"]])
 def test_human_bytes(value, expected):
   let result = human_bytes(value)
   | assert_eq(result, expected)
 end
 
-# @parametrize([[0, "0B"], [500, "500B"], [1536, "1.5K"], [1048576, "1M"], [1610612736, "1.5G"], [-1536, "-1.5K"]])
+# @parametrize([[0, "0B"], [500, "500B"], [1536, "1.5K"], [1048576, "1M"], [1610612736, "1.5G"], [-1536, "-1.5K"], [1048524, "1023.9K"], [1048575, "1M"], [-1048575, "-1M"], [pow(2, 70), "1024E"]])
 def test_human_size(value, expected):
   let result = human_size(value)
   | assert_eq(result, expected)
