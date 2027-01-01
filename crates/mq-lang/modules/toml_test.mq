@@ -31,6 +31,11 @@ def test_toml_to_json():
   | assert_eq(json::json_parse(result), parsed)
 end
 
+def test_toml_to_json_escapes_keys():
+  let data = {"say \"hi\"": 1, "C:\\dir": {"a\tb": "x"}}
+  | assert_eq(json::json_parse(toml::toml_to_json(data)), data)
+end
+
 # Regression test: an array value must round-trip through toml_stringify.
 # A scalar array used to be rendered as an invalid `[[key]]` array-of-tables
 # block containing bare trailing-comma lines instead of `key = [...]`; an

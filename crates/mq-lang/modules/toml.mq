@@ -151,7 +151,7 @@ end
 # Returns: string
 def toml_to_json(data):
   if (is_dict(data)):
-    "{" + join(map(keys(data), fn(k): "\"" + k + "\":" + toml_to_json(data[k]);), ",") + "}"
+    "{" + join(map(keys(data), fn(k): "\"" + _escape_string(k) + "\":" + toml_to_json(data[k]);), ",") + "}"
   elif (is_array(data)):
     "[" + join(map(data, toml_to_json), ",") + "]"
   elif (is_string(data)):
