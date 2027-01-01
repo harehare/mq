@@ -1244,6 +1244,15 @@ fn to_code_round_trip_preserves_compound_assign_result(mut engine: DefaultEngine
 #[case::dict_literal_index_string("{\"a\": 1}[\"a\"]",
           vec![RuntimeValue::Number(0.into())],
           Ok(vec![RuntimeValue::Number(1.into())].into()))]
+#[case::dict_local_index_string(r#"let d = {"a": 1} | let k = "a" | d[k]"#,
+    vec![RuntimeValue::None],
+    Ok(vec![1.into()].into()))]
+#[case::dict_local_index_symbol("let d = {\"a\": 1} | let k = :a | d[k]",
+    vec![RuntimeValue::None],
+    Ok(vec![1.into()].into()))]
+#[case::dict_local_index_missing(r#"let d = {"a": 1} | let k = "no_such_key" | d[k]"#,
+    vec![RuntimeValue::None],
+    Ok(vec![RuntimeValue::None].into()))]
 #[case::dict_literal_index_symbol("{\"a\": 1}[:a]",
           vec![RuntimeValue::Number(0.into())],
           Ok(vec![RuntimeValue::Number(1.into())].into()))]

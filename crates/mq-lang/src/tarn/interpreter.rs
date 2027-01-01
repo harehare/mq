@@ -3572,14 +3572,24 @@ fn array_get_local_at(
     chunks: &Shared<Vec<Chunk>>,
     execution: &ExecutionContext<'_>,
 ) -> VmResult<RuntimeValue> {
-    if let (Some(RuntimeValue::Array(array)), Some(RuntimeValue::Number(index))) = (
+    // Reads in place, without cloning the operands into a builtin call.
+    match (
         locals.direct_runtime_value(array_slot),
         locals.direct_runtime_value(index_slot),
     ) {
-        return Ok(resolve_index(*index, array.len())
-            .and_then(|i| array.get(i))
-            .cloned()
-            .unwrap_or(RuntimeValue::None));
+        (Some(RuntimeValue::Array(array)), Some(RuntimeValue::Number(index))) => {
+            return Ok(resolve_index(*index, array.len())
+                .and_then(|i| array.get(i))
+                .cloned()
+                .unwrap_or(RuntimeValue::None));
+        }
+        (Some(RuntimeValue::Dict(map)), Some(RuntimeValue::String(key))) => {
+            return Ok(map.get(key.as_str()).cloned().unwrap_or(RuntimeValue::None));
+        }
+        (Some(RuntimeValue::Dict(map)), Some(RuntimeValue::Symbol(key))) => {
+            return Ok(map.get(key).cloned().unwrap_or(RuntimeValue::None));
+        }
+        _ => {}
     }
     let array = local_runtime_value(locals, array_slot, chunks)?;
     let index = local_runtime_value(locals, index_slot, chunks)?;
