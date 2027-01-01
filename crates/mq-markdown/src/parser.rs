@@ -31,6 +31,8 @@ use crate::node::Node;
 use flavor::Flavor;
 
 pub use error::{MdxDiagnostic, MdxError, MdxErrorKind, MdxFound, MdxPlace};
+#[cfg(feature = "html-to-markdown")]
+pub(crate) use inline::url_end;
 pub(crate) use inline::{is_autolink_email, normalize, unescape};
 pub use resolve::ReferenceLabels;
 pub use split::{BlockChunk, BlockSplitter};

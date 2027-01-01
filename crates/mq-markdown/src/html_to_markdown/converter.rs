@@ -9,6 +9,7 @@ use super::node::HtmlNode;
 use super::noise;
 use super::options::ConversionOptions;
 use super::parser::map_nodes_to_html_nodes;
+use crate::parser::url_end;
 
 type MarkdownInline = bool;
 type MarkdownBlock = (String, MarkdownInline);
@@ -130,6 +131,35 @@ fn escape_markdown_inline(text: &str) -> String {
         }
         result.push(c);
     }
+    result
+}
+
+/// `escape_markdown_inline` for text outside a link, where a bare URL is a link of its own. A backslash in
+/// or right after it would become part of its address, so a URL that needs one is written as a full link.
+fn escape_markdown_text(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut done = 0;
+    for (pos, _) in text.char_indices() {
+        if pos < done {
+            continue;
+        }
+        let Some(end) = url_end(text, pos) else { continue };
+        let url = &text[pos..end];
+        let needs_escape = |s: &str| escape_markdown_inline(s).len() != s.len();
+        let follower = text[end..].chars().next().map(String::from).unwrap_or_default();
+        if url.contains(['\\', '<', '>', '`']) || !(needs_escape(url) || needs_escape(&follower)) {
+            continue;
+        }
+        result.push_str(&escape_markdown_inline(&text[done..pos]));
+        if url[..4].eq_ignore_ascii_case("http") {
+            result.push_str(&format!("<{url}>"));
+        } else {
+            let href = process_url_for_markdown(&format!("http://{url}"));
+            result.push_str(&format!("[{}]({href})", escape_markdown_inline(url)));
+        }
+        done = end;
+    }
+    result.push_str(&escape_markdown_inline(&text[done..]));
     result
 }
 
@@ -1104,12 +1134,31 @@ fn is_list_marker_line(line: &str) -> bool {
 }
 
 pub fn convert_children_to_string(nodes: &[HtmlNode]) -> miette::Result<String> {
-    convert_children_to_string_impl(nodes, true)
+    convert_children_to_string_impl(nodes, Escape::Text)
 }
 
-/// Converts inline HTML nodes to markdown; `escape_text` is off inside `<code>`, whose
-/// content is already verbatim.
-fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> miette::Result<String> {
+/// How the text of inline nodes is escaped, by where it stands.
+#[derive(Clone, Copy, PartialEq)]
+enum Escape {
+    Text,
+    /// A link holds no other link, so a bare URL in it is text.
+    LinkText,
+    /// Inside `<code>` the content is already verbatim.
+    Verbatim,
+}
+
+impl Escape {
+    fn apply(self, text: &str) -> String {
+        match self {
+            Escape::Text => escape_markdown_text(text),
+            Escape::LinkText => escape_markdown_inline(text),
+            Escape::Verbatim => text.to_string(),
+        }
+    }
+}
+
+/// Converts inline HTML nodes to markdown.
+fn convert_children_to_string_impl(nodes: &[HtmlNode], escape: Escape) -> miette::Result<String> {
     let mut parts: Vec<String> = Vec::new();
     // Delimiter of the emphasis pushed by the previous node, to merge adjacent siblings.
     let mut prev_emphasis: Option<&str> = None;
@@ -1124,14 +1173,7 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
         let last_emphasis = prev_emphasis.take();
         match node {
             HtmlNode::Text(text) => {
-                let escaped_owned;
-                let text: &str = if escape_text {
-                    escaped_owned = escape_markdown_inline(text);
-                    &escaped_owned
-                } else {
-                    text
-                };
-                let normalized = normalize_unicode_whitespace(text);
+                let normalized = normalize_unicode_whitespace(&escape.apply(text));
                 let trimmed = normalized.trim_start_matches('\n').trim_end_matches('\n');
                 // Collapse internal newline+whitespace sequences (HTML whitespace collapsing).
                 let collapsed = if trimmed.contains('\n') {
@@ -1164,16 +1206,18 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                 parts.push(collapsed);
             }
             HtmlNode::Element(element) if element.tag_name == "code" => {
-                let raw_text = convert_children_to_string_impl(&element.children, false)?;
+                let raw_text = convert_children_to_string_impl(&element.children, Escape::Verbatim)?;
                 // A line of its own would get a block-marker backslash, which code keeps as content.
                 parts.push(wrap_code_span(&raw_text.replace("  \n", " ")));
             }
             HtmlNode::Element(element) => {
+                let is_link = element.tag_name == "a" && matches!(element.attributes.get("href"), Some(Some(_)));
+                let escape = if is_link { Escape::LinkText } else { escape };
                 // Ruby converts its children itself; doing it twice is exponential in the nesting.
                 let link_text = if element.tag_name == "ruby" {
                     String::new()
                 } else {
-                    convert_children_to_string_impl(&element.children, escape_text)?
+                    convert_children_to_string_impl(&element.children, escape)?
                 };
                 match element.tag_name.as_str() {
                     "strong" | "b" => {
@@ -1322,17 +1366,13 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
                         let mut annotation = String::new();
                         for child in &element.children {
                             match child {
-                                HtmlNode::Text(t) => base.push_str(&if escape_text {
-                                    escape_markdown_inline(t)
-                                } else {
-                                    t.clone()
-                                }),
+                                HtmlNode::Text(t) => base.push_str(&escape.apply(t)),
                                 HtmlNode::Element(el) if el.tag_name == "rt" => {
-                                    annotation.push_str(&convert_children_to_string_impl(&el.children, escape_text)?);
+                                    annotation.push_str(&convert_children_to_string_impl(&el.children, escape)?);
                                 }
                                 HtmlNode::Element(el) if el.tag_name == "rp" => {}
                                 HtmlNode::Element(el) => {
-                                    base.push_str(&convert_children_to_string_impl(&el.children, escape_text)?);
+                                    base.push_str(&convert_children_to_string_impl(&el.children, escape)?);
                                 }
                                 HtmlNode::Comment(_) => {}
                             }
@@ -1367,7 +1407,7 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape_text: bool) -> mie
     }
     let joined = parts.join("");
     // Inside `<code>` the text is verbatim.
-    Ok(if escape_text {
+    Ok(if escape != Escape::Verbatim {
         collapse_redundant_spaces(&joined)
     } else {
         joined
@@ -1507,7 +1547,7 @@ pub fn convert_nodes_to_markdown(nodes: &[HtmlNode], options: &ConversionOptions
         match node {
             HtmlNode::Text(text) => {
                 if !text.trim().is_empty() {
-                    let escaped = escape_leading_block_markers(&escape_markdown_inline(text));
+                    let escaped = escape_leading_block_markers(&escape_markdown_text(text));
                     markdown_blocks.push((escaped, true));
                 } else if !text.is_empty() && markdown_blocks.last().is_some_and(|b| b.1) {
                     // Whitespace between inline siblings is significant (`<b>a</b> <i>b</i>`).

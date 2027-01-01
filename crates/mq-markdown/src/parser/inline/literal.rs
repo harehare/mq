@@ -118,6 +118,16 @@ fn www(src: &str, pos: usize) -> Option<usize> {
     has_valid_domain(&src[pos..end]).then_some(end)
 }
 
+/// The end of the `http://`, `https://` or `www.` autolink literal that starts at `pos`, if one does.
+#[cfg(feature = "html-to-markdown")]
+pub(crate) fn url_end(src: &str, pos: usize) -> Option<usize> {
+    match src.as_bytes().get(pos)? {
+        b'w' | b'W' => www(src, pos),
+        b'h' | b'H' => protocol(src, pos),
+        _ => None,
+    }
+}
+
 /// Handles `h` or `w` at the scanner position: a protocol or `www.` autolink.
 pub(super) fn url(scanner: &mut Scanner<'_>) {
     let context = scanner.context;
