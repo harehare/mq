@@ -335,8 +335,10 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
         self.vm.load_builtin_module(Shared::clone(&self.token_arena));
     }
 
-    /// Replaces the bundled `builtin.mq` with `source`. Call before [`Self::load_builtin_module`].
-    /// Meant for tools such as mutation testing; `source` must define the same functions.
+    /// For testing only, such as mutation testing: replaces the bundled `builtin.mq` with `source`,
+    /// which may contain only `def`s and must define the same functions.
+    /// Call before [`Self::load_builtin_module`].
+    #[doc(hidden)]
     #[cfg(feature = "custom-builtin")]
     pub fn set_builtin_source(&mut self, source: &str) {
         self.vm.module_loader.set_builtin_source(source);

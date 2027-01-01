@@ -73,7 +73,8 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     pub(crate) fn load_builtin(&mut self, token_arena: TokenArena) -> Result<(), ModuleError> {
         // The builtin module outlives any one query, so its tokens stay in the engine's arena.
         let token_arena = root_token_arena(&token_arena);
-        if self.is_loaded(Module::BUILTIN_MODULE) {
+        // Not `is_loaded`: a local `builtin.mq` goes by the same name.
+        if self.builtin_loaded {
             return Err(ModuleError::AlreadyLoaded(Module::BUILTIN_MODULE.into()));
         }
 
@@ -92,11 +93,11 @@ impl<T: ModuleResolver> ModuleLoader<T> {
                 let program = Self::parse_program(source, module_id, token_arena)?;
                 store.definitions = program
                     .iter()
-                    .filter_map(|node| match &node.expr {
-                        crate::ast::node::Expr::Def(ident, _, _) => Some((ident.name, Shared::clone(node))),
-                        _ => None,
+                    .map(|node| match &node.expr {
+                        crate::ast::node::Expr::Def(ident, _, _) => Ok((ident.name, Shared::clone(node))),
+                        _ => Err(ModuleError::InvalidModule),
                     })
-                    .collect();
+                    .collect::<Result<_, _>>()?;
                 store.complete = true;
             }
 
@@ -104,6 +105,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         }
 
         self.loaded_modules.insert(module_id);
+        self.builtin_loaded = true;
         Ok(())
     }
 

@@ -101,6 +101,8 @@ pub struct ModuleLoader<T: ModuleResolver = DefaultModuleResolver> {
     precompiled_ids: FxHashMap<(SmolStr, Shared<str>), ModuleId>,
     /// Builtin functions parsed so far, shared by derived loaders.
     builtins: Option<Shared<SharedCell<builtin::BuiltinStore>>>,
+    /// Whether this loader has loaded `builtins` itself.
+    builtin_loaded: bool,
     /// Replaces `builtin.mq` when set.
     #[cfg(feature = "custom-builtin")]
     builtin_source: Option<Shared<str>>,
@@ -204,6 +206,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             #[cfg(feature = "mqc")]
             precompiled_ids: FxHashMap::default(),
             builtins: None,
+            builtin_loaded: false,
             #[cfg(feature = "custom-builtin")]
             builtin_source: None,
             module_ast_cache: FxHashMap::default(),
@@ -234,6 +237,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             #[cfg(feature = "mqc")]
             precompiled_ids: FxHashMap::default(),
             builtins: self.builtins.clone(),
+            builtin_loaded: false,
             #[cfg(feature = "custom-builtin")]
             builtin_source: self.builtin_source.clone(),
             module_ast_cache: FxHashMap::default(),
@@ -420,18 +424,18 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     pub(crate) fn reload_cached(&mut self, module_path: &str, token_arena: TokenArena) -> Result<Module, ModuleError> {
         // Already parsed by this same loader (e.g. a prelude pre-pass ran ahead of the real
         // compile): reuse that AST instead of reparsing the cached source from scratch.
-        if module_path == Module::BUILTIN_MODULE && self.builtins.is_some() {
+        let module_id = self.peek_module_id_of(module_path);
+        if let Some(module) = self.module_ast_cache.get(&module_id) {
+            return Ok(module.clone());
+        }
+        // A local `builtin.mq` is cached above, so this is the builtin module itself.
+        if module_path == Module::BUILTIN_MODULE && self.builtin_loaded {
             return Ok(Module {
                 name: Module::BUILTIN_MODULE.to_string(),
                 functions: self.builtin_functions(None)?,
                 modules: Default::default(),
                 vars: Default::default(),
             });
-        }
-
-        let module_id = self.peek_module_id_of(module_path);
-        if let Some(module) = self.module_ast_cache.get(&module_id) {
-            return Ok(module.clone());
         }
         let code = self
             .source_cache
@@ -544,7 +548,9 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         self.http_depth = self.http_depth.saturating_sub(1);
     }
 
-    /// Uses `source` instead of the bundled `builtin.mq` the next time the builtin module loads.
+    /// For testing only: uses `source` instead of the bundled `builtin.mq` the next time the
+    /// builtin module loads.
+    #[doc(hidden)]
     #[cfg(feature = "custom-builtin")]
     pub fn set_builtin_source(&mut self, source: impl Into<Shared<str>>) {
         self.builtin_source = Some(source.into());

@@ -3441,3 +3441,28 @@ fn test_eval_compiled_update_without_a_result_per_input() {
 
     assert_eq!(engine.eval_compiled_update(&compiled, input).unwrap(), None);
 }
+
+#[rstest]
+#[case::import(r#"import "builtin" as local | local::answer()"#)]
+#[case::include(r#"include "builtin" | answer()"#)]
+fn test_local_module_named_builtin(#[case] query: &str) {
+    let temp_dir = tempfile::tempdir().unwrap();
+    std::fs::write(temp_dir.path().join("builtin.mq"), "def answer(): 42;").unwrap();
+    let mut engine = DefaultEngine::default();
+    engine.set_search_paths(vec![temp_dir.path().to_path_buf()]);
+    engine.load_builtin_module();
+
+    let output = engine.eval(query, null_input().into_iter()).unwrap();
+    assert_eq!(output.values(), &[RuntimeValue::Number(42.into())]);
+}
+
+#[cfg(feature = "custom-builtin")]
+#[rstest]
+#[case::var("let answer = 42")]
+#[case::inline_module("module extra: def answer(): 42; end")]
+#[should_panic(expected = "Failed to load builtin module")]
+fn test_set_builtin_source_accepts_only_defs(#[case] declaration: &str) {
+    let mut engine = DefaultEngine::default();
+    engine.set_builtin_source(&format!("{}\n{declaration}", crate::BUILTIN_MODULE_FILE));
+    engine.load_builtin_module();
+}
