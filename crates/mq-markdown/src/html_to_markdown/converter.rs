@@ -136,14 +136,17 @@ fn escape_markdown_inline(text: &str) -> String {
 
 /// `escape_markdown_inline` for text outside a link, where a bare URL is a link of its own. A backslash in
 /// or right after it would become part of its address, so a URL that needs one is written as a full link.
-fn escape_markdown_text(text: &str) -> String {
+fn escape_markdown_inline_keeping_urls(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut done = 0;
+    let mut scanned = 0;
     for (pos, _) in text.char_indices() {
-        if pos < done {
+        // Looking for a URL inside one already read is quadratic.
+        if pos < scanned {
             continue;
         }
         let Some(end) = url_end(text, pos) else { continue };
+        scanned = end;
         let url = &text[pos..end];
         let needs_escape = |s: &str| escape_markdown_inline(s).len() != s.len();
         let follower = text[end..].chars().next().map(String::from).unwrap_or_default();
@@ -417,12 +420,15 @@ fn expand_data_row_cells(
     Ok((current_row_cells, width))
 }
 
-/// Returns the rows of every `section` (`thead`, `tbody` or `tfoot`) of a table.
-fn section_rows<'a>(table_element: &'a HtmlElement, section: &'static str) -> impl Iterator<Item = &'a HtmlElement> {
+/// Returns the rows of every `tag_name` section (`thead`, `tbody` or `tfoot`) of a table, each with its section.
+fn section_rows<'a>(
+    table_element: &'a HtmlElement,
+    tag_name: &'static str,
+) -> impl Iterator<Item = (&'a HtmlElement, &'a HtmlElement)> {
     child_elements(table_element)
-        .filter(move |el| el.tag_name == section)
-        .flat_map(child_elements)
-        .filter(|el| el.tag_name == "tr")
+        .filter(move |el| el.tag_name == tag_name)
+        .flat_map(|section| child_elements(section).map(move |row| (section, row)))
+        .filter(|(_, row)| row.tag_name == "tr")
 }
 
 fn child_elements(element: &HtmlElement) -> impl Iterator<Item = &HtmlElement> {
@@ -463,9 +469,9 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
     // A markdown table has one header row and no footer: further thead rows and tfoot rows are body rows.
     let mut rows = ["thead", "tbody", "tfoot"]
         .into_iter()
-        .flat_map(|section| section_rows(table_element, section));
+        .flat_map(|tag_name| section_rows(table_element, tag_name));
     // The first row with cells is the header, whichever section it is in, and is consumed here.
-    let Some(header_row) = rows.find(|row| has_cells(row)) else {
+    let Some((mut current_section, header_row)) = rows.find(|(_, row)| has_cells(row)) else {
         return Ok("".to_string());
     };
     // Cells carried down from a `rowspan` in an earlier row: column index -> (content, rows left).
@@ -473,7 +479,14 @@ fn convert_html_table_to_markdown(table_element: &HtmlElement) -> miette::Result
     let (mut header_cells, header_alignments) = expand_header_row_cells(header_row, &mut rowspan_carry)?;
 
     let mut body_rows = rows
-        .map(|row| expand_data_row_cells(row, &mut rowspan_carry))
+        .map(|(section, row)| {
+            // A `rowspan` ends with its section.
+            if !std::ptr::eq(section, current_section) {
+                rowspan_carry.clear();
+                current_section = section;
+            }
+            expand_data_row_cells(row, &mut rowspan_carry)
+        })
         .collect::<miette::Result<Vec<_>>>()?;
     // GFM allows short rows. Padding them would grow the output with rows times columns.
     for (row, _) in &mut body_rows {
@@ -1150,7 +1163,7 @@ enum Escape {
 impl Escape {
     fn apply(self, text: &str) -> String {
         match self {
-            Escape::Text => escape_markdown_text(text),
+            Escape::Text => escape_markdown_inline_keeping_urls(text),
             Escape::LinkText => escape_markdown_inline(text),
             Escape::Verbatim => text.to_string(),
         }
@@ -1212,7 +1225,11 @@ fn convert_children_to_string_impl(nodes: &[HtmlNode], escape: Escape) -> miette
             }
             HtmlNode::Element(element) => {
                 let is_link = element.tag_name == "a" && matches!(element.attributes.get("href"), Some(Some(_)));
-                let escape = if is_link { Escape::LinkText } else { escape };
+                let escape = if is_link && escape == Escape::Text {
+                    Escape::LinkText
+                } else {
+                    escape
+                };
                 // Ruby converts its children itself; doing it twice is exponential in the nesting.
                 let link_text = if element.tag_name == "ruby" {
                     String::new()
@@ -1547,7 +1564,7 @@ pub fn convert_nodes_to_markdown(nodes: &[HtmlNode], options: &ConversionOptions
         match node {
             HtmlNode::Text(text) => {
                 if !text.trim().is_empty() {
-                    let escaped = escape_leading_block_markers(&escape_markdown_text(text));
+                    let escaped = escape_leading_block_markers(&escape_markdown_inline_keeping_urls(text));
                     markdown_blocks.push((escaped, true));
                 } else if !text.is_empty() && markdown_blocks.last().is_some_and(|b| b.1) {
                     // Whitespace between inline siblings is significant (`<b>a</b> <i>b</i>`).
