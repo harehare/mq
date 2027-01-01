@@ -136,17 +136,17 @@ fn escape_markdown_inline(text: &str) -> String {
 
 /// `escape_markdown_inline` for text outside a link, where a bare URL is a link of its own. A backslash in
 /// or right after it would become part of its address, so a URL that needs one is written as a full link.
-fn escape_markdown_text(text: &str) -> String {
+fn escape_markdown_inline_keeping_urls(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut done = 0;
-    let mut url_to = 0;
+    let mut scanned = 0;
     for (pos, _) in text.char_indices() {
         // Looking for a URL inside one already read is quadratic.
-        if pos < url_to {
+        if pos < scanned {
             continue;
         }
         let Some(end) = url_end(text, pos) else { continue };
-        url_to = end;
+        scanned = end;
         let url = &text[pos..end];
         let needs_escape = |s: &str| escape_markdown_inline(s).len() != s.len();
         let follower = text[end..].chars().next().map(String::from).unwrap_or_default();
@@ -1163,7 +1163,7 @@ enum Escape {
 impl Escape {
     fn apply(self, text: &str) -> String {
         match self {
-            Escape::Text => escape_markdown_text(text),
+            Escape::Text => escape_markdown_inline_keeping_urls(text),
             Escape::LinkText => escape_markdown_inline(text),
             Escape::Verbatim => text.to_string(),
         }
@@ -1564,7 +1564,7 @@ pub fn convert_nodes_to_markdown(nodes: &[HtmlNode], options: &ConversionOptions
         match node {
             HtmlNode::Text(text) => {
                 if !text.trim().is_empty() {
-                    let escaped = escape_leading_block_markers(&escape_markdown_text(text));
+                    let escaped = escape_leading_block_markers(&escape_markdown_inline_keeping_urls(text));
                     markdown_blocks.push((escaped, true));
                 } else if !text.is_empty() && markdown_blocks.last().is_some_and(|b| b.1) {
                     // Whitespace between inline siblings is significant (`<b>a</b> <i>b</i>`).
