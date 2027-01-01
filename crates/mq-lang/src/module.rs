@@ -23,6 +23,8 @@ use mq_syntax::ModuleName;
 
 /// Marks module names registered from `.mqc` programs; never part of a real module name.
 const PRECOMPILED_NAME_PREFIX: char = '\0';
+/// The bundled builtin module's entry in the module names. A local `builtin.mq` is registered as `builtin`.
+const BUNDLED_BUILTIN_KEY: &str = "\0builtin";
 type StandardModules = FxHashMap<SmolStr, fn() -> &'static str>;
 
 impl<T: ModuleResolver> Default for ModuleLoader<T> {
@@ -101,8 +103,6 @@ pub struct ModuleLoader<T: ModuleResolver = DefaultModuleResolver> {
     precompiled_ids: FxHashMap<(SmolStr, Shared<str>), ModuleId>,
     /// Builtin functions parsed so far, shared by derived loaders.
     builtins: Option<Shared<SharedCell<builtin::BuiltinStore>>>,
-    /// Whether this loader has loaded `builtins` itself.
-    builtin_loaded: bool,
     /// Replaces `builtin.mq` when set.
     #[cfg(feature = "custom-builtin")]
     builtin_source: Option<Shared<str>>,
@@ -147,6 +147,8 @@ impl Module {
     pub const TOP_LEVEL_MODULE: &str = "top-level";
     /// Id of the top-level module.
     pub const TOP_LEVEL_MODULE_ID: ModuleId = mq_syntax::TOP_LEVEL_MODULE_ID;
+    /// Id of the bundled builtin module, never of a local `builtin.mq`.
+    pub(crate) const BUILTIN_MODULE_ID: ModuleId = ModuleId::new(1);
 }
 
 /// Source of the modules bundled with mq, by name.
@@ -194,6 +196,8 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         loaded_modules.insert(Module::TOP_LEVEL_MODULE_ID);
         let mut module_names = Arena::new(10);
         module_names.alloc(Module::TOP_LEVEL_MODULE.into());
+        let builtin_id = module_names.alloc(BUNDLED_BUILTIN_KEY.into());
+        debug_assert_eq!(builtin_id, Module::BUILTIN_MODULE_ID);
 
         Self {
             loaded_modules,
@@ -206,7 +210,6 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             #[cfg(feature = "mqc")]
             precompiled_ids: FxHashMap::default(),
             builtins: None,
-            builtin_loaded: false,
             #[cfg(feature = "custom-builtin")]
             builtin_source: None,
             module_ast_cache: FxHashMap::default(),
@@ -237,7 +240,6 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             #[cfg(feature = "mqc")]
             precompiled_ids: FxHashMap::default(),
             builtins: self.builtins.clone(),
-            builtin_loaded: false,
             #[cfg(feature = "custom-builtin")]
             builtin_source: self.builtin_source.clone(),
             module_ast_cache: FxHashMap::default(),
@@ -290,6 +292,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     fn module_key(&self, module_id: ModuleId) -> Cow<'static, str> {
         match module_id {
             Module::TOP_LEVEL_MODULE_ID => Cow::Borrowed(Module::TOP_LEVEL_MODULE),
+            Module::BUILTIN_MODULE_ID => Cow::Borrowed(Module::BUILTIN_MODULE),
             _ => {
                 #[cfg(not(feature = "sync"))]
                 let names = self.module_names.borrow();
@@ -311,6 +314,9 @@ impl<T: ModuleResolver> ModuleLoader<T> {
 
     /// Resolves the module `module_id` to the path it was loaded from.
     pub fn module_path(&self, module_id: ModuleId) -> Result<String, ModuleError> {
+        if module_id == Module::BUILTIN_MODULE_ID {
+            return Err(ModuleError::NotFound(self.module_file_name(module_id).into()));
+        }
         self.resolver.get_path(&self.module_key(module_id))
     }
 
@@ -428,15 +434,6 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         if let Some(module) = self.module_ast_cache.get(&module_id) {
             return Ok(module.clone());
         }
-        // A local `builtin.mq` is cached above, so this is the builtin module itself.
-        if module_path == Module::BUILTIN_MODULE && self.builtin_loaded {
-            return Ok(Module {
-                name: Module::BUILTIN_MODULE.to_string(),
-                functions: self.builtin_functions(None)?,
-                modules: Default::default(),
-                vars: Default::default(),
-            });
-        }
         let code = self
             .source_cache
             .get(&module_id)
@@ -503,7 +500,6 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     pub(crate) fn register_module_source(&mut self, name: &str, source: String) -> ModuleId {
         match name {
             Module::TOP_LEVEL_MODULE => Module::TOP_LEVEL_MODULE_ID,
-            Module::BUILTIN_MODULE => self.module_id_of(name),
             _ => {
                 // Each distinct source gets its own id, so programs loaded earlier keep
                 // their own text. The prefix keeps name lookups from ever resolving to it.
@@ -563,15 +559,14 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         if let Some(source) = self.precompiled_sources.get(&module_id) {
             return Ok(source.to_string());
         }
-        let name = self.module_key(module_id);
-        match name.as_ref() {
-            Module::TOP_LEVEL_MODULE => Ok(self.source_code.clone().unwrap_or_default()),
-            Module::BUILTIN_MODULE => Ok(BUILTIN_FILE.to_string()),
-            module_name => {
+        match module_id {
+            Module::TOP_LEVEL_MODULE_ID => Ok(self.source_code.clone().unwrap_or_default()),
+            Module::BUILTIN_MODULE_ID => Ok(BUILTIN_FILE.to_string()),
+            _ => {
                 if let Some(cached) = self.source_cache.get(&module_id) {
                     return Ok(cached.clone());
                 }
-                self.resolve(module_name)
+                self.resolve(&self.module_key(module_id))
             }
         }
     }
@@ -583,15 +578,14 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         if let Some(source) = self.precompiled_sources.get(&module_id) {
             return Ok(source.to_string());
         }
-        let name = self.module_key(module_id);
-        match name.as_ref() {
-            Module::TOP_LEVEL_MODULE => Ok(source_code),
-            Module::BUILTIN_MODULE => Ok(BUILTIN_FILE.to_string()),
-            module_name => {
+        match module_id {
+            Module::TOP_LEVEL_MODULE_ID => Ok(source_code),
+            Module::BUILTIN_MODULE_ID => Ok(BUILTIN_FILE.to_string()),
+            _ => {
                 if let Some(cached) = self.source_cache.get(&module_id) {
                     return Ok(cached.clone());
                 }
-                self.resolve(module_name)
+                self.resolve(&self.module_key(module_id))
             }
         }
     }

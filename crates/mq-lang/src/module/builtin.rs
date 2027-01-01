@@ -73,12 +73,10 @@ impl<T: ModuleResolver> ModuleLoader<T> {
     pub(crate) fn load_builtin(&mut self, token_arena: TokenArena) -> Result<(), ModuleError> {
         // The builtin module outlives any one query, so its tokens stay in the engine's arena.
         let token_arena = root_token_arena(&token_arena);
-        // Not `is_loaded`: a local `builtin.mq` goes by the same name.
-        if self.builtin_loaded {
+        if self.loaded_modules.contains(&Module::BUILTIN_MODULE_ID) {
             return Err(ModuleError::AlreadyLoaded(Module::BUILTIN_MODULE.into()));
         }
 
-        let module_id = self.module_id_of(Module::BUILTIN_MODULE);
         let is_reusable = self
             .builtins
             .as_ref()
@@ -90,7 +88,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
 
             #[cfg(feature = "custom-builtin")]
             if let Some(source) = &self.builtin_source {
-                let program = Self::parse_program(source, module_id, token_arena)?;
+                let program = Self::parse_program(source, Module::BUILTIN_MODULE_ID, token_arena)?;
                 store.definitions = program
                     .iter()
                     .map(|node| match &node.expr {
@@ -104,8 +102,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             self.builtins = Some(Shared::new(SharedCell::new(store)));
         }
 
-        self.loaded_modules.insert(module_id);
-        self.builtin_loaded = true;
+        self.loaded_modules.insert(Module::BUILTIN_MODULE_ID);
         Ok(())
     }
 
@@ -129,7 +126,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             return Ok(None);
         };
 
-        let module_id = self.module_id_of(Module::BUILTIN_MODULE);
+        let module_id = Module::BUILTIN_MODULE_ID;
         let tokens = Lexer::new(lexer::Options::default()).tokenize_from(
             &BUILTIN_FILE[span.range.clone()],
             module_id,
@@ -201,11 +198,12 @@ mod tests {
         let lazy_functions = lazy.builtin_functions(None).unwrap();
 
         let eager_arena = Shared::new(SharedCell::new(Arena::new(2048)));
-        let eager = ModuleLoader::new(DefaultModuleResolver::default());
-        let module_id = eager.module_id_of(Module::BUILTIN_MODULE);
-        let eager_functions =
-            ModuleLoader::<DefaultModuleResolver>::parse_program(BUILTIN_FILE, module_id, Shared::clone(&eager_arena))
-                .unwrap();
+        let eager_functions = ModuleLoader::<DefaultModuleResolver>::parse_program(
+            BUILTIN_FILE,
+            Module::BUILTIN_MODULE_ID,
+            Shared::clone(&eager_arena),
+        )
+        .unwrap();
 
         assert_eq!(lazy_functions.len(), eager_functions.len());
         for (lazy_node, eager_node) in lazy_functions.iter().zip(&eager_functions) {

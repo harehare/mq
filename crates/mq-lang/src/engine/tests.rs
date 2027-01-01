@@ -3456,6 +3456,64 @@ fn test_local_module_named_builtin(#[case] query: &str) {
     assert_eq!(output.values(), &[RuntimeValue::Number(42.into())]);
 }
 
+#[cfg(feature = "debugger")]
+#[test]
+fn test_debugger_steps_into_local_and_bundled_builtin() {
+    use crate::{BUILTIN_MODULE_FILE, DebugContext, DebuggerAction, DebuggerHandler};
+    use std::sync::{Arc, Mutex};
+
+    const LOCAL: &str = "def answer():\n  42;";
+
+    #[derive(Debug)]
+    struct StepHandler(Arc<Mutex<Vec<DebugContext>>>);
+
+    impl DebuggerHandler for StepHandler {
+        fn on_step(&self, context: &DebugContext) -> DebuggerAction {
+            self.0.lock().unwrap().push(context.clone());
+            DebuggerAction::StepInto
+        }
+    }
+
+    let temp_dir = tempfile::tempdir().unwrap();
+    std::fs::write(temp_dir.path().join("builtin.mq"), LOCAL).unwrap();
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = DefaultEngine::default();
+    engine.set_search_paths(vec![temp_dir.path().to_path_buf()]);
+    engine.load_builtin_module();
+    engine.set_debugger_handler(Box::new(StepHandler(Arc::clone(&steps))));
+    {
+        let debugger = engine.debugger();
+        let mut debugger = debugger.write().unwrap();
+        debugger.activate();
+        debugger.set_command(crate::DebuggerCommand::StepInto);
+    }
+
+    let input = crate::parse_markdown_input("# title").unwrap();
+    engine
+        .eval(r#"include "builtin" | [answer(), is_h1(.)]"#, input.into_iter())
+        .unwrap();
+
+    let steps = steps.lock().unwrap();
+    let step_in = |source: &str| {
+        steps
+            .iter()
+            .find(|step| step.source.code == source)
+            .unwrap_or_else(|| panic!("no step in {source:.40}"))
+    };
+    let (local, bundled) = (step_in(LOCAL), step_in(BUILTIN_MODULE_FILE));
+    assert_ne!(local.module_id, bundled.module_id);
+    assert_eq!(local.range.start.line, 2);
+
+    let bundled_line = BUILTIN_MODULE_FILE
+        .lines()
+        .position(|line| line.starts_with("def is_h1("))
+        .unwrap();
+    assert!(bundled.range.start.line as usize > bundled_line);
+
+    assert!(engine.get_module_path_by_id(local.module_id).is_ok());
+    assert!(engine.get_module_path_by_id(bundled.module_id).is_err());
+}
+
 #[cfg(feature = "custom-builtin")]
 #[rstest]
 #[case::var("let answer = 42")]
