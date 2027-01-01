@@ -509,7 +509,7 @@ static IMPLICIT_FN_ARG: LazyLock<Ident> = LazyLock::new(|| Ident::new(crate::IMP
 
 /// Names implemented by `builtin.mq`, rather than native Rust builtins.
 static SOFT_BUILTIN_NAMES: LazyLock<FxHashSet<Ident>> =
-    LazyLock::new(|| BUILTIN_DEFINITIONS.iter().map(|&(name, ..)| Ident::new(name)).collect());
+    LazyLock::new(|| BUILTIN_DEFINITIONS.iter().map(|span| Ident::new(span.name)).collect());
 
 /// Whether `name` is defined in `builtin.mq`.
 pub(crate) fn is_soft_builtin(name: &str) -> bool {

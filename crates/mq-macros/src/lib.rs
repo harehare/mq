@@ -12,11 +12,30 @@ use syn::{
     punctuated::Punctuated,
 };
 
-/// Expands to the `(name, start, end, line)` of every `def` in an mq file, as a
-/// `&[(&str, usize, usize, u32)]`. The path is relative to the crate's manifest directory.
+struct DefinitionSpansInput {
+    span_type: syn::Path,
+    path: LitStr,
+}
+
+impl Parse for DefinitionSpansInput {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let span_type = input.parse()?;
+        input.parse::<Token![,]>()?;
+        Ok(Self {
+            span_type,
+            path: input.parse()?,
+        })
+    }
+}
+
+/// Expands to a `&[T]` describing every `def` in an mq file, called as
+/// `definition_spans!(T, "file.mq")`. The path is relative to the crate's manifest directory.
+///
+/// `T` is a struct of the caller with the fields `name: &str`, `range: Range<usize>` (the
+/// bytes up to the next `def`) and `line: u32`.
 #[proc_macro]
 pub fn definition_spans(input: TokenStream) -> TokenStream {
-    let path = parse_macro_input!(input as LitStr);
+    let DefinitionSpansInput { span_type, path } = parse_macro_input!(input as DefinitionSpansInput);
     let error = |message: String| syn::Error::new(path.span(), message).to_compile_error().into();
 
     let full_path = match std::env::var("CARGO_MANIFEST_DIR") {
@@ -33,7 +52,7 @@ pub fn definition_spans(input: TokenStream) -> TokenStream {
     };
     let spans = definitions
         .iter()
-        .map(|definitions::Definition { name, start, end, line }| quote!((#name, #start, #end, #line)));
+        .map(|definitions::Definition { name, start, end, line }| quote!(#span_type { name: #name, range: #start..#end, line: #line }));
 
     // `include_str!` makes the crate rebuild when the file changes.
     quote!({

@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{ops::Range, sync::LazyLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use thin_vec::ThinVec;
@@ -11,22 +11,20 @@ use crate::{
     root_token_arena,
 };
 
-/// The `(name, start, end, line)` of every `def` in `builtin.mq`.
-pub(crate) const BUILTIN_DEFINITIONS: &[(&str, usize, usize, u32)] = mq_macros::definition_spans!("builtin.mq");
-
-/// The text of one `def` of `builtin.mq`, up to the next one.
-struct DefSource {
-    text: &'static str,
+/// Where one `def` of `builtin.mq` is.
+pub(crate) struct DefinitionSpan {
+    pub(crate) name: &'static str,
+    /// The bytes of the `def`, up to the next one.
+    range: Range<usize>,
     line: u32,
 }
 
-static BUILTIN_DEFS: LazyLock<FxHashMap<Ident, DefSource>> = LazyLock::new(|| {
+pub(crate) const BUILTIN_DEFINITIONS: &[DefinitionSpan] = mq_macros::definition_spans!(DefinitionSpan, "builtin.mq");
+
+static BUILTIN_DEFINITIONS_BY_NAME: LazyLock<FxHashMap<Ident, &DefinitionSpan>> = LazyLock::new(|| {
     BUILTIN_DEFINITIONS
         .iter()
-        .map(|&(name, start, end, line)| {
-            let text = &BUILTIN_FILE[start..end];
-            (Ident::new(name), DefSource { text, line })
-        })
+        .map(|span| (Ident::new(span.name), span))
         .collect()
 });
 
@@ -125,16 +123,16 @@ impl<T: ModuleResolver> ModuleLoader<T> {
             }
             Shared::clone(&store.token_arena)
         };
-        let Some(source) = BUILTIN_DEFS.get(&name) else {
+        let Some(&span) = BUILTIN_DEFINITIONS_BY_NAME.get(&name) else {
             return Ok(None);
         };
 
         let module_id = self.module_id_of(Module::BUILTIN_MODULE);
         let tokens = Lexer::new(lexer::Options::default()).tokenize_from(
-            source.text,
+            &BUILTIN_FILE[span.range.clone()],
             module_id,
             Position {
-                line: source.line,
+                line: span.line,
                 column: 1,
             },
         )?;
@@ -158,7 +156,7 @@ impl<T: ModuleResolver> ModuleLoader<T> {
         let names = match names {
             Some(names) => names.iter().copied().collect::<Vec<_>>(),
             None if read!(store).complete => read!(store).definitions.keys().copied().collect(),
-            None => BUILTIN_DEFS.keys().copied().collect(),
+            None => BUILTIN_DEFINITIONS_BY_NAME.keys().copied().collect(),
         };
 
         let mut functions = Vec::with_capacity(names.len());

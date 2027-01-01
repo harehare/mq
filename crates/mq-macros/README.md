@@ -26,9 +26,9 @@ fn halt_impl(ident: &Ident, _: &RuntimeValue, mut args: Args, _: &SharedEnv) -> 
 }
 ```
 
-### `definition_spans!("file.mq")`
+### `definition_spans!(Type, "file.mq")`
 
-Parses an mq file at compile time and expands to the `(name, start, end, line)` of every `def` in it, so each one can be parsed on its own at run time. The path is relative to the manifest directory of the calling crate. Anything but `def` at the top level is a compile error.
+Parses an mq file at compile time and expands to a `&[Type]` with the `name`, byte `range` and `line` of every `def` in it, so each one can be parsed on its own at run time. `Type` is a struct of the calling crate with those fields. The path is relative to the manifest directory of the calling crate. Anything but `def` at the top level is a compile error.
 
 ### `builtin_dispatch! { ... }`
 
