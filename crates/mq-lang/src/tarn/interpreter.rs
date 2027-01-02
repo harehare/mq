@@ -22,11 +22,11 @@ use super::bytecode::stack_effect;
 use super::bytecode::{BinaryOp, Chunk, OpCode, PathOp, TryCatchInfo, UpvalueSource};
 use super::compiler::CompiledProgram;
 use super::index::{ArgCount, ChunkIdx, ConstIdx, Slot, UpvalueIdx};
-use super::value::ClosureValue;
 use super::value::{
     Cell, Closure, Locals, LocalsMut, StackValue, add_number_to_cell, add_path_in_cell, add_to_cell_in_place,
     path_exists_in_cell, read_cell, resolve_weak_coroutines, set_index_in_cell, set_path_in_cell, write_cell,
 };
+use super::value::{ClosureValue, release_value};
 use crate::DictKey;
 #[cfg(feature = "debugger")]
 use crate::ast::TokenId;
@@ -1750,6 +1750,7 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                     && let Some(result) = number_arithmetic(BinaryOp::Add, *number, *n)
                                 {
                                     *number = result;
+                                    release_value(rhs);
                                 } else {
                                     add_assign_local(locals, *slot, rhs, chunks, execution)
                                         .map_err(|e| locate(chunk, ip, e))?;
@@ -1843,12 +1844,14 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                 if !cond.is_truthy() {
                                     ip = (ip as i64 + *offset as i64) as usize;
                                 }
+                                release_value(cond);
                             }
                             OpCode::JumpIfTrue(offset) => {
                                 let cond = pop_value!();
                                 if cond.is_truthy() {
                                     ip = (ip as i64 + *offset as i64) as usize;
                                 }
+                                release_value(cond);
                             }
                             OpCode::Add | OpCode::Sub | OpCode::Mul | OpCode::Div | OpCode::Mod => {
                                 if let Some(operation) = binary_op_from_opcode(op)
@@ -1926,9 +1929,25 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                 right,
                                 offset,
                             } => {
-                                let cond = eval_local_local_binary_op(*op, locals, *left, *right, chunks, execution)
-                                    .map_err(|e| locate(chunk, ip, e))?;
-                                if !cond.is_truthy() {
+                                let compared =
+                                    match (locals.direct_runtime_value(*left), locals.direct_runtime_value(*right)) {
+                                        (Some(RuntimeValue::Number(a)), Some(RuntimeValue::Number(b))) => {
+                                            compare_numbers(*op, *a, *b)
+                                        }
+                                        _ => None,
+                                    };
+                                let truthy = match compared {
+                                    Some(truthy) => truthy,
+                                    None => {
+                                        let cond =
+                                            eval_local_local_binary_op(*op, locals, *left, *right, chunks, execution)
+                                                .map_err(|e| locate(chunk, ip, e))?;
+                                        let truthy = cond.is_truthy();
+                                        release_value(cond);
+                                        truthy
+                                    }
+                                };
+                                if !truthy {
                                     ip = (ip as i64 + *offset as i64) as usize;
                                 }
                             }
@@ -1938,11 +1957,26 @@ fn run_frame_slice<const CHECK_TIMEOUT: bool>(
                                 constant,
                                 offset,
                             } => {
-                                let cond = eval_local_const_binary_op(
-                                    *op, locals, *local, chunk, *constant, chunks, execution,
-                                )
-                                .map_err(|e| locate(chunk, ip, e))?;
-                                if !cond.is_truthy() {
+                                let compared =
+                                    match (locals.direct_runtime_value(*local), &chunk.constants[constant.index()]) {
+                                        (Some(RuntimeValue::Number(a)), RuntimeValue::Number(b)) => {
+                                            compare_numbers(*op, *a, *b)
+                                        }
+                                        _ => None,
+                                    };
+                                let truthy = match compared {
+                                    Some(truthy) => truthy,
+                                    None => {
+                                        let cond = eval_local_const_binary_op(
+                                            *op, locals, *local, chunk, *constant, chunks, execution,
+                                        )
+                                        .map_err(|e| locate(chunk, ip, e))?;
+                                        let truthy = cond.is_truthy();
+                                        release_value(cond);
+                                        truthy
+                                    }
+                                };
+                                if !truthy {
                                     ip = (ip as i64 + *offset as i64) as usize;
                                 }
                             }
