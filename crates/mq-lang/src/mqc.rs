@@ -29,7 +29,7 @@ use crate::io::Io;
 use crate::lexer::token::{Token, TokenKind};
 use crate::runtime::builtin::{self, io_context};
 use crate::tarn::{self, split_program::SplitProgram};
-use crate::{Engine, Ident, ModuleResolver, Position, Range, Shared, error, parse_with_prelude, token_alloc};
+use crate::{Engine, Ident, Module, ModuleResolver, Position, Range, Shared, error, parse_with_prelude, token_alloc};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use wire::{Reader, Writer};
@@ -400,7 +400,7 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
             .map(|file| {
                 let text = match (&file.text, file.name.as_str()) {
                     (Some(text), _) => text.clone(),
-                    (None, crate::Module::BUILTIN_MODULE) => String::new(),
+                    (None, Module::BUILTIN_MODULE) => return Ok(Module::BUILTIN_MODULE_ID),
                     (None, name) => standard_module_source(name)
                         .ok_or_else(|| MqcError::Malformed(format!("no source for module {name}").into()))?
                         .to_string(),
@@ -425,7 +425,7 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
 
         let source = files
             .into_iter()
-            .find(|file| file.name == crate::Module::TOP_LEVEL_MODULE)
+            .find(|file| file.name == Module::TOP_LEVEL_MODULE)
             .and_then(|file| file.text)
             .unwrap_or_default();
         Ok(CompiledProgram::from_precompiled(source, split))
@@ -466,8 +466,8 @@ impl<T: ModuleResolver, IO: Io> Engine<T, IO> {
                 Some((_, file)) => *file,
                 None => {
                     let name = module_loader.module_name(module_id).into_owned();
-                    let text = match name.as_str() {
-                        crate::Module::BUILTIN_MODULE => None,
+                    let text = match module_id {
+                        Module::BUILTIN_MODULE_ID => None,
                         _ => {
                             let text = module_loader
                                 .get_source_code(module_id, code.to_string())

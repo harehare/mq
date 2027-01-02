@@ -1,4 +1,6 @@
-//! Procedural macros for registering native mq builtins.
+//! Procedural macros for mq builtins.
+
+mod definitions;
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
@@ -9,6 +11,56 @@ use syn::{
     parse_macro_input,
     punctuated::Punctuated,
 };
+
+struct DefinitionSpansInput {
+    span_type: syn::Path,
+    path: LitStr,
+}
+
+impl Parse for DefinitionSpansInput {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let span_type = input.parse()?;
+        input.parse::<Token![,]>()?;
+        Ok(Self {
+            span_type,
+            path: input.parse()?,
+        })
+    }
+}
+
+/// Expands to a `&[T]` describing every `def` in an mq file, called as
+/// `definition_spans!(T, "file.mq")`. The path is relative to the crate's manifest directory.
+///
+/// `T` is a struct of the caller with the fields `name: &str`, `range: Range<usize>` (the
+/// bytes up to the next `def`) and `line: u32`.
+#[proc_macro]
+pub fn definition_spans(input: TokenStream) -> TokenStream {
+    let DefinitionSpansInput { span_type, path } = parse_macro_input!(input as DefinitionSpansInput);
+    let error = |message: String| syn::Error::new(path.span(), message).to_compile_error().into();
+
+    let full_path = match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(directory) => format!("{directory}/{}", path.value()),
+        Err(e) => return error(format!("CARGO_MANIFEST_DIR: {e}")),
+    };
+    let source = match std::fs::read_to_string(&full_path) {
+        Ok(source) => source,
+        Err(e) => return error(format!("{full_path}: {e}")),
+    };
+    let definitions = match definitions::definitions(&source) {
+        Ok(definitions) => definitions,
+        Err(e) => return error(format!("{full_path}: {e}")),
+    };
+    let spans = definitions
+        .iter()
+        .map(|definitions::Definition { name, start, end, line }| quote!(#span_type { name: #name, range: #start..#end, line: #line }));
+
+    // `include_str!` makes the crate rebuild when the file changes.
+    quote!({
+        const _: &str = include_str!(#full_path);
+        &[#(#spans),*]
+    })
+    .into()
+}
 
 /// Defines a builtin function and creates the corresponding `LazyLock<BuiltinFunction>` static.
 ///

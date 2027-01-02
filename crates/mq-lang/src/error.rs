@@ -810,7 +810,7 @@ mod test {
         let token = Token {
             range: Range::default(),
             kind: TokenKind::Eof,
-            module_id: ArenaId::new(1),
+            module_id: ArenaId::new(2),
         };
 
         let cause = InnerError::Runtime(RuntimeError::ZeroDivision(token));
@@ -827,7 +827,7 @@ mod test {
         let token = Token {
             range: Range::default(),
             kind: TokenKind::Eof,
-            module_id: ArenaId::new(1),
+            module_id: module::Module::BUILTIN_MODULE_ID,
         };
 
         let cause = InnerError::Runtime(RuntimeError::ZeroDivision(token));

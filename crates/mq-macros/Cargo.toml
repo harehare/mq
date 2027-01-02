@@ -16,6 +16,10 @@ proc-macro = true
 workspace = true
 
 [dependencies]
+mq-syntax = {workspace = true}
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "3", features = ["full"] }
+
+[dev-dependencies]
+rstest = {workspace = true}

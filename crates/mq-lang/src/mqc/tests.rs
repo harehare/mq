@@ -329,7 +329,7 @@ struct UtilResolver(&'static str);
 impl crate::ModuleResolver for UtilResolver {
     fn resolve(&self, name: &str) -> Result<String, crate::ModuleError> {
         match name {
-            "util" => Ok(self.0.to_string()),
+            "util" | "builtin" => Ok(self.0.to_string()),
             _ => Err(crate::ModuleError::NotFound(format!("{name}.mq").into())),
         }
     }
@@ -374,6 +374,19 @@ fn test_mqc_error_keeps_its_own_module_source(#[case] later_is_mqc: bool) {
     assert_eq!(error.source_code.inner(), UTIL_A);
     let offset = error.location.offset();
     assert_eq!(&UTIL_A[offset..offset + 1], "/", "location: {offset}");
+}
+
+#[test]
+fn test_mqc_keeps_the_source_of_a_local_builtin_module() {
+    const LOCAL: &str = "def fail(): 1 / 0;";
+
+    let bytes = util_engine(LOCAL)
+        .precompile(r#"include "builtin" | is_h1(.) | fail()"#, &[])
+        .unwrap()
+        .into_bytes();
+    let error = run_mqc(&bytes, crate::null_input()).unwrap_err();
+    assert_eq!(error.source_code.name(), "builtin.mq");
+    assert_eq!(error.source_code.inner(), LOCAL);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::Shared;
 use crate::ast::constants::builtins;
 use crate::ast::node::{AccessTarget, Expr, IdentWithToken, Literal, Node, Pattern, StringSegment};
 use crate::ast::{Program, TokenId, node as ast};
-use crate::module::BUILTIN_FILE;
+use crate::module::builtin::BUILTIN_DEFINITIONS;
 use crate::runtime::builtin;
 use crate::runtime::runtime_value::{ResumeBuiltin, RuntimeValue};
 use crate::selector::Selector;
@@ -509,77 +509,11 @@ static IMPLICIT_FN_ARG: LazyLock<Ident> = LazyLock::new(|| Ident::new(crate::IMP
 
 /// Names implemented by `builtin.mq`, rather than native Rust builtins.
 static SOFT_BUILTIN_NAMES: LazyLock<FxHashSet<Ident>> =
-    LazyLock::new(|| soft_builtin_definition_names(BUILTIN_FILE).map(Ident::new).collect());
+    LazyLock::new(|| BUILTIN_DEFINITIONS.iter().map(|span| Ident::new(span.name)).collect());
 
 /// Whether `name` is defined in `builtin.mq`.
 pub(crate) fn is_soft_builtin(name: &str) -> bool {
     SOFT_BUILTIN_NAMES.contains(&Ident::new(name))
-}
-
-/// Names of the `def`s that start a line of `source`, in order.
-fn soft_builtin_definition_names(source: &str) -> impl Iterator<Item = &str> {
-    source.match_indices("def ").filter_map(move |(index, _)| {
-        let line_start = source[..index].rfind('\n').map_or(0, |newline| newline + 1);
-        if !source[line_start..index].chars().all(char::is_whitespace) {
-            return None;
-        }
-        let definition = &source[index + "def ".len()..];
-        let line = definition.split_once('\n').map_or(definition, |(line, _)| line);
-        line.split_once('(').map(|(name, _)| name.trim())
-    })
-}
-
-/// Cached per-function soft-builtin call graph, filled on demand per function.
-struct BuiltinDependencyGraph {
-    /// `module.functions[0]`, used to detect a reparsed (non-cached) `builtin.mq`.
-    anchor: Shared<Node>,
-    definitions: FxHashMap<Ident, Shared<Node>>,
-    dependencies: std::cell::RefCell<FxHashMap<Ident, Shared<FxHashSet<Ident>>>>,
-}
-
-impl BuiltinDependencyGraph {
-    /// The soft builtins `name` calls directly, or `None` when `name` is not defined here.
-    fn dependencies_of(&self, name: Ident) -> Option<Shared<FxHashSet<Ident>>> {
-        if let Some(found) = self.dependencies.borrow().get(&name) {
-            return Some(Shared::clone(found));
-        }
-        let definition = self.definitions.get(&name)?;
-        let found = Shared::new(soft_builtin_names_in_program(std::slice::from_ref(definition)));
-        self.dependencies.borrow_mut().insert(name, Shared::clone(&found));
-        Some(found)
-    }
-}
-
-thread_local! {
-    static BUILTIN_DEPENDENCY_GRAPH: std::cell::RefCell<Option<std::rc::Rc<BuiltinDependencyGraph>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-fn builtin_dependency_graph(module: &Module) -> Option<std::rc::Rc<BuiltinDependencyGraph>> {
-    let anchor = module.functions.first()?;
-
-    if let Some(cached) = BUILTIN_DEPENDENCY_GRAPH.with(|cache| cache.borrow().clone())
-        && Shared::ptr_eq(&cached.anchor, anchor)
-    {
-        return Some(cached);
-    }
-
-    let definitions = module
-        .functions
-        .iter()
-        .filter_map(|node| match &node.expr {
-            Expr::Def(ident, _, _) => Some((ident.name, Shared::clone(node))),
-            _ => None,
-        })
-        .collect();
-
-    let graph = std::rc::Rc::new(BuiltinDependencyGraph {
-        anchor: Shared::clone(anchor),
-        definitions,
-        dependencies: std::cell::RefCell::default(),
-    });
-    BUILTIN_DEPENDENCY_GRAPH.with(|cache| *cache.borrow_mut() = Some(std::rc::Rc::clone(&graph)));
-    Some(graph)
 }
 
 /// Finds referenced soft builtins.
@@ -1482,13 +1416,13 @@ fn compile_program_impl<R: ModuleResolver>(
     if !matches!(options.builtin_prelude, BuiltinPrelude::None) {
         let prelude_start = compiler.scopes[0].next_slot();
         compiler.prelude_slots = PreludeSlots::Building { start: prelude_start };
-        let builtin_module = compiler
+        compiler
             .module_loader
             .load_builtin(Shared::clone(&compiler.token_arena))
             .map_err(CompileError::Module)?;
         match options.builtin_prelude {
-            BuiltinPrelude::All => compiler.compile_flattened_module(&builtin_module)?,
-            BuiltinPrelude::Reachable(names) => compiler.compile_reachable_builtin_prelude(&builtin_module, names)?,
+            BuiltinPrelude::All => compiler.compile_builtin_prelude(None)?,
+            BuiltinPrelude::Reachable(names) => compiler.compile_builtin_prelude(Some(names))?,
             BuiltinPrelude::None => unreachable!("handled above"),
         }
         compiler.prelude_slots = PreludeSlots::Built(prelude_start..compiler.scopes[0].next_slot());
@@ -2559,17 +2493,6 @@ impl<R: ModuleResolver> Compiler<R> {
         Ok(())
     }
 
-    fn compile_flattened_module(&mut self, module: &Module) -> CompileResult<()> {
-        let previously_pruning = std::mem::replace(&mut self.prune_module_functions, false);
-        let result = (|| {
-            self.compile_discarding(&module.modules)?;
-            self.compile_functions_with_forward_refs(&module.functions)?;
-            self.compile_discarding(&module.vars)
-        })();
-        self.prune_module_functions = previously_pruning;
-        result
-    }
-
     /// Compiles the `include`/`import`s of the module at `path`, failing when `path` is already
     /// being expanded further up the chain.
     fn compile_nested_module_directives(
@@ -2658,33 +2581,42 @@ impl<R: ModuleResolver> Compiler<R> {
             .collect()
     }
 
-    fn compile_reachable_builtin_prelude(&mut self, module: &Module, roots: &FxHashSet<Ident>) -> CompileResult<()> {
-        // Prelude initialization requires compiling the whole module.
-        if !module.modules.is_empty() || !module.vars.is_empty() {
-            return self.compile_flattened_module(module);
-        }
-
-        let graph = builtin_dependency_graph(module);
-        let mut required = roots.clone();
-        let mut pending: Vec<Ident> = roots.iter().copied().collect();
-        while let Some(name) = pending.pop() {
-            let Some(dependencies) = graph.as_ref().and_then(|graph| graph.dependencies_of(name)) else {
-                continue;
-            };
-            for &dependency in dependencies.iter() {
-                if required.insert(dependency) {
-                    pending.push(dependency);
+    /// Compiles the builtin functions `roots` reach, or all of them.
+    fn compile_builtin_prelude(&mut self, roots: Option<&FxHashSet<Ident>>) -> CompileResult<()> {
+        let required = match roots {
+            Some(roots) => {
+                let mut required = roots.clone();
+                let mut pending: Vec<Ident> = roots.iter().copied().collect();
+                while let Some(name) = pending.pop() {
+                    let Some(definition) = self
+                        .module_loader
+                        .builtin_function(name)
+                        .map_err(CompileError::Module)?
+                    else {
+                        continue;
+                    };
+                    for dependency in soft_builtin_names_in_program(std::slice::from_ref(&definition)) {
+                        if required.insert(dependency) {
+                            pending.push(dependency);
+                        }
+                    }
                 }
+                Some(required)
             }
-        }
+            None => None,
+        };
 
-        let functions = module
-            .functions
-            .iter()
-            .filter(|node| matches!(&node.expr, Expr::Def(ident, _, _) if required.contains(&ident.name)))
-            .cloned()
-            .collect::<Vec<_>>();
-        self.compile_functions_with_forward_refs(&functions)
+        let functions = self
+            .module_loader
+            .builtin_functions(required.as_ref())
+            .map_err(CompileError::Module)?;
+        // The whole module includes functions importing modules, which must not be pruned to
+        // what the query references.
+        let previously_pruning = self.prune_module_functions;
+        self.prune_module_functions &= roots.is_some();
+        let result = self.compile_functions_with_forward_refs(&functions);
+        self.prune_module_functions = previously_pruning;
+        result
     }
 
     fn compile_functions_with_forward_refs(&mut self, nodes: &[Shared<Node>]) -> CompileResult<()> {
@@ -4890,28 +4822,6 @@ mod tests {
 
     fn parse_program(code: &str) -> Program {
         parse(code, Shared::new(SharedCell::new(Arena::new(100)))).unwrap()
-    }
-
-    #[rstest]
-    #[case::top_level("def a(x): x\ndef b(): 1", vec!["a", "b"])]
-    #[case::indented("def a():\n  def _inner(x): x\n", vec!["a", "_inner"])]
-    #[case::not_at_line_start("# def a(x)\nundef b(x)\nlet s = \"def c(\"", vec![])]
-    #[case::no_parenthesis("def a\ndef b(x)", vec!["b"])]
-    fn soft_builtin_definition_names_reads_line_leading_defs(#[case] source: &str, #[case] expected: Vec<&str>) {
-        assert_eq!(soft_builtin_definition_names(source).collect::<Vec<_>>(), expected);
-    }
-
-    #[test]
-    fn soft_builtin_definition_names_matches_line_scan_of_builtin_file() {
-        let by_lines = BUILTIN_FILE
-            .lines()
-            .filter_map(|line| line.trim_start().strip_prefix("def "))
-            .filter_map(|definition| definition.split_once('(').map(|(name, _)| name.trim()))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            soft_builtin_definition_names(BUILTIN_FILE).collect::<Vec<_>>(),
-            by_lines
-        );
     }
 
     #[rstest]
